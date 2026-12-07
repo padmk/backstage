@@ -29,6 +29,7 @@ func waitFor(app: AppIdentity, params: JSON, connection: Connection) throws -> J
     let (line, complete): (String?, Bool) = try AppLocks.with(app.bundleId, connection: connection) {
       try ApprovalGate.require(app, session: session)
       try requireSameProcess(app)
+      serve(app, in: session)
       try requireScreenUnlocked("get_window_state", params: read, app: app, session: session)
       let tree = try readTree(app: app, params: read, session: session, shownToAgent: false).tree
       let candidates = tree.lines.filter { line in

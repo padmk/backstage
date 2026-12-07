@@ -121,6 +121,7 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
     // Checked again after the wait: the user may have removed the app, or it may have quit, meanwhile.
     try ApprovalGate.require(app, session: session)
     try requireSameProcess(app)
+    serve(app, in: session)
     try requireScreenUnlocked(method, params: params, app: app, session: session)
     if ["run_actions", "run_menu_command", "record_audio"].contains(method) || actionMethods.contains(method) || windowMethods.contains(method) {
       try requireUserNotWorking(in: app)

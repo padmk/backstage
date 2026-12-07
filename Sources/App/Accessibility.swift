@@ -339,8 +339,9 @@ final class ElementTable {
     }
   }
 
-  // Forgets the numbers from `first` on that this app's elements got and `kept` does not hold. Only for numbers no
-  // agent was shown: a forgotten number is never given out again, and its element gets a new one when met again.
+  // Forgets the numbers from `first` on that this app's elements got and `kept` does not hold: numbers no agent was
+  // shown, or every number of a pid that went to another process. A forgotten number is never given out again, and
+  // its element gets a new one when met again.
   func forget(numbersFrom first: Int, pid: pid_t, keeping kept: Set<Int>) {
     lock.withLock {
       let gone = entries.filter { $0.key >= first && $0.value.pid == pid && !kept.contains($0.key) }

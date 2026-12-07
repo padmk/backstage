@@ -111,6 +111,20 @@ final class ChangeWatch {
   }
 }
 
+// Element numbers and last reads are kept by pid. A pid that now runs another process than the one they came from
+// would hand them on to it, so they are given up the first time a request serves the new process. Called under the
+// app's lock, after the check that the process is the one the request was decided for.
+func serve(_ app: AppIdentity, in session: ApprovalSession) {
+  guard let start = app.processStart else { return }
+  let replaced = session.lock.withLock { () -> Bool in
+    let previous = session.servedProcesses.updateValue(start, forKey: app.pid)
+    guard let previous, previous != start else { return false }
+    session.lastReads[app.pid] = nil
+    return true
+  }
+  if replaced { session.table.forget(numbersFrom: 0, pid: app.pid, keeping: []) }
+}
+
 func remember(_ read: LastRead, pid: pid_t, session: ApprovalSession) {
   session.lock.withLock {
     if session.lastReads.count >= maxRememberedReads, session.lastReads[pid] == nil { session.lastReads.removeAll() }

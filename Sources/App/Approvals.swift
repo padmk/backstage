@@ -325,6 +325,8 @@ final class ApprovalSession: @unchecked Sendable {
   var usedApps = Set<String>()
   let table = ElementTable()
   var lastReads: [pid_t: LastRead] = [:]
+  // The process each pid last served in this session, which its element numbers and last read came from.
+  var servedProcesses: [pid_t: ProcessStart] = [:]
   var clientName: String?
   // Guarded by the lock of the session registry.
   var attachedConnections = 0
