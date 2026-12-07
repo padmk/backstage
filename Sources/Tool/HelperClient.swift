@@ -241,12 +241,14 @@ final class HelperClient: @unchecked Sendable {
     let line = jsonLine(["id": id, "method": method, "params": params, "deadline": deadline])
     // Cancelled between taking its id and being written, a request is never written. Nor is one the helper would
     // refuse for its size: that refusal names no request, so it ends the connection for every other call.
+    var written = false
     if orderLock.lock(before: due) {
       if queue.sync(execute: { ticket?.cancelled == true }) {
         finish(id, .failure(HelperFailure(code: "cancelled", message: "The request was cancelled.")))
       } else if line.count - 1 > maxFrameBytes {
         finish(id, .failure(HelperFailure(code: "request_too_large", message: "The request is larger than \(maxFrameBytes >> 20) MB, so it was not sent. Send less at once.")))
       } else if socket.write(line, deadline: due) {
+        written = true
         queue.sync { ticket?.sent = true }
       } else {
         finish(id, .failure(stoppedFailure))
@@ -255,9 +257,12 @@ final class HelperClient: @unchecked Sendable {
       orderLock.unlock()
     }
     if done.wait(wallTimeout: .now() + max(0, due.timeIntervalSinceNow)) == .timedOut {
-      // Later requests must not run behind one whose caller has given up.
-      finish(id, .failure(HelperFailure(code: "timeout", message: "The helper did not answer \(method) in time. It may or may not have run.")))
-      socket.shut()
+      let message = written ? "The helper did not answer \(method) in time. It may or may not have run."
+        : "\(method) waited too long behind other calls to the helper, so it was not sent."
+      let timedOut = finish(id, .failure(HelperFailure(code: "timeout", message: message)))
+      // Later requests must not run behind one whose caller has given up. A reply that came first leaves the
+      // connection to the other calls, and so does a request that was never written.
+      if timedOut, written { socket.shut() }
       done.wait()
     }
     switch outcome! {
@@ -266,10 +271,13 @@ final class HelperClient: @unchecked Sendable {
     }
   }
 
-  // Completes a request once: a reply, a timeout and a disconnect may race, and only the first counts.
-  private func finish(_ id: Int, _ result: Result<Any, HelperFailure>) {
+  // Completes a request once: a reply, a timeout and a disconnect may race, and only the first counts. Returns
+  // whether this call was the first.
+  @discardableResult
+  private func finish(_ id: Int, _ result: Result<Any, HelperFailure>) -> Bool {
     let pending = queue.sync { waiting.removeValue(forKey: id) }
     pending?.finish(result)
+    return pending != nil
   }
 
   private let stoppingFailure = HelperFailure(code: "stopping", message: "This command is stopping, so the request was not sent.")

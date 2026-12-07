@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A call that times out leaves the other calls running.** The command closes its connection to the helper on a timeout only when the timed-out call was sent and its time ran out before the reply, so a reply that arrives at the deadline, or a call that never got its turn to be sent (which now says it was not sent), no longer ends the other calls of the session.
 - **Starting an app hidden passes the effect gate.** A ready operation that starts its app, or a check of its Automation grant that does, no longer starts it after the request was cancelled or ran out of time.
 - **`list_windows` asks Accessibility only about allowed apps.** Windows of apps not on the list are listed from the window server alone, so such an app is never sent a request and one that hangs no longer holds up the list; for allowed apps, Accessibility is asked once per app.
 - **Finder and attachments.** `get_tags` and `set_tags` check a link by where it leads, since macOS sets a link's tags on its target (observed on macOS 27.2), so a link in the home folder can no longer change the tags of a file outside reach. `set_tags`, and `trash` of a link, check for a cancel and the deadline right before the change. WhatsApp `save_media` and Messages `save_attachment` copy only a regular file of at most 4 GB, and leave no folder behind when the copy fails.
