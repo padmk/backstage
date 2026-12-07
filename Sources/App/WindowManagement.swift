@@ -90,6 +90,16 @@ private func axWindowsById(_ pid: pid_t) -> [CGWindowID: AXUIElement] {
   return found
 }
 
+// The app's windows as Accessibility lists them, by window id, each with its place in that list, which is the
+// window number get_window_state and screenshot take.
+private func axWindowsWithIndex(_ pid: pid_t) -> [CGWindowID: (element: AXUIElement, index: Int)] {
+  var found: [CGWindowID: (element: AXUIElement, index: Int)] = [:]
+  for (index, window) in windows(of: AXUIElementCreateApplication(pid)).enumerated() {
+    if let number = windowNumber(of: window) { found[number] = (window, index) }
+  }
+  return found
+}
+
 private func isModal(_ window: AXUIElement) -> Bool {
   boolAttribute(window, "AXModal") || ((attribute(window, kAXChildrenAttribute) as? [AXUIElement]) ?? []).contains {
     stringAttribute($0, kAXRoleAttribute) == "AXSheet"
@@ -105,19 +115,23 @@ func listWindows(params: JSON) throws -> JSON {
   let allDisplays = displays()
   let trusted = AXIsProcessTrusted()
   let namesKnown = CGPreflightScreenCaptureAccess()
-  var enriched: [pid_t: [CGWindowID: AXUIElement]] = [:]
+  // Accessibility's windows, asked for once per process.
+  var enriched: [pid_t: [CGWindowID: (element: AXUIElement, index: Int)]] = [:]
   var entries: [JSON] = []
   for window in serverWindows() {
     guard let running = apps[window.pid], running.activationPolicy != .prohibited else { continue }
     if let only, window.pid != only.pid { continue }
-    // Apps keep windows that are no documents (toolbars, tab bars, offscreen buffers). One that is not drawn now
-    // counts only when it has a name (a window on another Space has one) or, without Screen Recording to tell,
-    // when it is large enough to be a document.
-    if !window.onScreen, namesKnown ? !window.named : window.frame.height < 60 {
-      if !(trusted && !locked && axWindowsById(window.pid)[window.id] != nil) { continue }
-    }
     let app = identity(of: running)
     let access = ApprovalGate.access(app)
+    // Accessibility is asked only about apps agents may use, and only for a process the kernel identifies, so an app
+    // that is not allowed is never sent a request, nor holds up the list by not answering one.
+    let readable = access == .allowed && app.processStart != nil && trusted && !locked
+    if readable, enriched[window.pid] == nil { enriched[window.pid] = axWindowsWithIndex(window.pid) }
+    let known = readable ? enriched[window.pid]?[window.id] : nil
+    // Apps keep windows that are no documents (toolbars, tab bars, offscreen buffers). One that is not drawn now
+    // counts only when it has a name (a window on another Space has one), when Accessibility lists it, or, without
+    // Screen Recording to tell, when it is large enough to be a document.
+    if !window.onScreen, namesKnown ? !window.named : window.frame.height < 60, known == nil { continue }
     var entry: JSON = [
       "id": Int(window.id), "app": app.name, "bundle_id": app.bundleId, "access": access.rawValue,
       "frame": window.frame.json, "front_index": window.order, "on_screen": window.onScreen,
@@ -125,9 +139,8 @@ func listWindows(params: JSON) throws -> JSON {
     ]
     if let display = displayContaining(window.frame, in: allDisplays) { entry["display"] = Int(display.id) }
     // Window details only for the process the access was decided for.
-    if access == .allowed, app.processStart != nil, trusted, !locked {
-      if enriched[window.pid] == nil { enriched[window.pid] = axWindowsById(window.pid) }
-      if let element = enriched[window.pid]?[window.id] {
+    if readable {
+      if let (element, index) = known {
         entry["title"] = clamped(stringAttribute(element, kAXTitleAttribute) ?? "")
         entry["minimized"] = boolAttribute(element, kAXMinimizedAttribute)
         entry["fullscreen"] = boolAttribute(element, "AXFullScreen")
@@ -135,7 +148,7 @@ func listWindows(params: JSON) throws -> JSON {
         entry["movable"] = isSettable(element, kAXPositionAttribute)
         entry["resizable"] = isSettable(element, kAXSizeAttribute)
         // The app's own number for it, as get_window_state and screenshot take it.
-        if let index = windows(of: AXUIElementCreateApplication(window.pid)).firstIndex(where: { CFEqual($0, element) }) { entry["window"] = index }
+        entry["window"] = index
         // Not minimized, not hidden, yet not drawn: most likely on another Space.
         entry["space"] = window.onScreen ? "current" : (boolAttribute(element, kAXMinimizedAttribute) || running.isHidden ? "unknown" : "other")
       } else {
@@ -147,6 +160,9 @@ func listWindows(params: JSON) throws -> JSON {
     }
     entries.append(entry)
   }
+  // Titles read before a lock that came while the list was made would show after it: such a list is made again from
+  // the window server alone.
+  if !locked, isScreenLocked() { return try listWindows(params: params) }
   var result: JSON = ["displays": allDisplays.map(describe), "windows": entries, "screen_locked": locked]
   if let front = onMain({ NSWorkspace.shared.frontmostApplication }) { result["front_app"] = front.localizedName ?? front.bundleIdentifier ?? "" }
   if locked { result["note"] = "The screen is locked, so windows come from the window server only: no titles or states." }
