@@ -39,11 +39,13 @@ private let reveal = Operation(
   return ["path": url.path, "verified": paths(urls).contains { URL(fileURLWithPath: $0).standardizedFileURL.path == url.path }]
 }
 
+// Tags are set on what a link leads to, not on the link: observed on macOS 27.2.1, setResourceValue with tagNamesKey
+// on a symbolic link wrote the tags to its target and left the link without any. So a link is checked by its target.
 private let getTags = Operation(
   name: "get_tags", summary: "Read a file's Finder tags", effect: .reads,
   arguments: [Argument(name: "path", kind: .string, required: true, description: "Absolute path, or one starting with ~")]
 ) { arguments in
-  let url = try userPath(arguments)
+  let url = try userPath(arguments, followingLink: true)
   return ["path": url.path, "tags": try url.resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []]
 }
 
@@ -54,8 +56,9 @@ private let setTags = Operation(
     Argument(name: "tags", kind: .string, required: true, description: "Tag names separated by commas; empty removes every tag"),
   ]
 ) { arguments in
-  let url = try userPath(arguments)
+  let url = try userPath(arguments, followingLink: true)
   let tags = try string(arguments, "tags").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+  try beginEffect()
   try (url as NSURL).setResourceValue(tags, forKey: .tagNamesKey)
   var fresh = url
   fresh.removeAllCachedResourceValues()
@@ -74,6 +77,7 @@ private let trash = Operation(
   var trashed: Any = ""
   if isLink {
     var location: NSURL?
+    try beginEffect()
     try FileManager.default.trashItem(at: url, resultingItemURL: &location)
     trashed = location?.absoluteString ?? ""
   } else {

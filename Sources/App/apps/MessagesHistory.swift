@@ -285,11 +285,6 @@ let messagesSaveAttachment = Operation(
   guard (try? source.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else {
     throw HelperError(code: "not_found", message: "Message \(id)'s attachment is not on this Mac; Messages downloads it when the user opens it.")
   }
-  let destination = try newCopyFolder(.messagesAttachments).appendingPathComponent(source.lastPathComponent)
-  do {
-    try FileManager.default.copyItem(at: source, to: destination)
-  } catch {
-    throw HelperError(code: "action_failed", message: "The attachment could not be copied: \(error.localizedDescription)")
-  }
+  let destination = try copyOut(source, to: .messagesAttachments, what: "Message \(id)'s attachment")
   return ["message": id, "path": destination.path]
 }

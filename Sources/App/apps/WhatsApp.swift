@@ -224,12 +224,7 @@ private let saveMedia = Operation(
   guard FileManager.default.fileExists(atPath: source.path) else {
     throw HelperError(code: "not_found", message: "Message \(id)'s attachment is not on this Mac; WhatsApp downloads it when the user opens it.")
   }
-  let destination = try newCopyFolder(.whatsAppMedia).appendingPathComponent(source.lastPathComponent)
-  do {
-    try FileManager.default.copyItem(at: source, to: destination)
-  } catch {
-    throw HelperError(code: "action_failed", message: "The attachment could not be copied: \(error.localizedDescription)")
-  }
+  let destination = try copyOut(source, to: .whatsAppMedia, what: "Message \(id)'s attachment")
   return ["message": id, "path": destination.path]
 }
 

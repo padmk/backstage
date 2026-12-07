@@ -127,6 +127,37 @@ func newCopyFolder(_ kind: CopyFolder) throws -> URL {
   return folder
 }
 
+// An attachment larger than this is not copied: an agent has no use for it, and it would fill the disk. The same
+// bound as a Photos export.
+let maxCopiedBytes: Int64 = 4 << 30
+
+// Copies one regular file an app keeps out of others' reach into a new private copy folder, and returns the copy. A
+// folder, a link or another kind of entry, and a file over maxCopiedBytes, are refused; a copy that fails leaves no
+// folder behind. `what` names the file in messages.
+func copyOut(_ source: URL, to kind: CopyFolder, what: String) throws -> URL {
+  // A file whose type or size cannot be read is refused like any file that is not a regular one.
+  // try?: an unreadable entry is reported by the guard below.
+  let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+  guard values?.isRegularFile == true, values?.isSymbolicLink != true, let size = values?.fileSize else {
+    throw HelperError(code: "not_found", message: "\(what) is not a file on this Mac.")
+  }
+  guard Int64(size) <= maxCopiedBytes else {
+    throw HelperError(code: "action_failed", message: "\(what) is larger than \(maxCopiedBytes >> 30) GB, so it was not copied.")
+  }
+  // A request stopped while the database and the file were read copies nothing.
+  try currentConnection()?.throwIfStopped()
+  let folder = try newCopyFolder(kind)
+  let destination = folder.appendingPathComponent(source.lastPathComponent)
+  do {
+    try FileManager.default.copyItem(at: source, to: destination)
+  } catch {
+    // A folder left behind on failure holds no result and only takes space.
+    try? FileManager.default.removeItem(at: folder)
+    throw HelperError(code: "action_failed", message: "\(what) could not be copied: \(error.localizedDescription)")
+  }
+  return destination
+}
+
 // A file an allowed app may be handed: one of the user's own reachable files, or a copy Backstage made, such as a
 // recording, with links resolved.
 func openableFile(_ text: String) throws -> URL { try openableFile(text, home: resolvedHome) }
