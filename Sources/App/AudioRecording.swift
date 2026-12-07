@@ -75,16 +75,30 @@ private func runsInsideBundle(_ pid: pid_t, of app: AppIdentity) -> Bool {
   return executable.hasPrefix(URL(fileURLWithPath: bundle).resolvingSymlinksInPath().path + "/")
 }
 
-// The app's own audio clients: the app, the processes it started, and those that run from inside its bundle.
+// Whether the app's process is still the one the request was decided for; a pid that went to another process would
+// make that process's children look like the app's.
+private func isSameProcess(_ app: AppIdentity) -> Bool {
+  app.processStart != nil && processStart(of: app.pid) == app.processStart
+}
+
+// The app's own audio clients: the app, the processes it started, and those that run from inside its bundle. A tap
+// also takes every process with one of the listed bundle ids, so only the app's own id and those of processes inside
+// its bundle are listed: a process the app started from another app, such as a browser it opened, is taken by its
+// process alone, and other instances of that app stay out. Nothing while the app's process is not the one decided for.
 private func audioProcesses(of app: AppIdentity) -> (objects: [AudioObjectID], bundleIds: [String]) {
+  guard isSameProcess(app) else { return ([], [app.bundleId]) }
   var objects: [AudioObjectID] = []
   var bundleIds: Set<String> = [app.bundleId]
   for object in audioProcessObjects() {
     let pid: pid_t = property(object, kAudioProcessPropertyPID, 0)
-    let bundleId = stringProperty(object, kAudioProcessPropertyBundleID)
-    guard pid > 0, descends(pid, from: app.pid) || runsInsideBundle(pid, of: app) else { continue }
-    objects.append(object)
-    if !bundleId.isEmpty { bundleIds.insert(bundleId) }
+    guard pid > 0 else { continue }
+    if runsInsideBundle(pid, of: app) {
+      objects.append(object)
+      let bundleId = stringProperty(object, kAudioProcessPropertyBundleID)
+      if !bundleId.isEmpty { bundleIds.insert(bundleId) }
+    } else if descends(pid, from: app.pid) {
+      objects.append(object)
+    }
   }
   return (objects.sorted(), bundleIds.sorted())
 }
@@ -176,6 +190,8 @@ private final class AppAudioRecorder {
   }
 
   func start(writingTo url: URL) throws {
+    // The tap mutes the app, so a request already stopped makes none.
+    try currentConnection()?.throwIfStopped()
     var status = AudioHardwareCreateProcessTap(description, &tap)
     guard status == noErr else { throw failure("Creating the audio tap", status) }
     var format: AudioStreamBasicDescription = property(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription())
@@ -197,6 +213,8 @@ private final class AppAudioRecorder {
       self?.receive(input, format: tapFormat)
     }
     guard status == noErr else { throw failure("Starting the recording", status) }
+    // The recording starts here, so a request stopped while the tap was made does not start it.
+    try currentConnection()?.throwIfStopped()
     status = AudioDeviceStart(device, procedure)
     guard status == noErr else { throw failure("Starting the recording", status) }
     let timer = DispatchSource.makeTimerSource(queue: processQueue)
@@ -233,6 +251,8 @@ private final class AppAudioRecorder {
   // Adds processes the app started since the tap was made; a tap whose description cannot change keeps the ones it has.
   // Runs on processQueue.
   private func followNewProcesses() {
+    // Once the app's process has gone, its pid can go to another process, whose children are not the app's.
+    guard isSameProcess(app) else { return }
     let current = audioProcesses(of: app)
     guard current.objects != tapped, tap != kAudioObjectUnknown else { return }
     description.processes = current.objects
@@ -287,7 +307,7 @@ func recordAudio(app: AppIdentity, params: JSON, session: ApprovalSession, conne
   let pressed = params["press"] as? Int
 
   let folder = try newCopyFolder(.audioRecordings)
-  let url = folder.appendingPathComponent("\(app.name) \(timestampForFileName()).m4a")
+  let url = folder.appendingPathComponent(recordingFileName(appName: app.name, bundleId: app.bundleId, timestamp: timestampForFileName()))
   let recorder = AppAudioRecorder(app: app)
   do {
     try recorder.start(writingTo: url)
@@ -302,6 +322,10 @@ func recordAudio(app: AppIdentity, params: JSON, session: ApprovalSession, conne
   var ended = "time_limit"
   do {
     if let pressed {
+      // Checked when the request began; making the tap took a moment, in which any of them may have changed.
+      try ApprovalGate.require(app, session: session)
+      try requireSameProcess(app)
+      try requireScreenUnlocked("record_audio", params: params, app: app, session: session)
       try requireAccessibility()
       result["press"] = try acting(app: app, session: session) {
         try performAction("press", app: app, params: ["app": app.bundleId, "element": pressed], session: session)
@@ -309,6 +333,11 @@ func recordAudio(app: AppIdentity, params: JSON, session: ApprovalSession, conne
     }
     while Date().timeIntervalSince(started) < limit {
       try connection.throwIfStopped()
+      // An app that quit plays nothing more, and its pid may go to another process.
+      if !isSameProcess(app) {
+        ended = "app_quit"
+        break
+      }
       if let last = recorder.state.lastSound, Date().timeIntervalSince(last) >= silence {
         ended = "silence"
         break
@@ -336,6 +365,28 @@ func recordAudio(app: AppIdentity, params: JSON, session: ApprovalSession, conne
     result["note"] = "Nothing was heard: the app played nothing, or its own volume is off. Check that playback started."
   }
   return result
+}
+
+// One file name inside the recording's own folder. The app's name is its own text, so a separator or a leading dot
+// in it could name a path elsewhere or a hidden file; those are replaced, and an app whose name leaves nothing is
+// named by its bundle id.
+func recordingFileName(appName: String, bundleId: String, timestamp: String) -> String {
+  // Scalar by scalar, so a separator a combining mark follows is replaced too; and at most 120 bytes, well inside the
+  // file system's 255 for one name with the time stamp.
+  func cleaned(_ text: String) -> String {
+    let unsafe = CharacterSet(charactersIn: "/:\\").union(.newlines).union(.controlCharacters)
+    var scalars = String.UnicodeScalarView()
+    for scalar in text.unicodeScalars { scalars.append(unsafe.contains(scalar) ? "-" : scalar) }
+    let trimmed = String(scalars).trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".-")))
+    var name = ""
+    for character in trimmed {
+      guard name.utf8.count + String(character).utf8.count <= 120 else { break }
+      name.append(character)
+    }
+    return name.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".-")))
+  }
+  let name = [cleaned(appName), cleaned(bundleId)].first { !$0.isEmpty } ?? "Recording"
+  return "\(name) \(timestamp).m4a"
 }
 
 private func timestampForFileName() -> String {
