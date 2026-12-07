@@ -49,7 +49,7 @@ struct WaitingSection: View {
       } else {
         HStack(spacing: 6) {
           Button(ControlTexts.notNow) { model.notNow(request) }.buttonStyle(ChoiceStyle(kind: .plain, compact: true))
-          Button(opened ? ControlTexts.openSettings : ControlTexts.allow) {
+          Button(model.allowLabel(for: permission)) {
             if opened { model.openSettings(for: permission) } else { model.allow(permission) }
           }.buttonStyle(ChoiceStyle(kind: .primary, compact: true))
         }

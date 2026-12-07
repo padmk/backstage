@@ -26,7 +26,7 @@ private struct PermissionRow: View {
       } else if model.prompting.contains(permission) {
         Text(ControlTexts.waitingForMacOS).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.secondary)
       } else {
-        Button(opened ? ControlTexts.openSettings : ControlTexts.allow) {
+        Button(model.allowLabel(for: permission)) {
             if opened { model.openSettings(for: permission) } else { model.allow(permission) }
           }.buttonStyle(ChoiceStyle(kind: .plain, compact: true))
       }
@@ -69,7 +69,7 @@ private struct GrantRow: View {
         switch state {
         case .granted: Allowed()
         case .denied:
-          Button(ControlTexts.allow) { model.allowInSettings(grant) }.buttonStyle(ChoiceStyle(kind: .plain, compact: true))
+          Button(ControlTexts.openSettings) { model.allowInSettings(grant) }.buttonStyle(ChoiceStyle(kind: .plain, compact: true))
         case .notAsked, .unknown:
           Button(ControlTexts.allow) { model.request([grant]) }.buttonStyle(ChoiceStyle(kind: .plain, compact: true))
         }

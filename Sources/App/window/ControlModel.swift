@@ -183,6 +183,12 @@ let accessibilityId = "accessibility"
 
   func state(of permission: SystemPermission) -> PermissionState { permissions[permission] ?? .unknown }
 
+  // The button for a permission that is off says where it leads: macOS's prompt, or System Settings once the user is
+  // there or macOS has answered no, where `allow` leads too.
+  func allowLabel(for permission: SystemPermission) -> String {
+    inSettings.contains(permission.rawValue) || state(of: permission) == .denied ? ControlTexts.openSettings : ControlTexts.allow
+  }
+
   // The user chose Allow for one of Backstage's own permissions: macOS's prompt, or its pane in System Settings.
   // When the prompt ends without the grant, or macOS shows none, the row says what to turn on in System Settings
   // and offers to open it, so Allow never leaves the user without a next step. The answer is still watched.

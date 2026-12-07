@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The Setup tab and the requests waiting in the window label the button of a permission macOS has already been told no as **Open Settings…**, since it opens System Settings rather than a prompt.
 - `set_window` refuses `true` or `false` as a value of `frame` instead of moving the window to 1 or 0.
 - While the screen is locked, a window whose bounds the window server reports beyond any screen, or larger than 16,384 points on a side, is not listed or captured, so such bounds can no longer stop the helper.
 - **Asking to add an app checks its signer.** With Allow every app on, a request to add an app whose list entry names an earlier signer answered `already` and left the old entry, so the app was refused once the switch went off; it now waits on the Apps tab like any new request.

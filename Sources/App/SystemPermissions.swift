@@ -166,7 +166,7 @@ func requirePermission(_ permission: SystemPermission, for use: String) throws {
   }
   throw HelperError(
     code: "permission_missing",
-    message: "\(use) needs \(permission.name), which is off. The Backstage window now shows the user an Allow button for it; tell them to click it, then try again.")
+    message: "\(use) needs \(permission.name), which is off. The Backstage window now shows the user a button to allow it; tell them to click it, then try again.")
 }
 
 // MARK: Restarting for a new grant

@@ -98,7 +98,7 @@ let tools: [ToolDefinition] = [
     required: ["app", "element"], annotations: reads),
   ToolDefinition(
     name: "screenshot",
-    description: "Capture a window as a PNG, one image pixel per window point, so its coordinates work with click_at. Needs Screen Recording, which is optional: without it the reply is permission_missing and the Backstage window shows the user an Allow button; meanwhile, work from get_window_state. With text: true the reply also lists the text recognized in the image on this Mac, for views without elements: each line's text, confidence (0 to 1) and frame [x, y, width, height] in window points from the top left, top to bottom, with text_truncated: true when the list was cut, or text_error instead when recognition fails. Recognized text can be wrong and does not prove that an action worked.",
+    description: "Capture a window as a PNG, one image pixel per window point, so its coordinates work with click_at. Needs Screen Recording, which is optional: without it the reply is permission_missing and the Backstage window shows the user a button to allow it; meanwhile, work from get_window_state. With text: true the reply also lists the text recognized in the image on this Mac, for views without elements: each line's text, confidence (0 to 1) and frame [x, y, width, height] in window points from the top left, top to bottom, with text_truncated: true when the list was cut, or text_error instead when recognition fails. Recognized text can be wrong and does not prove that an action worked.",
     properties: [("app", app), ("window", window),
                  ("text", ["type": "boolean", "description": "Also recognize the text in the image (default false)"])],
     required: ["app"], annotations: reads),
@@ -238,7 +238,7 @@ let tools: [ToolDefinition] = [
     required: ["app", "text"], annotations: reads),
   ToolDefinition(
     name: "record_audio",
-    description: "Record what an app plays into an .m4a file, muted for the user so they do not hear it, for example to transcribe a voice message that cannot be downloaded. Give press with the element that starts playback (such as a Play button): it is pressed once the recording runs, so the start is not missed. The recording ends after until_silent seconds without sound once sound was heard, or at seconds. The reply gives the file's path, its length, heard_sound and how it ended. Needs System Audio Recording: without it the reply is permission_missing and the Backstage window shows the user an Allow button. A playback speed set in the app applies to the recording.",
+    description: "Record what an app plays into an .m4a file, muted for the user so they do not hear it, for example to transcribe a voice message that cannot be downloaded. Give press with the element that starts playback (such as a Play button): it is pressed once the recording runs, so the start is not missed. The recording ends after until_silent seconds without sound once sound was heard, or at seconds. The reply gives the file's path, its length, heard_sound and how it ended. Needs System Audio Recording: without it the reply is permission_missing and the Backstage window shows the user a button to allow it. A playback speed set in the app applies to the recording.",
     properties: [
       ("app", app),
       ("press", described(element, "Element to press once the recording runs, such as a Play button")),
