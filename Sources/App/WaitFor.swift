@@ -23,6 +23,8 @@ func waitFor(app: AppIdentity, params: JSON, connection: Connection) throws -> J
   for key in ["text", "role", "gone", "timeout"] { read[key] = nil }
   let started = Date()
   let watch = ChangeWatch(app: app)
+  // Numbers from here on were given out by this wait's looks.
+  let mintedFrom = session.table.nextFreeNumber
   while true {
     try connection.throwIfStopped()
     let readAt = Date()
@@ -39,6 +41,7 @@ func waitFor(app: AppIdentity, params: JSON, connection: Connection) throws -> J
       // rather than a Look button above it.
       let exact = "\"\(text)\""
       let match = candidates.first { $0.localizedCaseInsensitiveContains(exact) } ?? candidates.first
+      settleLook(tree, shownLine: gone ? nil : match, mintedFrom: mintedFrom, pid: app.pid, table: session.table)
       return (match, tree.partialReason == nil)
     }
     let waited = Int(Date().timeIntervalSince(started) * 1000)
@@ -68,6 +71,18 @@ func waitFor(app: AppIdentity, params: JSON, connection: Connection) throws -> J
     let earliest = min(readAt.addingTimeInterval(minReadGapSeconds), deadline)
     while Date() < earliest { watch.wait(until: earliest) }
   }
+}
+
+// Each look numbers the elements it meets, and apps such as System Settings hand out new ones on every read. A look
+// keeps the numbers of what it saw, so the next look of an unchanged window gives out none, and gives up those that
+// earlier looks of the same wait (from `mintedFrom` on) gave to elements no longer there, so looks neither push out
+// the numbers the agent holds nor use up the session's range. The line the reply shows counts as read as the look saw
+// it, so acting on its element right after is not refused as stale.
+func settleLook(_ tree: RenderedTree, shownLine: String?, mintedFrom: Int, pid: pid_t, table: ElementTable) {
+  if let shown = shownLine.flatMap(number(ofLine:)), let fingerprint = tree.fingerprints[shown] {
+    table.acknowledge([shown: fingerprint])
+  }
+  table.forget(numbersFrom: mintedFrom, pid: pid, keeping: Set(tree.lines.compactMap(number(ofLine:))))
 }
 
 // Whether a tree line's element has this role or subrole: Button matches "Button" and "Row(Button)", not

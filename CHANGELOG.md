@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`wait_for` keeps the element table small and its line usable.** Each look gives up the element numbers it made except the one of the line it returns, so waiting in an app that hands out new elements on every read (such as System Settings) no longer pushes out the numbers the agent holds, and the element of the returned line can be acted on right away instead of answering `stale_element`.
 - **Element numbers and the last read belong to one process.** When an app's process id goes to another process, the first request that reaches the new process drops the session's element numbers and last read of that id, so an old number cannot name an element of the new process and no change is reported against the old one.
 - **Change reports stop when the app may no longer be read.** The `state` an action reports reads the app again for up to 5 s; each of those reads, and the report itself, now first checks that the app is still on the list, that its process is the same, that the screen is unlocked (or the read is of the menu bar) and that the request was not cancelled or out of time. When a check fails, `state` is `unknown` with the reason and shows nothing it read. `get_window_state` with `menu_bar: true` of an app without a menu bar answers `window_not_found` instead of reading a window.
 
