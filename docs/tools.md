@@ -125,7 +125,7 @@ Every action reply says how it was delivered and what changed:
   - A value or a label longer than 300 characters shows its start, its `length` or `label_length`, and a `digest` of all of it, so a change anywhere in it shows as a changed line; read the rest with `read_text`.
 - `focus_returned: true`: the app brought itself forward in response, and the helper gave the focus back to the app the user was in.
 
-Requests for the same app run one at a time, also across agents, so two sessions never interleave their input in one app. Actions, `run_actions`, `run_menu_command`, `record_audio`, window changes, `launch_app` with `files` and ready operations that change something in a running app are refused with `user_active` while the user works in that app.
+Requests for the same app run one at a time, also across agents, so two sessions never interleave their input in one app. The calls of one session to this Mac also run one after another, so while `record_audio` (up to 180 s) or `wait_for` (up to 30 s) runs, that session's other calls wait; another session is not held up unless it works in the same app. Actions, `run_actions`, `run_menu_command`, `record_audio`, window changes, `launch_app` with `files` and ready operations that change something in a running app are refused with `user_active` while the user works in that app.
 
 ## Errors
 
