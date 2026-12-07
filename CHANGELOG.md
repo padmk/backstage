@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Programs the command runs end within their time.** A program `setup` or the command runs that ignores SIGTERM at its time limit is killed after 2 s, and one whose output a process it started keeps open fails after 2 s instead of holding the command until that process ends.
 - **A call that times out leaves the other calls running.** The command closes its connection to the helper on a timeout only when the timed-out call was sent and its time ran out before the reply, so a reply that arrives at the deadline, or a call that never got its turn to be sent (which now says it was not sent), no longer ends the other calls of the session.
 - **Starting an app hidden passes the effect gate.** A ready operation that starts its app, or a check of its Automation grant that does, no longer starts it after the request was cancelled or ran out of time.
 - **`list_windows` asks Accessibility only about allowed apps.** Windows of apps not on the list are listed from the window server alone, so such an app is never sent a request and one that hangs no longer holds up the list; for allowed apps, Accessibility is asked once per app.
