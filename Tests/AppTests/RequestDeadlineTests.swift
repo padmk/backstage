@@ -80,6 +80,16 @@ private func code(of error: any Error) -> String? { (error as? HelperError)?.cod
     } throws: { code(of: $0) == "expired" }
   }
 
+  // An app that a ready operation starts hidden is not started once the request is out of time.
+  @Test func noAppIsStartedPastTheDeadline() throws {
+    let pair = try SocketPair()
+    pair.connection.begin(generation: 0, id: "1", deadline: Date().addingTimeInterval(-1))
+    let missing = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID().uuidString).app").path
+    #expect {
+      try withCurrentConnection(pair.connection) { try startAppHidden(at: missing, name: "Missing") }
+    } throws: { code(of: $0) == "expired" }
+  }
+
   // Once one effect may have begun, a cancel can no longer report that nothing was done.
   @Test func aStopAfterAnEffectBeganLeavesTheOutcomeUnknown() throws {
     let pair = try SocketPair()

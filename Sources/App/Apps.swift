@@ -192,6 +192,8 @@ func startAppHidden(at path: String, name: String) throws -> NSRunningApplicatio
   // Without it the app reopens the windows it had when it last quit, which can show alerts no one sees.
   configuration.arguments = ["-ApplePersistenceIgnoreState", "YES"]
   let outcome = AsyncOutcome<NSRunningApplication>()
+  // Starting an app is an effect, also when a ready operation or a grant check starts it only to talk to it.
+  try beginEffect()
   NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: configuration, completionHandler: launchHandler(outcome, name: name))
   let deadline = Date().addingTimeInterval(startSeconds)
   guard let result = outcome.wait(until: .now() + startSeconds) else {
