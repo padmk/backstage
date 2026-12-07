@@ -68,7 +68,7 @@ CI (`.github/workflows/ci.yml`) runs on `macos-26` on every push to `main` and e
 
 1. Set `Product.version` in `Sources/HelperLink/Product.swift`.
 2. Head the release's section of `CHANGELOG.md` with `## <version>`, exactly; its text becomes the release notes.
-3. Have GPT-6.2 Sol at `xhigh` review the whole difference since the previous `v<version>` tag, given only the code and the project's rules, not earlier findings; confirm each finding in the code and fix the confirmed ones first. Reviews of single changes miss what lies between them.
+3. Review the whole difference since the previous `v<version>` tag independently, given only the code and the project's rules, not earlier findings; confirm each finding in the code and fix the confirmed ones first. Reviews of single changes miss what lies between them.
 4. Push `main` and wait until CI passes for that commit.
 5. Push the tag `v<version>` on that commit.
 
