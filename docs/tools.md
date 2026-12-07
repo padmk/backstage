@@ -121,7 +121,7 @@ Every action reply says how it was delivered and what changed:
   - `renumbered` lists elements that kept their content and only got a new number, as apps such as System Settings hand out new elements for unchanged ones; use the number shown there. It is present only when not empty.
   - `reordered: true` means lines came back in another order, such as a list sorted anew, with or without lines in `added` and `removed`; `changed` is then true. The next read of that place returns all of it, in the new order.
   - Each list shows at most 40 lines. `more_changes: true` or `more_renumbered: true` means one was cut, and the next read of that place returns all of it.
-  - `settled: false`, with a `note`, means the app was still changing. `{ "unknown": true, "reason": "..." }` means it cannot tell, for example when the window closed or the last read was partial. Changes outside the area last read do not show.
+  - `settled: false`, with a `note`, means the app was still changing. `{ "unknown": true, "reason": "..." }` means it cannot tell, for example when the window closed or the last read was partial, or because the app may no longer be read: it left the list, quit, the screen locked or the request was cancelled or ran out of time while the report waited; the reason names the code, and nothing read is shown. Changes outside the area last read do not show.
   - A value or a label longer than 300 characters shows its start, its `length` or `label_length`, and a `digest` of all of it, so a change anywhere in it shows as a changed line; read the rest with `read_text`.
 - `focus_returned: true`: the app brought itself forward in response, and the helper gave the focus back to the app the user was in.
 

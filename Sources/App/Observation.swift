@@ -214,6 +214,26 @@ func acting(app: AppIdentity, session: ApprovalSession, _ action: () throws -> J
   return result
 }
 
+// The checks a read of the app passed when the request began, made again for each read of a change report, which
+// can go on for seconds after the action: the user may remove the app from the list, the app may quit, the screen
+// may lock and the client may give up meanwhile. Nil while the app may still be read.
+func observationRefusal(app: AppIdentity, session: ApprovalSession, request: JSON) -> String? {
+  // The action has run, so a stop says only that the report ended, never that the request did nothing.
+  if let stop = currentConnection()?.stopCause {
+    return "\(stop.code): the request was \(stop.code == "expired" ? "out of time" : "cancelled") while its effect was being read"
+  }
+  do {
+    try ApprovalGate.require(app, session: session)
+    try requireSameProcess(app)
+    try requireScreenUnlocked("get_window_state", params: request, app: app, session: session)
+    return nil
+  } catch let error as HelperError {
+    return "\(error.code): \(error.message)"
+  } catch {
+    return error.localizedDescription
+  }
+}
+
 // `watch` was made before the action, so it holds what the app reported while the action ran.
 func observeChange(app: AppIdentity, session: ApprovalSession, watch: ChangeWatch?) -> JSON {
   guard let last = session.lock.withLock({ session.lastReads[app.pid] }) else {
@@ -258,6 +278,10 @@ func observeChange(app: AppIdentity, session: ApprovalSession, watch: ChangeWatc
       sleep(seconds: pollSeconds)
     }
     noticesAtRead = watch?.count ?? 0
+    // Nothing read before a refusal is reported either.
+    if let refusal = observationRefusal(app: app, session: session, request: last.request) {
+      return ["unknown": true, "reason": "Changes cannot be reported: \(refusal)"] as JSON
+    }
     let elapsed = Date().timeIntervalSince(started)
     let read: WindowRead
     do {
@@ -296,6 +320,10 @@ func observeChange(app: AppIdentity, session: ApprovalSession, watch: ChangeWatc
       settled = false
       break
     }
+  }
+  // The reads may have taken seconds; what they saw is shown only if the app may still be read now.
+  if let refusal = observationRefusal(app: app, session: session, request: last.request) {
+    return ["unknown": true, "reason": "Changes cannot be reported: \(refusal)"] as JSON
   }
   shownNumbers = Set(after.compactMap(number(ofLine:)))
   var report = changeReport(before: last.lines, after: after)

@@ -62,8 +62,21 @@ func readTree(app: AppIdentity, params: JSON, session: ApprovalSession, shownToA
   var selected: AXUIElement?
   if let number = params["root"] as? Int {
     roots = [try session.table.element(number, pid: app.pid)]
-  } else if params["menu_bar"] as? Bool == true, let menu = elementAttribute(application, kAXMenuBarAttribute) {
-    roots = [menu]
+  } else if params["menu_bar"] as? Bool == true {
+    // An app without a menu bar answers with nothing, never with a window the agent did not ask for.
+    switch readAttribute(application, kAXMenuBarAttribute) {
+    case .value(let value):
+      guard let menu = cfCast(value, to: AXUIElement.self, typeID: AXUIElementGetTypeID()) else {
+        throw HelperError(code: "window_not_found", message: "\(app.name) shows no menu bar.")
+      }
+      roots = [menu]
+    case .absent:
+      throw HelperError(code: "window_not_found", message: "\(app.name) shows no menu bar.")
+    case .unreadable(let error):
+      throw error == .cannotComplete
+        ? HelperError(code: "timeout", message: "\(app.name) did not answer while its menu bar was read. Try again.")
+        : HelperError(code: "action_failed", message: "\(app.name)'s menu bar could not be read (AX error \(error.rawValue)).")
+    }
   } else if params["menu_extras"] as? Bool == true {
     // The app's own items on the right of the menu bar, such as status icons.
     guard let extras = elementAttribute(application, "AXExtrasMenuBar") else {

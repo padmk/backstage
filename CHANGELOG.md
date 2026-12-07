@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Change reports stop when the app may no longer be read.** The `state` an action reports reads the app again for up to 5 s; each of those reads, and the report itself, now first checks that the app is still on the list, that its process is the same, that the screen is unlocked (or the read is of the menu bar) and that the request was not cancelled or out of time. When a check fails, `state` is `unknown` with the reason and shows nothing it read. `get_window_state` with `menu_bar: true` of an app without a menu bar answers `window_not_found` instead of reading a window.
+
 ## 0.4.0
 
 Sessions running an earlier version keep it after the update and ask for a new session; start new agent sessions to use 0.4.0.
