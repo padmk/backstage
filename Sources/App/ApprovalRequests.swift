@@ -59,7 +59,9 @@ func requestAddition(_ app: AppIdentity, client: String?) throws -> JSON {
   if app.bundleId.isEmpty || isNeverApproved(app.bundleId) || app.pid == getpid() {
     throw HelperError(code: "not_allowed", message: "\(app.name) is never available to agents.")
   }
-  if ApprovalStore.list().contains(where: { $0["bundle_id"] == app.bundleId }), ApprovalGate.access(app) == .allowed {
+  // On the list for this signer, not only allowed now: with Allow every app on, an entry for an earlier signer would
+  // pass for one, and the app would be refused once the switch is off.
+  if ApprovalStore.contains(bundleId: app.bundleId, signer: signingIdentity(of: app)) {
     return ["added": app.bundleId, "name": app.name, "already": true] as JSON
   }
   if try ApprovalRequests.add(app, client: client) {
