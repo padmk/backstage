@@ -3,6 +3,7 @@
 
 @testable import App
 import CoreGraphics
+import Foundation
 import Testing
 
 @Suite struct RequestedFrameTests {
@@ -12,6 +13,14 @@ import Testing
       helperError("invalid_request") { try requestedFrame(box) }
     }
     #expect(try requestedFrame(["x": -1920, "y": 25, "width": 800, "height": 600]) == CGRect(x: -1920, y: 25, width: 800, height: 600))
+  }
+
+  // JSON true and false arrive as numbers; as a coordinate they would move the window to 1 or 0.
+  @Test func trueOrFalseIsNoCoordinate() {
+    // try?: the texts are valid JSON; nil would fail the checks below anyway.
+    let decoded = { (text: String) -> Any? in try? JSONSerialization.jsonObject(with: Data(text.utf8)) }
+    helperError("invalid_request") { try requestedFrame(decoded(#"{"x": true, "y": 25, "width": 800, "height": 600}"#)) }
+    helperError("invalid_request") { try requestedFrame(decoded(#"{"x": 0, "y": 0, "width": 800, "height": false}"#)) }
   }
 
   @Test func aReplyRoundsAnyValueWithoutTrapping() {

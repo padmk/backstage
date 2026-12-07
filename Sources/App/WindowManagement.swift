@@ -296,8 +296,13 @@ private func waitFor(_ check: () -> Bool, seconds: Double) -> Bool {
 
 // The frame set_window asks for, refused unless every value is a plausible screen coordinate in points.
 func requestedFrame(_ value: Any?) throws -> CGRect {
-  guard let box = value as? JSON, let x = (box["x"] as? NSNumber)?.doubleValue, let y = (box["y"] as? NSNumber)?.doubleValue,
-    let width = (box["width"] as? NSNumber)?.doubleValue, let height = (box["height"] as? NSNumber)?.doubleValue,
+  // A JSON true or false arrives as a number too, and is no coordinate.
+  func coordinate(_ value: Any?) -> Double? {
+    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+    return number.doubleValue
+  }
+  guard let box = value as? JSON, let x = coordinate(box["x"]), let y = coordinate(box["y"]),
+    let width = coordinate(box["width"]), let height = coordinate(box["height"]),
     width > 0, height > 0, isPlausibleGeometry(CGRect(x: x, y: y, width: width, height: height))
   else {
     throw HelperError(code: "invalid_request",
