@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- While the screen is locked, a window whose bounds the window server reports beyond any screen, or larger than 16,384 points on a side, is not listed or captured, so such bounds can no longer stop the helper.
 - **Asking to add an app checks its signer.** With Allow every app on, a request to add an app whose list entry names an earlier signer answered `already` and left the old entry, so the app was refused once the switch went off; it now waits on the Apps tab like any new request.
 - **Programs the command runs end within their time.** A program `setup` or the command runs that ignores SIGTERM at its time limit is killed after 2 s, and one whose output a process it started keeps open fails after 2 s instead of holding the command until that process ends.
 - **A call that times out leaves the other calls running.** The command closes its connection to the helper on a timeout only when the timed-out call was sent and its time ran out before the reply, so a reply that arrives at the deadline, or a call that never got its turn to be sent (which now says it was not sent), no longer ends the other calls of the session.

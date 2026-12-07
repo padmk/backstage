@@ -22,18 +22,27 @@ struct LockedWindow {
   let bounds: CGRect
 }
 
+// A captured window is drawn into a bitmap of one pixel per point, so a window larger than this on either side, which
+// no display shows, is not captured.
+private let maxLockedWindowSide: CGFloat = 16384
+
 // The app's ordinary windows that were on screen when the screen locked, front to back.
 func lockedWindows(pid: pid_t) -> [LockedWindow] {
   let all = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]]) ?? []
-  return all.compactMap { info in
-    guard info[kCGWindowOwnerPID as String] as? pid_t == pid, info[kCGWindowLayer as String] as? Int == 0,
-      info[kCGWindowIsOnscreen as String] as? Bool == true,
-      let number = info[kCGWindowNumber as String] as? CGWindowID,
-      let box = info[kCGWindowBounds as String] as? NSDictionary, let bounds = CGRect(dictionaryRepresentation: box as CFDictionary),
-      bounds.width > 1, bounds.height > 1
-    else { return nil }
-    return LockedWindow(number: number, title: info[kCGWindowName as String] as? String ?? "", bounds: bounds)
-  }
+  return all.compactMap { lockedWindow($0, pid: pid) }
+}
+
+// One window of the window server's list, when it is an ordinary window of the app on screen with a size that can be
+// captured. The window server reports the bounds itself; one beyond any screen counts as none.
+func lockedWindow(_ info: [String: Any], pid: pid_t) -> LockedWindow? {
+  guard info[kCGWindowOwnerPID as String] as? pid_t == pid, info[kCGWindowLayer as String] as? Int == 0,
+    info[kCGWindowIsOnscreen as String] as? Bool == true,
+    let number = info[kCGWindowNumber as String] as? CGWindowID,
+    let box = info[kCGWindowBounds as String] as? NSDictionary, let bounds = CGRect(dictionaryRepresentation: box as CFDictionary),
+    isPlausibleGeometry(bounds), bounds.width > 1, bounds.height > 1,
+    bounds.width <= maxLockedWindowSide, bounds.height <= maxLockedWindowSide
+  else { return nil }
+  return LockedWindow(number: number, title: info[kCGWindowName as String] as? String ?? "", bounds: bounds)
 }
 
 // The requests that work on a locked screen when the user allows it: screenshots, and input by coordinates or
@@ -115,8 +124,8 @@ private func captureLockedWindow(_ window: LockedWindow, recognizeText: Bool) th
   guard let captured = (captureWindowList(mainConnection(), &number, 1, captureOptions)?.takeRetainedValue() as? [CGImage])?.first else {
     throw HelperError(code: "action_failed", message: "The window could not be captured.")
   }
-  let width = Int(window.bounds.width.rounded())
-  let height = Int(window.bounds.height.rounded())
+  let width = wholePoints(window.bounds.width)
+  let height = wholePoints(window.bounds.height)
   guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
