@@ -7,9 +7,8 @@ private struct Sidebar: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 9) {
-        Image(systemName: "cursorarrow")
-          .font(.system(size: 18, weight: .semibold)).frame(width: 31, height: 31)
-          .background(Palette.action, in: RoundedRectangle(cornerRadius: 9)).accessibilityHidden(true)
+        Horizon().frame(width: 34, height: 34)
+          .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)).accessibilityHidden(true)
         Text(Configuration.appName).font(.system(size: 19, weight: .bold, design: .rounded))
       }
       .padding(.leading, 10)
@@ -51,6 +50,12 @@ private struct Sidebar: View {
     .padding(.horizontal, 13)
     .frame(width: 194)
     .frame(maxHeight: .infinity, alignment: .top)
+    .background(alignment: .bottom) {
+      Horizon(landscapeOnly: true).frame(height: 182)
+        .mask(LinearGradient(colors: [.clear, .white, .white], startPoint: .top, endPoint: .bottom))
+        .padding(.bottom, 82)
+        .accessibilityHidden(true)
+    }
     .background(Palette.rail)
   }
 }

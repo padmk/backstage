@@ -124,3 +124,15 @@ The tag starts `.github/workflows/release.yml`. It builds the app and runs the t
 | `Tests/ToolTests/` | Protocol tests against a fake helper (`ServerTests`), app tests against a bare build (`HelperTests`), the app list as socket clients meet it (`AppListTests`), calls to another Mac through a stand-in for ssh (`RemoteComputerTests`), the command's socket, cancels and setup lock called directly (`ClientTests`), the live test and the benchmark |
 | `Tests/AppTests/` | The app's pure functions through `@testable import App`: ready operations' paths, values, scripts and databases, the app list's rules, menu safety and key combinations, change reports, recording and window rules, and text recognition (`TextRecognitionTests`) |
 | `Tests/Fixtures/target/` | The fixture app the live test and the benchmark operate |
+
+## Icon artwork
+
+The sidebar and icon use the vector artwork in `Sources/App/window/Horizon.swift`. Rebuild both the README icon and the full-bleed layer of the Icon Composer document from the repository root with Xcode installed.
+
+```sh
+dir=$(mktemp -d)
+swiftc -parse-as-library Sources/App/window/Horizon.swift assets/RenderIcon.swift -o "$dir/render-icon"
+"$dir/render-icon"
+xcrun actool --compile "$dir" --app-icon AppIcon --output-partial-info-plist "$dir/info.plist" --target-device mac --minimum-deployment-target 26.0 --platform macosx assets/AppIcon.icon
+cp "$dir/AppIcon.icns" "$dir/Assets.car" assets/
+```

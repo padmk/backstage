@@ -17,8 +17,17 @@ private let menuIconSize: CGFloat = 16
       if wanted, item == nil {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.autosaveName = Configuration.appName
-        let image = NSImage(systemSymbolName: "theatermasks", accessibilityDescription: Configuration.appName)
-        image?.isTemplate = true
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+          guard let context = NSGraphicsContext.current?.cgContext else { return false }
+          context.translateBy(x: -3, y: -3)
+          context.scaleBy(x: 0.245, y: 0.245)
+          context.addPath(Horizon.pointer.cgPath)
+          context.fillPath()
+          context.fillEllipse(in: CGRect(x: 60, y: 17, width: 23, height: 23))
+          return true
+        }
+        image.accessibilityDescription = Configuration.appName
+        image.isTemplate = true
         item.button?.image = image
         let menu = NSMenu()
         menu.delegate = self
