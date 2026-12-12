@@ -4,7 +4,7 @@
 import AppKit
 import SwiftUI
 
-private let panelSize = CGSize(width: 300, height: 250)
+private let panelSize = CGSize(width: 340, height: 290)
 private let screenMargin: CGFloat = 24
 private let grantCheckSeconds = 1.0
 // Long enough to find the list and drag; after that the row on the Setup tab still leads here.
@@ -21,12 +21,12 @@ private struct DragIntoSettingsView: View {
         // A file URL, which System Settings' lists take, rather than the file's contents.
         .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
         .help(ControlTexts.dragIntoList)
-      Text(ControlTexts.dragSteps).font(.system(size: 12)).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
-      Button(ControlTexts.done, action: close).buttonStyle(ChoiceStyle(kind: .plain, compact: true))
+      Text(ControlTexts.dragSteps).font(.system(size: 13)).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
+      Button(ControlTexts.done, action: close).buttonStyle(ChoiceStyle(kind: .primary, compact: true))
     }
     .padding(18)
     .frame(width: panelSize.width, height: panelSize.height)
-    .background(brandGradient.ignoresSafeArea())
+    .background(Palette.canvas.ignoresSafeArea())
   }
 }
 

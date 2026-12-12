@@ -1,65 +1,41 @@
-// Draws each tab of the Backstage window into a PNG for the documentation: the whole tab at the window's width,
-// at 2x, with the title bar band, the tabs, rounded corners and a shadow on a transparent background. It reads what
-// the window would show this process, and never shows a window, takes the focus or changes anything.
-
+// The documentation renderer uses the same workspace as the window, with the whole list visible.
 import AppKit
 import SwiftUI
 
-// The band holding the traffic lights and the tabs, and the margin the shadow falls into.
-private let titleBandHeight: CGFloat = 52
-private let shadowMargin: CGFloat = 40
-private let windowCornerRadius: CGFloat = 16
 private let renderScale: CGFloat = 2
-
-// The traffic lights as an inactive window shows them.
-private struct InactiveTrafficLights: View {
-  var body: some View {
-    HStack(spacing: 9) {
-      ForEach(0..<3, id: \.self) { _ in
-        Circle().fill(Color.white.opacity(0.16)).frame(width: 14, height: 14)
-      }
-    }
-  }
-}
 
 private struct RenderedWindow: View {
   let model: ControlModel
   let selection: ControlSelection
 
   var body: some View {
-    VStack(spacing: 0) {
-      ZStack {
-        ToolbarTabs(model: model, selection: selection)
-        InactiveTrafficLights().frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 19)
+    Workspace(model: model, selection: selection, expanded: true)
+      .frame(width: controlWindowWidth)
+      .frame(minHeight: controlWindowHeight, alignment: .top)
+      .fixedSize(horizontal: false, vertical: true)
+      .overlay(alignment: .topLeading) {
+        HStack(spacing: 8) {
+          ForEach([Color.red, .yellow, .green], id: \.self) { color in
+            Circle().fill(color).frame(width: 13, height: 13)
+          }
+        }.padding(16)
       }
-      .frame(height: titleBandHeight)
-      ControlContent(model: model, selection: selection).environment(\.colorScheme, .dark)
-    }
-    .frame(width: controlWindowWidth)
-    .fixedSize(horizontal: false, vertical: true)
-    .background(alignment: .top) {
-      VStack(spacing: 0) {
-        Palette.royal.frame(height: titleBandHeight)
-        brandGradient
-      }
-    }
-    .clipShape(RoundedRectangle(cornerRadius: windowCornerRadius, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: windowCornerRadius, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
-    // Even all round: a vertical offset comes out mirrored in cacheDisplay.
-    .shadow(color: .black.opacity(0.4), radius: 16)
-    .padding(shadowMargin)
+      .clipShape(RoundedRectangle(cornerRadius: 18))
+      .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Palette.line))
+      .shadow(color: .black.opacity(0.25), radius: 14)
+      .padding(32)
   }
 }
 
 // An NSHostingView in a borderless window that is never ordered in draws AppKit-backed controls such as the
 // switches, which ImageRenderer leaves out.
-@MainActor private func renderPNG(of view: some View) -> Data? {
-  let hosting = NSHostingView(rootView: view)
+@MainActor private func renderPNG(of view: some View, dark: Bool) -> Data? {
+  let hosting = NSHostingView(rootView: view.environment(\.colorScheme, dark ? .dark : .light))
   hosting.frame.size = hosting.fittingSize
   let window = NSWindow(contentRect: hosting.frame, styleMask: .borderless, backing: .buffered, defer: false)
   window.isOpaque = false
   window.backgroundColor = .clear
-  window.appearance = NSAppearance(named: .darkAqua)
+  window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
   window.contentView = hosting
   hosting.layoutSubtreeIfNeeded()
   // Lets SwiftUI finish its first update before the drawing.
@@ -76,15 +52,41 @@ private struct RenderedWindow: View {
   return bitmap.representation(using: .png, properties: [:])
 }
 
+// Published illustrations use sample records only, without reading the user's list or requesting grants.
+@MainActor private func sampleModel() -> ControlModel {
+  let model = ControlModel(live: false)
+  let ids = ["com.apple.finder", "com.apple.Notes", "com.apple.Preview", "com.apple.reminders", "com.apple.TextEdit"]
+  model.rows = ids.map(AppRow.init)
+  model.accessibility = true
+  model.permissions = [.screenRecording: .granted, .audioRecording: .notAsked]
+  model.relevantGrants = appGrants(forListed: Set(ids), everyApp: false)
+  model.grants = Dictionary(uniqueKeysWithValues: model.relevantGrants.map { ($0.id, GrantState.granted) })
+  model.login = .off
+  model.appNames = Dictionary(uniqueKeysWithValues: model.rows.map { ($0.bundleId, $0.name) })
+  let examples = [(1, "used", "claude-code"), (3, "used", "codex"), (2, "added", settingsClient),
+                  (0, "used", "codex"), (4, "used", "claude-code"), (1, "added", settingsClient)]
+  model.recent = examples.enumerated().map { index, event in
+    DecisionRecord(id: index, time: Date().addingTimeInterval(-Double(60 + 300 * index)), bundleId: ids[event.0],
+                   decision: event.1, client: event.2)
+  }
+  return model
+}
+
 // Writes window-apps.png, window-setup.png and window-activity.png into the folder; false when one failed.
 @MainActor func renderControlWindow(into folder: String) -> Bool {
   let application = NSApplication.shared
   application.setActivationPolicy(.prohibited)
-  let model = ControlModel()
+  var mode: String?
+  if let index = CommandLine.arguments.firstIndex(of: "--sample") {
+    guard let theme = CommandLine.arguments.dropFirst(index + 1).first, ["light", "dark"].contains(theme) else { return false }
+    mode = theme
+  }
+  let dark = mode != "light"
+  let model = mode == nil ? ControlModel() : sampleModel()
   var succeeded = true
   for tab in ControlTab.allCases {
     let path = (folder as NSString).appendingPathComponent("window-\(tab.rawValue).png")
-    guard let data = renderPNG(of: RenderedWindow(model: model, selection: ControlSelection(tab))),
+    guard let data = renderPNG(of: RenderedWindow(model: model, selection: ControlSelection(tab)), dark: dark),
       // Reported below with the path.
       (try? data.write(to: URL(fileURLWithPath: path))) != nil
     else {

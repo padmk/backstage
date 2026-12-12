@@ -138,10 +138,10 @@ While the screen is locked, ready operations and the menu bar keep working, and 
 
 ## The Backstage window
 
-Open **Backstage** from `/Applications` to choose apps, allow optional permissions and see which agent used which app. [docs/window.md](docs/window.md) describes each tab.
+Open **Backstage** from `/Applications`. In the sidebar, choose **Apps** to manage access, **Setup** to grant permissions, or **Activity** to see first uses and changes. The [window guide](docs/window.md) covers app search and activity filters. This example uses sample data.
 
 <p align="center">
-  <img src="docs/images/window-apps.png" width="480" alt="The Backstage window on its Apps tab: Allow every app is off, and Finder, Preview, Reminders, TextEdit and Weather are on the list of apps agents may use">
+  <img src="docs/images/window-apps.png" width="760" alt="The Backstage window on its Apps tab: Allow every app is off, and Finder, Notes, Preview, Reminders and TextEdit are on the list of apps agents may use">
 </p>
 
 ## Troubleshooting

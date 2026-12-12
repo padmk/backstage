@@ -4,6 +4,8 @@ Report a vulnerability privately with GitHub's private vulnerability reporting (
 
 ## Design
 
+The sidebar and menu bar report which access mode applies. Filtering the Apps list changes only what the window displays. All selected apps remain available through Backstage while a filter is active.
+
 The helper holds Accessibility (and Screen Recording, when the user turns it on for screenshots, and System Audio Recording, when the user turns it on for `record_audio`), so it also holds the app list: agents may use an app only when the user put it on the list or turned on Allow every app, and nothing asks during a task. The list keeps agents from using other apps through Backstage by mistake; it does not stop an agent that can run shell commands (see below). The `backstage` command only checks arguments and forwards requests; it holds no permission itself. A process that talks to the socket directly meets the same gate for using apps. Over the socket it can remove apps from the list, which only narrows access, but adding one only asks: the request waits on the Apps tab until the user adds it there, since the socket cannot tell an agent from the user running the same command. Such a request, like one for Screen Recording or System Audio Recording, brings the Backstage window forward once.
 
 The socket offers a few requests that touch no app and pass no list check. Any client can quit the helper (`quit`), which ends the requests of every session, and can turn off Open at login and the menu bar item and quit it (`prepare_uninstall`, which `backstage uninstall` uses). While Accessibility is missing, any client can make macOS show its Accessibility prompt (`request_permissions`, which `setup` uses); the user still decides in System Settings.

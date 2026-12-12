@@ -42,6 +42,16 @@ private let menuIconSize: CGFloat = 16
     menu.addItem(entry(clients.isEmpty ? ControlTexts.noAgents : ControlTexts.connected(clients), symbol: "person.2", action: nil))
 
     menu.addItem(.separator())
+    if Preferences.allowsEveryApp {
+      menu.addItem(entry(ControlTexts.everything, symbol: "square.grid.2x2", action: #selector(openApps)))
+    } else {
+      addSelectedApps(to: menu)
+    }
+    menu.addItem(.separator())
+    menu.addItem(entry(ControlTexts.openBackstage, symbol: nil, action: #selector(openWindow)))
+  }
+
+  private func addSelectedApps(to menu: NSMenu) {
     menu.addItem(.sectionHeader(title: ControlTexts.appsHeading))
     let apps = approvedApps()
     for row in apps.prefix(menuAppLimit) {
@@ -55,8 +65,6 @@ private let menuIconSize: CGFloat = 16
     if apps.isEmpty { menu.addItem(entry(ControlTexts.noApps, symbol: nil, action: nil)) }
     if apps.count > menuAppLimit { menu.addItem(entry(ControlTexts.andMore(apps.count - menuAppLimit), symbol: nil, action: #selector(openApps))) }
 
-    menu.addItem(.separator())
-    menu.addItem(entry(ControlTexts.openBackstage, symbol: nil, action: #selector(openWindow)))
   }
 
   private func entry(_ title: String, symbol: String?, action: Selector?) -> NSMenuItem {

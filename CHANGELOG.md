@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A resizable sidebar window follows the Mac’s light or dark appearance. Apps keeps Add App visible and offers search by name or bundle ID for lists longer than six. Setup puts permissions first.
+- Activity separates first uses from access changes. Hover over a time for the full timestamp.
+- The menu bar shows the active access mode when Allow every app is on.
+- The documentation renderer can use sample data in either appearance.
+
 ## 0.4.1
 
 - **Change reports stop when the app may no longer be read.** The `state` an action reports reads the app again for up to 5 s; each of those reads, and the report itself, now first checks that the app is still on the list, that its process is the same, that the screen is unlocked (or the read is of the menu bar) and that the request was not cancelled or out of time. When a check fails, `state` is `unknown` with the reason and shows nothing it read. `get_window_state` with `menu_bar: true` of an app without a menu bar answers `window_not_found` instead of reading a window.

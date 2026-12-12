@@ -21,7 +21,7 @@ make clean     # remove build/ and .build/
 
 Clients run the command inside the installed app, so changes in the checkout reach them only after `make install`. Running sessions then move to the new command on their next request ([Builds and updates](architecture.md#builds-and-updates)).
 
-The window's pictures in `docs/images` are drawn offscreen at 2x, each tab at its whole height, with `--render-window <folder>`, which writes `window-apps.png`, `window-setup.png` and `window-activity.png` there. Run it from a bare build with a sample home, so the pictures show a sample list and activity rather than yours: put an `approvals.json` and a `decisions.jsonl` in a temporary folder, then run `swift build` and `"$(swift build --show-bin-path)/Backstage" --home <that folder> --render-window <output folder>`. The grants shown are those of the process that runs it. It shows no window and changes nothing, so it also runs while the installed helper serves agents.
+The window renderer writes all three views at 2x offscreen. To reproduce the documentation with sample apps and activity, create an output directory, run `swift build`, then run `"$(swift build --show-bin-path)/Backstage" --render-window <output-folder> --sample light`. Use `--sample dark` for the dark appearance. Both use a fixed model, so they read no personal list or activity. The output files are `window-apps.png`, `window-setup.png` and `window-activity.png`. For a private diagnostic picture with live settings, omit `--sample`. A bare build accepts `--home <folder>` for isolated files.
 
 `backstage version` prints `Product.version` from `Sources/HelperLink/Product.swift`, which `make app` also writes into the bundle's `Info.plist`; the Homebrew formula's test checks it.
 

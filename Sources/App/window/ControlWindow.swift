@@ -1,5 +1,5 @@
 // The window people open themselves: the apps agents may use, the settings with the macOS permissions, and recent
-// decisions, one tab each. Opening the app shows it.
+// decisions. The sidebar selects the workspace in the same window.
 
 import AppKit
 import SwiftUI
@@ -19,15 +19,15 @@ enum ControlTab: String, CaseIterable, Identifiable {
 
   var symbol: String {
     switch self {
-    case .apps: "checkmark.shield"
-    case .setup: "gearshape"
+    case .apps: "square.grid.2x2"
+    case .setup: "slider.horizontal.3"
     case .activity: "clock.arrow.circlepath"
     }
   }
 }
 
-let controlWindowWidth: CGFloat = 640
-private let controlWindowHeight: CGFloat = 600
+let controlWindowWidth: CGFloat = 880
+let controlWindowHeight: CGFloat = 680
 
 @MainActor final class ControlSelection: ObservableObject {
   @Published var tab: ControlTab {
@@ -35,226 +35,6 @@ private let controlWindowHeight: CGFloat = 600
   }
 
   init(_ tab: ControlTab) { self.tab = tab }
-}
-
-private struct TabBar: View {
-  @ObservedObject var selection: ControlSelection
-  let permissionsMissing: Bool
-
-  var body: some View {
-    HStack(spacing: 2) {
-      ForEach(ControlTab.allCases) { tab in
-        let chosen = selection.tab == tab
-        Button { selection.tab = tab } label: {
-          HStack(spacing: 6) {
-            Image(systemName: tab.symbol)
-            Text(tab.title)
-          }
-          // Laid over the tab, so the dot appearing does not widen it and move the bar sideways.
-          .overlay(alignment: .topTrailing) {
-            if tab == .setup, permissionsMissing {
-              Circle().fill(Palette.amber).frame(width: 6, height: 6).offset(x: 7, y: 1)
-            }
-          }
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(chosen ? Palette.navy : Palette.secondary)
-          .padding(.horizontal, 12)
-          .frame(height: 28)
-          .background(Capsule().fill(chosen ? Palette.cream : .clear))
-          .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-      }
-    }
-    .padding(3)
-    .background(Capsule().fill(Color.black.opacity(0.22)))
-  }
-}
-
-// The tab bar as the toolbar shows it, following the model for the missing-permission dot.
-struct ToolbarTabs: View {
-  @ObservedObject var model: ControlModel
-  @ObservedObject var selection: ControlSelection
-
-  var body: some View {
-    TabBar(selection: selection, permissionsMissing: model.permissionsMissing || model.grantsWaiting)
-      .environment(\.colorScheme, .dark)
-      .fixedSize()
-  }
-}
-
-// The chosen tab under the waiting section, at its whole height.
-struct ControlContent: View {
-  @ObservedObject var model: ControlModel
-  @ObservedObject var selection: ControlSelection
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      WaitingSection(model: model)
-      switch selection.tab {
-      case .apps: AppsTab(model: model, showSetup: { selection.tab = .setup })
-      case .setup: SetupTab(model: model)
-      case .activity: ActivityTab(model: model)
-      }
-    }
-    .padding(22)
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
-}
-
-struct ControlView: View {
-  @ObservedObject var model: ControlModel
-  @ObservedObject var selection: ControlSelection
-
-  var body: some View {
-    ScrollView {
-      ControlContent(model: model, selection: selection)
-    }
-    .frame(width: controlWindowWidth)
-    .frame(maxHeight: .infinity)
-    .background(brandGradient.ignoresSafeArea())
-    .environment(\.colorScheme, .dark)
-  }
-}
-
-// The tabs are the toolbar's one item, centered and level with the traffic lights. A view drawn under an empty
-// toolbar instead gets no clicks: the toolbar takes them there to move the window.
-private let tabsItem = NSToolbarItem.Identifier("tabs")
-
-@MainActor private final class TabsToolbar: NSObject, NSToolbarDelegate {
-  private let tabs: NSView
-
-  init(tabs: NSView) { self.tabs = tabs }
-
-  func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
-               willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-    guard identifier == tabsItem else { return nil }
-    let item = NSToolbarItem(itemIdentifier: identifier)
-    item.view = tabs
-    item.isBordered = false
-    return item
-  }
-
-  func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [tabsItem] }
-  func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [tabsItem] }
-}
-
-// MARK: Pieces the tabs share
-
-// One row geometry on every tab: a 12 pt inset, a 28 pt icon and a 10 pt gap, so text always starts in the same
-// column and nothing moves sideways when the tab changes.
-let rowInset: CGFloat = 12
-let rowIconSide: CGFloat = 28
-let rowIconGap: CGFloat = 10
-
-enum RowIcon {
-  case app(String)
-  case symbol(String)
-}
-
-private struct RowIconView: View {
-  let icon: RowIcon
-
-  var body: some View {
-    switch icon {
-    case .app(let bundleId):
-      appImage(bundleId: bundleId).resizable().frame(width: rowIconSide, height: rowIconSide)
-    case .symbol(let name):
-      // A tile, so a symbol has the weight of the app icons beside it.
-      Image(systemName: name)
-        .font(.system(size: 14, weight: .semibold))
-        .foregroundStyle(Palette.sky)
-        .frame(width: rowIconSide, height: rowIconSide)
-        .background(RoundedRectangle(cornerRadius: 7).fill(Palette.sky.opacity(0.18)))
-    }
-  }
-}
-
-// A row inside a list: an icon, a title with a detail line under it, and a control on the right.
-struct ControlRow<Accessory: View>: View {
-  let icon: RowIcon
-  let title: String
-  var detail: String? = nil
-  var detailColor: Color = Palette.secondary
-  var monospacedDetail = false
-  @ViewBuilder let accessory: Accessory
-
-  var body: some View {
-    HStack(spacing: rowIconGap) {
-      RowIconView(icon: icon).accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
-        if let detail {
-          Text(detail).font(.system(size: 11, design: monospacedDetail ? .monospaced : .default))
-            .foregroundStyle(detailColor).fixedSize(horizontal: false, vertical: true)
-        }
-      }
-      Spacer(minLength: 8)
-      accessory
-    }
-    .frame(minHeight: detail == nil ? 40 : 48)
-  }
-}
-
-// Starts at the text column, as native grouped lists do.
-struct RowDivider: View {
-  var body: some View {
-    Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1).padding(.leading, rowIconSide + rowIconGap)
-  }
-}
-
-// A heading 26 pt high with an optional button on its right, an optional note under it, and the rows in a box.
-struct ListSection<Trailing: View, Content: View>: View {
-  let heading: String
-  var note: String? = nil
-  @ViewBuilder var trailing: Trailing
-  @ViewBuilder let content: Content
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack {
-        Text(heading).font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.secondary)
-        Spacer()
-        trailing
-      }
-      .frame(height: 26)
-      if let note {
-        Text(note).font(.system(size: 11)).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
-      }
-      VStack(alignment: .leading, spacing: 0) { content }
-        .padding(.horizontal, rowInset)
-        .padding(.vertical, 2)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 10))
-    }
-  }
-}
-
-extension ListSection where Trailing == EmptyView {
-  init(heading: String, note: String? = nil, @ViewBuilder content: () -> Content) {
-    self.init(heading: heading, note: note, trailing: { EmptyView() }, content: content)
-  }
-}
-
-// A centered icon and two lines, for a list with nothing in it yet.
-struct EmptyState: View {
-  let symbol: String
-  let title: String
-  let detail: String
-
-  var body: some View {
-    VStack(spacing: 6) {
-      Image(systemName: symbol).font(.system(size: 26)).foregroundStyle(Palette.sky)
-      Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
-      Text(detail).font(.system(size: 12)).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
-    }
-    .frame(maxWidth: .infinity)
-    .padding(.vertical, 18)
-  }
-}
-
-func appImage(bundleId: String) -> Image {
-  appIcon(path: nil, bundleIdentifier: bundleId).map { Image(nsImage: $0) } ?? Image(systemName: "app.dashed")
 }
 
 func openPrivacyPane(_ pane: String) {
@@ -286,7 +66,6 @@ func restartApp() {
     DispatchQueue.main.async {
       controlWindow = nil
       controlSelection = nil
-      controlToolbar = nil
       NSApp.setActivationPolicy(.accessory)
     }
   }
@@ -295,8 +74,6 @@ func restartApp() {
 @MainActor private let closer = ControlWindowCloser()
 @MainActor private var controlWindow: NSWindow?
 @MainActor private var controlSelection: ControlSelection?
-// The toolbar holds its delegate weakly.
-@MainActor private var controlToolbar: TabsToolbar?
 
 var isControlWindowOpen: Bool { onMain { controlWindow != nil } }
 
@@ -311,6 +88,9 @@ var isControlWindowOpen: Bool { onMain { controlWindow != nil } }
   bar.addItem(appItem)
   let editItem = NSMenuItem()
   let editMenu = NSMenu(title: "Edit")
+  editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+  editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+  editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
   editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
   editItem.submenu = editMenu
   bar.addItem(editItem)
@@ -332,29 +112,18 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-// The window's frame: an opaque title bar band in the gradient's top color, holding the traffic lights and the
-// tabs, with the content below it.
-@MainActor private func makeControlWindow(content: NSView, toolbar: TabsToolbar) -> NSWindow {
+// The sidebar extends under the native traffic lights. Its controls start below the drag area.
+@MainActor private func makeControlWindow(content: NSView) -> NSWindow {
   let window = OwnInputIgnoringWindow(
     contentRect: NSRect(x: 0, y: 0, width: controlWindowWidth, height: controlWindowHeight),
-    styleMask: [.titled, .closable, .miniaturizable, .resizable],
+    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
     backing: .buffered, defer: false)
   window.title = Configuration.appName
   window.titleVisibility = .hidden
   window.titlebarAppearsTransparent = true
   window.titlebarSeparatorStyle = .none
-  window.backgroundColor = NSColor(Palette.royal)
-  let bar = NSToolbar(identifier: "tabs")
-  bar.delegate = toolbar
-  bar.centeredItemIdentifiers = [tabsItem]
-  bar.displayMode = .iconOnly
-  bar.allowsUserCustomization = false
-  window.toolbar = bar
-  window.toolbarStyle = .unified
-  window.appearance = NSAppearance(named: .darkAqua)
   window.isMovableByWindowBackground = true
-  window.contentMinSize = NSSize(width: controlWindowWidth, height: 480)
-  window.contentMaxSize = NSSize(width: controlWindowWidth, height: 900)
+  window.contentMinSize = NSSize(width: 780, height: 480)
   window.contentView = content
   return window
 }
@@ -371,14 +140,12 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
   } else {
     let selection = ControlSelection(chosen)
     let model = ControlModel()
-    let toolbar = TabsToolbar(tabs: FirstClickHostingView(rootView: ToolbarTabs(model: model, selection: selection)))
-    let window = makeControlWindow(content: FirstClickHostingView(rootView: ControlView(model: model, selection: selection)), toolbar: toolbar)
+    let window = makeControlWindow(content: FirstClickHostingView(rootView: ControlView(model: model, selection: selection)))
     window.isReleasedWhenClosed = false
     window.delegate = closer
     window.center()
     controlWindow = window
     controlSelection = selection
-    controlToolbar = toolbar
     window.makeKeyAndOrderFront(nil)
   }
   // The one place this app comes forward, because the user opened it.
