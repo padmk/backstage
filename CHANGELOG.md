@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
+- The new app icon, sidebar and menu bar share a pointer rising over the horizon.
 - A resizable sidebar window follows the Mac’s light or dark appearance. Apps keeps Add App visible and offers search by name or bundle ID for lists longer than six. Setup puts permissions first.
 - Activity separates first uses from access changes. Hover over a time for the full timestamp.
 - The menu bar shows the active access mode when Allow every app is on.

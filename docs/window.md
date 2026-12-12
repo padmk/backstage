@@ -7,7 +7,7 @@ Open **Backstage** from `/Applications`. Choose Apps, Setup or Activity in the s
 </p>
 
 <p align="center">
-  <img src="images/window-setup.png" width="720" alt="The Setup tab: Open at login, Show in menu bar and Windows while locked under Background; Accessibility and Screen Recording allowed and System Audio Recording with an Allow button; the grants of the listed apps, with Add in Settings buttons for the Messages history and WhatsApp, which need Full Disk Access">
+  <img src="images/window-setup.png" width="720" alt="Setup shows macOS permissions, access for Reminders, Notes and Finder, and background settings. Accessibility and Screen Recording are allowed. System Audio Recording has an Allow button.">
   <img src="images/window-activity.png" width="720" alt="The Activity tab: which agent first used which app, and changes to the list and the switches, with relative times">
 </p>
 
