@@ -38,15 +38,27 @@ private func pointerIsOverWindow(of pid: pid_t) -> Bool {
   return (top?[kCGWindowOwnerPID as String] as? Int).map { pid_t($0) == pid } ?? false
 }
 
+// HID event ages are system-wide. After an explicit activation, older events belong to
+// the previous front app. PointerActivity already attributes its events to a process.
+func recentFrontInput(age: TimeInterval, sinceActivation: TimeInterval?, now: TimeInterval) -> Bool {
+  guard age < PointerActivity.recentSeconds else { return false }
+  guard let sinceActivation else { return true }
+  return age <= now - sinceActivation
+}
+
 // The user works in an app when they scrolled, dragged or clicked in one of its windows, in front or behind, and in
 // the front app also when they typed or clicked anywhere, or moved the pointer over its window on top.
-func requireUserNotWorking(in app: AppIdentity) throws {
-  let recent = PointerActivity.recentSeconds
+func requireUserNotWorking(in app: AppIdentity, sinceActivation: TimeInterval? = nil) throws {
+  func recent(_ types: [CGEventType]) -> Bool {
+    recentFrontInput(age: secondsSinceUserInput(types), sinceActivation: sinceActivation, now: ProcessInfo.processInfo.systemUptime)
+  }
   let working = PointerActivity.recentInput(in: app.pid)
     || (onMain({ NSWorkspace.shared.frontmostApplication?.processIdentifier }) == app.pid
-      && (secondsSinceUserInput(directedInput) < recent
-        || (secondsSinceUserInput(pointerInput) < recent && pointerIsOverWindow(of: app.pid))))
+      && (recent(directedInput) || (recent(pointerInput) && pointerIsOverWindow(of: app.pid))))
   guard !working else {
+    if sinceActivation != nil {
+      throw HelperError(code: "user_active", message: "Input was detected after bringing the app forward. Selection stopped. Read the control again.")
+    }
     throw HelperError(code: "user_active", message: "The user is working in \(app.name) right now, so nothing was done there. Try again in a few seconds, or ask the user.")
   }
 }

@@ -55,12 +55,12 @@ A cancelled request stops between steps, between typed characters, or by stoppin
 - **Element numbers** belong to one session and one app. Each number keeps a fingerprint of what the element was (role, labels, and the value of text, cells and rows). A number whose element has since become something else is refused as `stale_element`, so an agent never presses a different button than the one it read.
 - **Change reports.** Reading the same place again returns only the lines that were added or removed since the last read or action there; `full: true` returns all of it. Values longer than 300 characters show their start, their length and a digest, so a change anywhere shows as a changed line; `read_text` returns the rest. Longer labels show their start, `label_length` and a digest in the same way, and `read_text` returns the label of an element that has no text value, as apps such as WhatsApp give each message. Some apps, such as System Settings, hand out new elements for unchanged ones on every read; a new element takes back the number of the one it replaces when its line, its identifier and its parent match the last complete read of the same place uniquely and the old element no longer answers, so numbers an agent holds keep working and reports show only real changes. Anything less certain gets a new number.
 - **Loops in the tree.** An element that lists itself or an ancestor among its children is shown once.
-- **Electron apps** build their tree only when asked; the helper sets `AXManualAccessibility` once per process. **Chromium web content** has no tree, so agents use `screenshot` and `click_at` there.
+- **Electron apps** build their tree only when asked; the helper sets `AXManualAccessibility` once per process. A web view can expose a populated tree, or just an empty container while content loads. Read the window again and confirm the target before using `screenshot` and `click_at`.
 - **Views without elements**, such as canvases, remote desktops and web content, can be read as text: `screenshot` with `text: true` runs Apple's Vision framework on the image, on this Mac, and lists each recognized line with its confidence and its frame in window points, the coordinates `click_at` takes (`Sources/App/TextRecognition.swift`). Recognition runs within the request's deadline; when it fails or runs out of time, the image still comes back with `text_error`. The first recognition after the helper starts loads Vision's models and can take about 15 seconds; later ones take a fraction of a second. Recognized text can be misread, so it is only an observation: nothing clicks by it, and it takes no part in change reports, element numbers or `wait_for`.
 
 ## Acting in the background
 
-The goal is that the user can keep working in another app while an agent works. When a request needs something only the user can give (an app on the list, Screen Recording, System Audio Recording), the helper leaves it under Waiting for you at the top of the window and brings the window forward once; the window takes the first click, so one click on Add or Allow acts. macOS keeps the permission answer it gave a process, so the window reads the current one in a short-lived copy of the app, and for a grant only a new process gets, the helper restarts itself: from the moment it plans the restart it turns new requests away with `restarting`, and it restarts once the running ones have finished. No tool brings an app forward, except `click_at` with `foreground: true` as a last resort, which gives the focus back afterwards.
+The goal is that the user can keep working in another app while an agent works. When a request needs something only the user can give (an app on the list, Screen Recording, System Audio Recording), the helper leaves it under Waiting for you at the top of the window and brings the window forward once; the window takes the first click, so one click on Add or Allow acts. macOS keeps the permission answer it gave a process, so the window reads the current one in a short-lived copy of the app, and for a grant only a new process gets, the helper restarts itself: from the moment it plans the restart it turns new requests away with `restarting`, and it restarts once the running ones have finished. A foreground click raises a window and moves the cursor. Restoring a minimized window and changing full screen can also interrupt the user.
 
 | Action | Route |
 |---|---|
@@ -72,7 +72,15 @@ The goal is that the user can keep working in another app while an agent works. 
 
 Chromium and Electron apps take pointer and key input only in their key window. Before input to one that is not active, the helper makes the target window key inside the app with window server records, without activating or raising it. This is not done for AppKit apps: on the fixture it made the app report itself active.
 
-An app can still bring itself forward, for example when it shows a dialog. The helper records the front app before each action and gives it the focus back, reporting `focus_returned`.
+A native menu can appear above another app and intercept typing even when the front app stays the same. In Logic Pro, a track header offered `AXShowMenu`. A channel strip preset appeared as a disabled, collapsed `AXButton` offering only `AXPress`. Pressing it timed out and the next read showed menu items. [ShowMenu](https://developer.apple.com/documentation/appkit/nsaccessibilityprotocol/accessibilityperformshowmenu()) requests a visible menu. Accessibility offers no hidden mode for that action.
+
+The helper checks the target before dispatch, including in sequences and the optional press in a recording. The tree and activation paths use the same menu roles, declared popup attributes and attached menus. `AXExpanded` can describe a whole web document or inline disclosure. Labels can contain groups and multiple children. Neither identifies a menu. A leaf command can run directly after the whole path passes the menu restrictions. See [Choosing a menu item](tools.md#choosing-a-menu-item).
+
+In a background AppKit window on a display left of the main one, the app reported a bare `AXMenuBar` at both a button and a checkbox. Backstage checks the on-screen window number, owner, level, origin and bounds, excludes the menu strip and checks overlapping controls and open menus before routing the event to that window. This fallback never overrides a menu item or a foreground hit.
+
+For an explicitly authorized foreground pop-up selection, the helper checks user activity before activation. During selection it counts system-wide input only since activation began, so typing in the previous app does not cancel the choice. Pointer events attributed to the target keep their full two-second protection.
+
+An app can still bring itself forward, for example when it shows a dialog. After an effect starts the helper can return focus to the previous app and report `focus_returned`. Returning focus cannot undo a visible interruption or recover keystrokes. A refusal before any effect leaves focus alone.
 
 **Why private calls.** The public `CGEventPostToPid` routes a click by what is under the real cursor, so it cannot click a window behind another one. The private SkyLight calls `SLEventPostToPid` and `CGEventSetWindowLocation` let an event name its window and the point in it, and `SLPSPostEventRecordTo` makes a Chromium window key inside its app. Each is looked up at run time; when one is missing, the helper falls back to the public call instead of crashing, and the behavior degrades rather than breaks. The full list is in `Sources/App/BackgroundEvents.swift` and `Sources/App/LockedWindows.swift`; `status` and `backstage doctor` report which of them this macOS has.
 
@@ -86,7 +94,7 @@ Measured against the fixture app in the live test (`make live`), with another ap
 | `type_text` at an element in a native field, empty or not | Works, without taking focus |
 | `click_at` on a view without accessibility support | Works, without moving the cursor |
 | `drag` | Works: a slider's knob moved with the app inactive and another app in front |
-| `menu_extras` and `press` on an item | Works: an app's menu bar item opened its popover, which reads like a window, and Escape closed it, without taking focus. Apps without a Dock icon are reachable when they have such items. Wi-Fi, Sound and other system items belong to a process whose items carry no names |
+| `menu_extras` | Read status items and press exposed leaf commands. Activating a status item itself can open a menu or popover and is refused |
 | Menu commands on the current document (Save, Duplicate) | Disabled while the app is in the background, because it has no key window, so pressing them does nothing |
 | `press_key` | Reaches a view after `click_at` gives it focus. With nothing focused the key is ignored. Combinations such as `cmd+s` are not measured |
 
@@ -103,7 +111,7 @@ Making a Chromium window key inside its app was measured on Brave and Chrome for
 An action reply says how it was delivered and what the helper saw afterwards:
 
 - `delivery`: `accessibility`, `value_appended_at_end`, `key_events`, `pointer_event` or `foreground_pointer_event`.
-- `verified`: `true` only when the helper observed the result (a value read back, a change in the tree). `false` means it was sent but not confirmed.
+- `verified` is true only for a checked result, such as a value read back. An accepted press, a posted event and a change somewhere in the tree are insufficient on their own.
 - `state`: the change in the area last read, or `unknown` with the reason.
 
 **Why report instead of assume.** An agent that believes an action worked when it did not goes on to act on a state that does not exist, and the mistakes compound. An agent told "sent, not confirmed" takes a screenshot or reads again. So every reply states what was observed, and nothing retries by itself: a retried click, message or event creates a duplicate.

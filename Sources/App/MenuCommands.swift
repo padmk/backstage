@@ -70,6 +70,7 @@ func menuCommands(app: AppIdentity, topMenu: String? = nil) throws -> MenuBarRea
       return []
     }
   }
+  let reader = MenuReader(appName: app.name, seconds: listSeconds)
   func walk(_ menuParent: AXUIElement, path: [String], topIndex: Int, submenuTitles: [String], depth: Int) {
     guard depth < maxDepth else {
       read.truncated = true
@@ -84,10 +85,16 @@ func menuCommands(app: AppIdentity, topMenu: String? = nil) throws -> MenuBarRea
         let title = stringAttribute(item, kAXTitleAttribute) ?? ""
         guard !title.isEmpty else { continue }
         let itemPath = path + [title]
-        let submenu = children(item)
-        let titles = submenu.isEmpty ? submenuTitles : submenuTitles + [title]
+        let submenu: Bool
+        do {
+          submenu = try reader.hasMenuChild(item)
+        } catch {
+          read.truncated = true
+          return
+        }
+        let titles = submenu ? submenuTitles + [title] : submenuTitles
         if refusedMenu(topIndex: topIndex, submenuTitles: titles) != nil { continue }
-        if !submenu.isEmpty {
+        if submenu {
           walk(item, path: itemPath, topIndex: topIndex, submenuTitles: titles, depth: depth + 1)
         } else {
           read.commands.append(MenuCommand(path: itemPath, element: item))

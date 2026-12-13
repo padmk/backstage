@@ -152,7 +152,7 @@ struct ClickStyle {
   var button: CGMouseButton = .left
   var flags: CGEventFlags = []
 
-  static func parse(button name: String?, modifiers names: [String]) throws -> ClickStyle {
+  static func parse(button name: String?, modifiers names: [String], foreground: Bool = false) throws -> ClickStyle {
     var style = ClickStyle()
     switch name ?? "left" {
     case "left": style.button = .left
@@ -166,6 +166,7 @@ struct ClickStyle {
       }
       style.flags.insert(modifier.flag)
     }
+    if !foreground, style.button == .right || style.flags.contains(.maskControl) { throw menuRequiresUser }
     return style
   }
 
@@ -352,7 +353,7 @@ func postForegroundClick(at point: CGPoint, window: AXUIElement, app identity: A
       return event
     }
     return (try make(style.types.down), try make(style.types.up))
-  }, menuCheck: { try requireAllowedPoint(point, app: identity) }, windowCheck: {
+  }, menuCheck: { try requireAllowedPoint(point, app: identity, foreground: true) }, windowCheck: {
     try requireOwnWindowOnTop(at: point, pid: pid, window: number)
   }, post: { event, press in
     postSystemWide(event, press)

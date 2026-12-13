@@ -15,7 +15,7 @@ All measurements here are from 5 November 2026, on macOS 27.2 on an Apple M4 Pro
 | `get_window_state` with `menu_bar` or `menu_extras`, or with `root` inside a menu; `list_menu_commands`, `run_menu_command` | Works | Works |
 | `list_windows` | Window server data only, without titles or states | Same |
 | `set_app_state` (hide, show) | Works | Works |
-| `press` on a menu bar item or menu item, alone or as every step of `run_actions` | Works, and reports what changed in the menu bar | Same |
+| `press` on a leaf menu item, alone or as every step of `run_actions` | Works, and reports what changed in the menu bar | Same |
 | `get_window_state` of a window, `read_text`, `set_value`, `select_text`, `scroll`, `drag`, `press` on other elements, `click_at` with `element`, `set_window`, `close`, `wait_for` on a window | `screen_locked` | `screen_locked` |
 | `record_audio` | Records; `press` stops with `screen_locked` unless it presses a menu item | Same |
 | `screenshot` | `screen_locked` | Works, through a private window server call |
@@ -71,7 +71,7 @@ Ready operations go through each app's scripting dictionary, EventKit, the Conta
 
 ### The menu bar
 
-The menu bar is the one part of an app's accessibility tree that stays whole while locked, and its commands work. So `get_window_state` with `menu_bar: true` (or `menu_extras: true` for the app's status items) runs as usual, and so does `press` on a menu bar item or menu item, alone or as every step of a `run_actions`. The reply reports what changed in the menu bar: after File > New in TextEdit it showed the new document in the Window menu.
+The menu bar is the one part of an app's accessibility tree that stays whole while locked, and its commands work. So `get_window_state` with `menu_bar: true` (or `menu_extras: true` for the app's status items) runs as usual, and so does `press` on a leaf menu item, alone or as every step of a `run_actions`. The usual [menu restrictions](tools.md#choosing-a-menu-item) still apply. Right-click, Control-click and Control-Return are refused even with Windows while locked on. A coordinate click cannot check the control under it while locked. The reply reports what changed in the menu bar: after File > New in TextEdit it showed the new document in the Window menu.
 
 The helper decides this per element: it looks up the element number in the session's table and allows it only when its role is a menu bar, menu bar item, menu or menu item. A `run_actions` with any other step, or with a step that is not `press`, is refused whole, so a sequence never stops halfway because the lock blocks a later step.
 

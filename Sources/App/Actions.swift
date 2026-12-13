@@ -98,7 +98,8 @@ func readTree(app: AppIdentity, params: JSON, session: ApprovalSession, shownToA
 // An app can bring itself forward in response to an action, for example when it shows or closes a dialog.
 // The user was working in another app, so that app gets the focus back. Returns whether it had to.
 func returnFocus(to previous: NSRunningApplication?, from pid: pid_t) -> Bool {
-  guard let previous, previous.processIdentifier != pid, !previous.isTerminated,
+  // A refusal before dispatch cannot have brought the app forward. The user may have switched to it.
+  guard currentConnection()?.effectBegan != false, let previous, previous.processIdentifier != pid, !previous.isTerminated,
     onMain({ NSWorkspace.shared.frontmostApplication?.processIdentifier }) == pid
   else { return false }
   return bringForward(previous)
@@ -109,13 +110,17 @@ let actionMethods = Set(actionToolNames)
 
 // Runs one action without reporting its effect, which the caller does once for one action or a sequence.
 func performAction(_ method: String, app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
+  if method == "press" {
+    let element = try session.table.element(integer(params, "element"), pid: app.pid)
+    return try press(element, app: app, name: params["action"] as? String)
+  }
+  let activating = method == "drag" || (method == "click_at" && params["foreground"] as? Bool != true)
   for key in ["element", "from_element", "to_element"] {
     if let number = params[key] as? Int {
-      try requireAllowedMenu(try session.table.element(number, pid: app.pid), app: app)
+      try requireAllowedMenu(try session.table.element(number, pid: app.pid), app: app, activating: activating)
     }
   }
   switch method {
-  case "press": return try press(app: app, params: params, session: session)
   case "set_value": return try setValue(app: app, params: params, session: session)
   case "type_text": return try typeText(app: app, params: params, session: session)
   case "select_text": return try selectText(app: app, params: params, session: session)
@@ -132,34 +137,50 @@ func performAction(_ method: String, app: AppIdentity, params: JSON, session: Ap
   }
 }
 
-func press(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
-  let element = try session.table.element(integer(params, "element"), pid: app.pid)
-  let available = actions(of: element)
-  if let name = params["action"] as? String {
-    // Standard actions may be named without their AX prefix; an app's own actions are matched as given.
-    let action = available.contains(name) || name.hasPrefix("AX") ? name : "AX\(name)"
-    guard available.contains(action) else {
-      throw HelperError(code: "action_failed", message: "The element does not offer \(name). It offers: \(available.joined(separator: ", ")).")
-    }
-    let outcome = try performAXAction(element, action)
-    return try pressReply(outcome, "performing \(name)", ["delivery": "accessibility", "action": action])
+func isShowMenuAction(_ name: String) -> Bool { name == "ShowMenu" || name == kAXShowMenuAction }
+
+// A nil action permits selection or a click. A refused press must never fall through to either.
+func backgroundPressAction(_ element: AXUIElement, name: String?, available: [String]?,
+                           in application: AXUIElement, reader: MenuReader) throws -> String? {
+  // Standard actions may be named without their AX prefix. Match an app's own actions as given.
+  let action = name.map { available?.contains($0) == true || $0.hasPrefix("AX") ? $0 : "AX\($0)" }
+  try requireAllowedMenu(element, in: application, reader: reader, activating: action != kAXCancelAction)
+  if let action, isShowMenuAction(action) { throw menuRequiresUser }
+  guard let available else {
+    throw HelperError(code: "action_failed", message: "The element's actions could not be read, so nothing was pressed. Read the state again.")
   }
-  if let action = pressActions.first(where: available.contains) {
+  if let action, let name {
+    guard available.contains(action) else {
+      let offered = available.filter { !isShowMenuAction($0) }
+      throw HelperError(code: "action_failed", message: "The element does not offer \(name). It offers: \(offered.joined(separator: ", ")).")
+    }
+    return action
+  }
+  if let action = pressActions.first(where: available.contains) { return action }
+  // A track header offered only ShowMenu. A default press must not turn it into a click.
+  if available.contains(where: isShowMenuAction) { throw menuRequiresUser }
+  return nil
+}
+
+private func press(_ element: AXUIElement, app: AppIdentity, name: String?) throws -> JSON {
+  if let action = try backgroundPressAction(element, name: name, available: actions(of: element),
+                                           in: AXUIElementCreateApplication(app.pid), reader: MenuReader(appName: app.name)) {
     let outcome = try performAXAction(element, action)
-    return try pressReply(outcome, "pressing the element", ["delivery": "accessibility", "action": action])
+    return try pressReply(outcome, name.map { "performing \($0)" } ?? "pressing the element", ["delivery": "accessibility", "action": action])
   }
   // A list row, or the text in one, is selected the way a click would, since background clicks often miss
   // lists such as System Settings' privacy lists.
   if let selectable = selectableSelfOrRow(element) {
     let outcome = try setAXAttribute(selectable, kAXSelectedAttribute, kCFBooleanTrue)
     guard outcome == .success else { throw axFailure(outcome, "selecting the element") }
-    return ["delivery": "accessibility", "action": "select"]
+    return ["delivery": "accessibility", "action": "select", "verified": boolAttribute(selectable, kAXSelectedAttribute) == true]
   }
   guard let box = frame(of: element) else {
     throw HelperError(code: "action_failed", message: "The element has no action and no position.")
   }
-  try prepareInput(app: app, window: elementAttribute(element, kAXWindowAttribute))
-  try postAllowedClick(at: CGPoint(x: box.midX, y: box.midY), app: app, target: pointerTarget(for: element), count: 1)
+  let point = CGPoint(x: box.midX, y: box.midY)
+  try prepareInput(app: app, window: elementAttribute(element, kAXWindowAttribute), points: [point])
+  try postAllowedClick(at: point, app: app, target: pointerTarget(for: element), count: 1)
   return ["delivery": "pointer_event", "verified": false]
 }
 
@@ -180,7 +201,12 @@ private func selectableSelfOrRow(_ element: AXUIElement) -> AXUIElement? {
 func setValue(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
   let element = try session.table.element(integer(params, "element"), pid: app.pid)
   let text = try string(params, "value")
-  guard isSettable(element, kAXValueAttribute) else {
+  let foreground = params["foreground"] as? Bool == true
+  let writable = isSettable(element, kAXValueAttribute)
+  if foreground || (!writable && stringAttribute(element, kAXRoleAttribute) == kAXPopUpButtonRole) {
+    return try selectPopUpValue(text, control: element, app: app, session: session, foreground: foreground)
+  }
+  guard writable else {
     throw HelperError(code: "not_settable", message: "This element's value cannot be set. Try type_text.")
   }
   let before = attribute(element, kAXValueAttribute)
@@ -392,7 +418,7 @@ func scroll(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> 
   // A list without a scroll bar may still move by its own page actions, as WhatsApp's chat does, which needs no
   // pointer event. A scroll bar comes first: a standard scroll view lists these actions and refuses them.
   let pageAction = vertical ? (forward ? "AXScrollDownByPage" : "AXScrollUpByPage") : (forward ? "AXScrollRightByPage" : "AXScrollLeftByPage")
-  if let area = selfOrAncestor(of: element, where: { actions(of: $0).contains(pageAction) }) {
+  if let area = selfOrAncestor(of: element, where: { actions(of: $0)?.contains(pageAction) == true }) {
     for _ in 0..<pages {
       let outcome = try performAXAction(area, pageAction)
       guard outcome == .success else { throw axFailure(outcome, "scrolling") }
@@ -443,12 +469,14 @@ private func pageStep(area: AXUIElement, bar: AXUIElement, vertical: Bool) -> Do
 
 // Chromium ignores input to a window that is not key, so its window is made key inside the app first. An app
 // the user is working in already has its key window.
-func prepareInput(app: AppIdentity, window: AXUIElement?) throws {
+func prepareInput(app: AppIdentity, window: AXUIElement?, points: [CGPoint] = []) throws {
   guard isChromiumApp(path: app.path),
         onMain({ NSRunningApplication(processIdentifier: app.pid)?.isActive }) == false else { return }
   let application = AXUIElementCreateApplication(app.pid)
   let target = window ?? elementAttribute(application, kAXMainWindowAttribute) ?? windows(of: application).first
   guard let target, let number = windowNumber(of: target) else { return }
+  // Check before changing the key window, then check the hit again at dispatch.
+  for point in points { try requireAllowedPoint(point, app: app, target: pointerTarget(for: target)) }
   _ = try makeKeyInApp(window: number, app: app, try beginEffect())
 }
 
@@ -468,7 +496,8 @@ func clickWindow<Window>(own: Window?, foreground: Bool) throws -> Window? {
 // A click at a point in window coordinates, or at an element's center.
 func clickAt(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
   let application = try applicationElement(app)
-  let style = try ClickStyle.parse(button: params["button"] as? String, modifiers: params["modifiers"] as? [String] ?? [])
+  let style = try ClickStyle.parse(button: params["button"] as? String, modifiers: params["modifiers"] as? [String] ?? [],
+                                   foreground: params["foreground"] as? Bool == true)
   let window: AXUIElement
   let point: CGPoint
   if let number = params["element"] as? Int {
@@ -497,7 +526,7 @@ func clickAt(app: AppIdentity, params: JSON, session: ApprovalSession) throws ->
     try postAllowedForegroundClick(at: point, app: app, window: window, count: count, style: style)
     return ["delivery": "foreground_pointer_event", "verified": false, "window": stringAttribute(window, kAXTitleAttribute) ?? ""]
   }
-  try prepareInput(app: app, window: window)
+  try prepareInput(app: app, window: window, points: [point])
   try postAllowedClick(at: point, app: app, target: pointerTarget(for: window), count: count, style: style)
   return ["delivery": "pointer_event", "verified": false, "window": stringAttribute(window, kAXTitleAttribute) ?? ""]
 }
@@ -526,7 +555,7 @@ func drag(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JS
   guard CFEqual(start.window, end.window) else {
     throw HelperError(code: "invalid_request", message: "Both ends must be in the same window.")
   }
-  try prepareInput(app: app, window: start.window)
+  try prepareInput(app: app, window: start.window, points: [start.point, end.point])
   try postAllowedDrag(from: start.point, to: end.point, app: app, target: pointerTarget(for: start.window))
   return ["delivery": "pointer_event", "verified": false]
 }

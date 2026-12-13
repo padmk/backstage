@@ -104,13 +104,14 @@ let tools: [ToolDefinition] = [
     required: ["app"], annotations: reads),
   ToolDefinition(
     name: "press",
-    description: "Press an element without taking focus, or run one of the actions it lists. A list row without actions, or the text in one, is selected. The reply's `state` reports what changed in the area last read once the app settles (`settled: false` if it was still busy), or `unknown` when it cannot tell; `verified: false` means delivery could not be confirmed.",
-    properties: [("app", app), ("element", element), ("action", ["type": "string", "description": "An action the element lists, such as ShowMenu. Default: press"])],
+    description: "Press an element in the background or run a listed action. Ordinary buttons, checkboxes and file chooser controls work even when marked collapsed. ShowMenu and detected menu openers return menu_requires_user. Choose a direct command, an exposed leaf MenuItem or set_value on a PopUpButton. Custom controls can still show UI. A list row without actions, or the text in one, is selected. The reply's `state` reports what changed in the area last read once the app settles (`settled: false` if it was still busy), or `unknown` when it cannot tell; `verified: false` means the effect needs checking, even if the app accepted the press.",
+    properties: [("app", app), ("element", element), ("action", ["type": "string", "description": "An action the element lists, such as Confirm. Default: press"])],
     required: ["app", "element"], annotations: changes),
   ToolDefinition(
     name: "set_value",
-    description: "Replace the value of an editable element.",
-    properties: [("app", app), ("element", element), ("value", ["type": "string"])],
+    description: "Replace an editable value. For a PopUpButton, give the exact title. Backstage can select an exposed item without opening the menu and checks the result. If the menu must open, foreground requires explicit consent to interrupt.",
+    properties: [("app", app), ("element", element), ("value", ["type": "string"]),
+                 ("foreground", ["type": "boolean", "description": "Open a pop-up in front to select the requested value. Requires explicit consent."])],
     required: ["app", "element", "value"], annotations: changes),
   ToolDefinition(
     name: "type_text",
@@ -156,7 +157,7 @@ let tools: [ToolDefinition] = [
     required: ["app"], annotations: changes),
   ToolDefinition(
     name: "click_at",
-    description: "Send a click at a point in window coordinates, or at an element's center, in the background and without moving the cursor. Use it when press cannot do the job, such as a right-click, a cmd-click or a view without elements, and check the effect, for example with a screenshot.",
+    description: "Send a click at a point in window coordinates, or at an element's center, in the background and without moving the cursor. Right-click, Control-click and detected menu openers are refused in the background. Custom views can still display menus. A posted click can miss, especially in a covered window. Check state or a screenshot before repeating.",
     properties: [
       ("app", app),
       ("element", described(element, "Click this element's center instead of a point")),
@@ -165,7 +166,7 @@ let tools: [ToolDefinition] = [
       ("count", ["type": "integer", "minimum": 1, "maximum": 3]),
       ("button", ["type": "string", "enum": ["left", "right", "middle"], "description": "Default: left"]),
       ("modifiers", ["type": "array", "maxItems": 4, "items": ["type": "string", "enum": ["cmd", "shift", "alt", "ctrl"]] as JSON, "description": "Keys held during the click"]),
-      ("foreground", ["type": "boolean", "description": "Last resort when a background click did not land: the window comes forward for the click, then the previous app gets the focus back and the cursor returns. Tell the user you used it."]),
+      ("foreground", ["type": "boolean", "description": "Only with explicit consent to interrupt the user's work. Brings the window forward and moves the cursor. A menu can stay open and take keyboard input."]),
     ],
     required: ["app"], annotations: changes),
   ToolDefinition(

@@ -22,7 +22,7 @@ If you are an agent using Backstage, this is the shortest path to doing it well:
    A click at the middle of a frame (`x` + `width` / 2, `y` + `height` / 2) lands on that text. Recognized text can be misread and is only an observation: check the effect with another screenshot.
 5. **Wait instead of polling.** After an action that takes time, `wait_for` the text that shows when it is done (or `gone: true` for a progress bar).
 6. **Never retry a change blindly.** `outcome_unknown` means it may have happened: read the state first. Messages `send` cannot be undone.
-7. **Close what you open.** Menus, pop-up buttons, popovers and palettes an action opens show on the user's screen above their work, even with the app in the background. Choose the item or close them with `press_key` `escape` before you move on or end.
+7. **Keep menus off the screen.** [Choose the final item directly](#choosing-a-menu-item). Opening a menu can interrupt typing in another app. Avoid actions that show popovers or palettes over the user's work.
 8. **Start apps with `launch_app`,** not `open` in a shell, which brings the app forward and takes the user's focus.
 9. **On a locked screen** (`screen_locked` in `list_apps`), use ready operations and the menu bar; never try to unlock the Mac. See [Working while the screen is locked](locked-screen.md).
 
@@ -64,14 +64,14 @@ The apps with ready operations and the operations themselves are in [App knowled
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `press` | `app`, `element` (both required), `action` (an action the element lists, such as `ShowMenu`; default press) | Presses an element without taking focus, or runs one of its actions. A list row without actions, or the text in one, is selected |
-| `set_value` | `app`, `element`, `value` (all required) | Replaces the value of an editable element |
+| `press` | `app`, `element` (both required), `action` (an action the element lists, such as `Confirm`, default press) | Presses an element in the background or runs a listed action. Known menu openers return `menu_requires_user`. A list row without actions, or the text in one, is selected |
+| `set_value` | `app`, `element`, `value` (all required), `foreground` (optional) | Replaces an editable value or selects an exposed pop-up item by exact title. Opening a native pop-up requires consent and `foreground: true` |
 | `type_text` | `app`, `text` (both required, up to 100,000 characters), `element` | Inserts text at an element, or without one sends it as keys to the app's focused element. Line breaks and tabs need an element that takes text directly; otherwise send them with `press_key`. Nothing is typed if the element cannot take it |
 | `select_text` | `app`, `element`, `text` (all required), `prefix`, `suffix`, `place` (`select`, `before` or `after`; default `select`) | Selects text in a field or document by what it says, or puts the cursor just before or after it, so `type_text` replaces or inserts exactly there. When the text occurs more than once, `prefix` or `suffix` picks one occurrence |
 | `press_key` | `app`, `key` (both required), such as `return` or `cmd+s` | Sends a key or combination to the app in the background. A native view receives it once it has focus, so click the view with `click_at` first; prefer pressing the menu item where there is one. See [Keys and shortcuts](#keys-and-shortcuts) for what is refused |
 | `scroll` | `app`, `element`, `direction` (`up`, `down`, `left`, `right`; all required), `pages` (1 to 20, default 1) | Scrolls the area containing an element by `pages`: by moving its scroll bar by the visible share of the content, so one page is about one screenful, or through the area's own page actions where it has no scroll bar. When neither is known, a vertical scroll posts a wheel event (`verified: false`) and a horizontal one fails with `action_failed` |
 | `drag` | `app` (required), `window`, `from_element` or `from_x` and `from_y`, `to_element` or `to_x` and `to_y` | Drags from one place to another in the background, without moving the cursor: a slider's knob, an item onto a target, a selection. Each end is an element's center or a point in window coordinates |
-| `click_at` | `app` (required), `element` or `x` and `y`, `window`, `count` (1 to 3, default 1), `button` (`left`, `right`, `middle`; default left), `modifiers` (`cmd`, `shift`, `alt`, `ctrl`), `foreground` | Sends a click at a point in window coordinates or at an element's center, in the background and without moving the cursor: a right-click, a cmd-click, a view without elements. `foreground: true` is the last resort when a background click did not land: the window comes forward for that click, then the previous app gets the focus back and the cursor returns. Tell the user when you use it |
+| `click_at` | `app` (required), `element` or `x` and `y`, `window`, `count` (1 to 3, default 1), `button` (`left`, `right`, `middle`; default left), `modifiers` (`cmd`, `shift`, `alt`, `ctrl`), `foreground` | Clicks a point in window coordinates or an element's center. Background clicks leave the pointer in place and refuse right-click, Control-click and known menu openers. `foreground: true` raises the window and moves the cursor. Use it only with explicit consent to interrupt the user's work |
 | `run_actions` | `app`, `steps` (both required, 1 to 20) | Runs up to 20 steps in one app in order and reports the combined change once. Each step is `{"tool": ..., ...}` with one of `press`, `set_value`, `type_text`, `select_text`, `press_key`, `scroll`, `drag` or `click_at` and that tool's arguments without `app`. Every step's tool name and arguments are checked before the first step runs, and before each later step the list, the app, the screen lock and `user_active` are checked again. Steps stop at the first that fails or may have worked (`failed` names it); a step that was delivered but cannot be confirmed (`verified: false`) does not stop the others. Elements a step makes appear have no number yet |
 
 ### Windows
@@ -91,6 +91,21 @@ The apps with ready operations and the operations themselves are in [App knowled
 | `run_menu_command` | `app` (required), `command` (a path separated by `>`, or the last title alone when it is unique) or `shortcut` (such as `cmd+shift+s`) | Runs one menu command in the background, without opening the menu or typing the keys. A path that starts with its menu (`File > Export…`) reads only that menu. A disabled or ambiguous command is refused, with the matches. When the menus cannot be read in time, nothing runs and the reply is `timeout`; give the whole path from its menu. A toggle is verified by its checkmark |
 
 Commands that act on the current document (Save, Duplicate) are disabled while the app is in the background, because it has no key window.
+
+### Choosing a menu item
+
+For an app with a `Settings` submenu, use the full path, for example `Logic Pro > Settings > Audio…`. The app's own audio settings and the open project's audio settings have separate commands.
+
+1. Look for a ready operation or search `list_menu_commands` with `query`. Pass the exact enabled path to `run_menu_command`. This presses the command without displaying the menu or typing its shortcut.
+2. For a control inside a window, read `get_window_state` with its element number as `root`. If the app already exposes the desired enabled `MenuItem` without a submenu, use `press` on that item. Check `state` and read the value back. A partial read cannot establish that an item is missing.
+3. For a native `PopUpButton`, use `set_value` with the exact title in the background first. Backstage writes an editable value or selects a unique, enabled item in an already exposed attached menu and checks the value. If the menu is only populated when opened, `menu_requires_user` means no choice was sent. With explicit consent to interrupt, use `set_value` with `foreground: true`. The app comes forward, opens the control and selects the item. On failure Backstage tries to dismiss the identified menu it opened. Check the state on any uncertain outcome.
+4. For other visible-only choices, ask the user to select the item. Do not retry with coordinates or keys.
+
+Within the user's authorization, operate ordinary buttons, checkboxes, settings and file dialogs by element number. An expanded or collapsed state, a group of labels or an adjacent menu button does not identify a menu. A declared dialog can open a file chooser. If the button lists no action, use `press` without `action` to allow a selection or click fallback. Naming `Press` explicitly requires the app to offer that action. Check the new window and its owner before continuing. Leave sign-in, secrets and permission grants to the user.
+
+`ShowMenu` and `AXShowMenu` request a visible menu. Backstage omits them from reads and refuses both. Background activation also stops at menu bars and headings, menus, submenu parents, pop-up buttons, menu buttons, combo boxes and buttons with a declared menu or attached menu. This includes the default press and its click fallback. `AXCancel` can still dismiss an allowed menu. Right-click, Control-click and Control-Return are refused in the background. Return and Space check the selected menu item or focused menu control.
+
+Custom controls can look like ordinary buttons, a coordinate can lack a readable target, and commands and app-specific shortcuts can display their own UI. An app can also reorder its windows after a click while another app stays active. Prefer direct commands and value changes when available. Restoring focus does not recover intercepted typing.
 
 ### Keys and shortcuts
 
@@ -113,8 +128,8 @@ Every action reply says how it was delivered and what changed:
 { "delivery": "pointer_event", "verified": false, "state": { "changed": true, "added": ["7 Button \"Save\""], "removed": [] } }
 ```
 
-- `delivery`: `accessibility`, `value_appended_at_end` (an unfocused one-line field took the text at its end, ignoring the cursor), `key_events`, `pointer_event` or `foreground_pointer_event`.
-- `verified`: `true` when the helper read the result back (a value it set), `false` when delivery could not be confirmed, so check the effect before going on. Absent when the action itself is the confirmation, such as an accessibility press, which macOS accepts or refuses.
+- `delivery`: `unchanged` (the requested pop-up title already matched), `accessibility`, `value_appended_at_end` (an unfocused one-line field took the text at its end, ignoring the cursor), `key_events`, `pointer_event` or `foreground_pointer_event`.
+- `verified: true` means Backstage read the intended result back. With `verified: false`, check the result yourself. An app can accept `AXPress` without doing anything, and a posted click can miss in a covered window. A change elsewhere in the tree does not confirm the requested effect. When no change is visible, check the target directly or wait for the expected result before repeating any action.
 - `app_error`: a press or a menu command the app answered with an error (AX error -25200), which apps built with SwiftUI also do when a press opens or closes a sheet. The reply then has `verified: false` and `state` shows whether anything changed; when nothing changed in what was read before the action, the reply is `outcome_unknown` instead, since the action may have changed something elsewhere or later. In `run_actions` such a step stops the steps as `outcome_unknown`.
 - `state`: the difference from the last read of this app, taken once the app has settled: its Accessibility notifications have paused and a read shortly after shows the same, for up to 5 s while a new busy indicator shows (see [A request, step by step](architecture.md#a-request-step-by-step)). Its fields are `changed`, `added`, `removed` and, when they apply, `renumbered`, `reordered`, `more_changes`, `more_renumbered`, `settled` and `note`.
   - `changed`, `added` and `removed` cover real changes only: lines are compared without their element numbers.
@@ -145,8 +160,9 @@ A failed call returns an MCP tool error whose text starts with the code, such as
 | `outcome_unknown` | The action or operation may have worked, for example it opened a blocking dialog, was cancelled midway, the connection to another Mac ended during it, or its script ended while a process it started kept the output open or still ran | Read the state before trying again; never retry blindly |
 | `stale_element`, `unknown_element` | The element number no longer names what was read | Read the window again |
 | `stale_window` | A window id from `list_windows` now belongs to another app | List the windows again |
+| `menu_requires_user` | A background action could show a menu and intercept typing. That action was not sent | [Choose a command directly](#choosing-a-menu-item) or use `set_value` for a named pop-up choice |
 | `needs_foreground` | The change would bring a window in front (back from the Dock, full screen) | Pass `foreground: true` if that is what the user wants, and tell them |
-| `disabled` | The menu command is disabled now, often because the app has no key window in the background | Use a ready operation, or ask the user |
+| `disabled` | The control or command is disabled. Document commands may require a key window | Check the selection and available operations |
 | `helper_stopped` | The app quit or restarted while a request ran; it may or may not have run | Read the state before trying again |
 | `busy` | Too many requests are waiting on one connection, or too many apps wait for the user in the window | Wait for answers |
 | `request_too_large` | The command refused a request larger than 4 MB before sending it; other calls in flight go on | Send less at once |

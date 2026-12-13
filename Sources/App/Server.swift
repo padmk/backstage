@@ -168,6 +168,7 @@ final class Connection: Sendable {
 
   // The stop itself (cancelled or expired), also after an effect began, for a caller that reports progress its own way.
   var stopCause: HelperError? { state.withLock { $0.stopCause(at: Date()) } }
+  var effectBegan: Bool { state.withLock { $0.effectBegan } }
 
   // The check right before an effect, and the mark that one may have begun, in one step: a request stopped by now
   // does nothing, and one stopped later reports outcome_unknown. `progress` says what was done so far.

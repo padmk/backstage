@@ -78,10 +78,11 @@ func isSettable(_ element: AXUIElement, _ name: String) -> Bool {
 // Raising a window would bring it over the user's work, so agents neither see that action nor can run it.
 private let unavailableActions: Set<String> = ["AXShowDefaultUI", "AXShowAlternateUI", kAXRaiseAction]
 
-func actions(of element: AXUIElement) -> [String] {
+// An empty list permits a press to fall back to a click. A failed read cannot establish that this is safe.
+func actions(of element: AXUIElement) -> [String]? {
   var names: CFArray?
-  guard AXUIElementCopyActionNames(element, &names) == .success else { return [] }
-  return ((names as? [String]) ?? []).filter { !unavailableActions.contains($0) }
+  guard AXUIElementCopyActionNames(element, &names) == .success, let list = names as? [String] else { return nil }
+  return list.filter { !unavailableActions.contains($0) }
 }
 
 func frame(of element: AXUIElement) -> CGRect? {
@@ -138,10 +139,10 @@ let appErrorKey = "app_error"
 // although it took effect, so that failure is reported with the press and the change report settles it: `acting`
 // turns it into action_failed when nothing changed, and run_actions stops at it.
 func pressReply(_ result: AXError, _ doing: String, _ reply: JSON) throws -> JSON {
-  if result == .success { return reply }
-  guard result == .failure else { throw axFailure(result, doing) }
   var reply = reply
   reply["verified"] = false
+  if result == .success { return reply }
+  guard result == .failure else { throw axFailure(result, doing) }
   reply[appErrorKey] = "The app reported an error while \(doing) (AX error \(result.rawValue)). Some apps, such as those built with SwiftUI, report one for a press that worked."
   return reply
 }

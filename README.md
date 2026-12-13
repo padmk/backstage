@@ -25,9 +25,9 @@
   <a href="CHANGELOG.md"><b>Changelog</b></a>
 </p>
 
-**Backstage is an MCP server that operates Mac apps for Claude Code, Codex or any other MCP client.** An agent reads a window as numbered elements, presses, types and drags by number, and is told exactly what changed, without bringing the app forward or moving your cursor. For well-known apps it skips the window and uses the app's own automation instead.
+**Backstage is an MCP server that operates Mac apps for Claude Code, Codex or any other MCP client.** An agent reads a window as numbered elements, presses, types and drags by number, and is told exactly what changed, using background input by default. For well-known apps it skips the window and uses the app's own automation instead.
 
-- **Works behind your back, not in your way.** Nothing activates an app, takes your focus or moves the pointer, except the few actions that say so and need `foreground: true`. Requests for one app run one at a time, and an agent backs off while you work in that app.
+- **Background input.** Agents can press buttons, check boxes, use file dialogs and [choose menu commands](docs/tools.md#choosing-a-menu-item) while you work in another app. Backstage can select an exposed pop-up value without opening the menu. If it has to bring the app forward, the agent needs your permission to interrupt. Custom controls and commands can still show a menu or dialog. Requests for one app run one at a time, and an agent backs off while you work in that app.
 - **Says what happened, not what it hopes.** Every action reports how it was delivered and what changed once the app settled, or says plainly that it could not tell.
 - **Ready operations for well-known apps.** Read WhatsApp chats and the Messages history, find and export photos, add reminders and events, search notes and mail, fill Numbers cells: typed operations that run while the app is hidden or closed, most of them also on a locked screen, and that read their result back.
 - **Every app's menu commands, by name.** `list_menu_commands` shows what any app can do, with its shortcuts, and `run_menu_command` runs `File > Export…` without opening a menu, also in apps Backstage has never seen.
@@ -53,15 +53,15 @@ app="Test Fixture" windows=[0*:"Fixture Main" 1:"Fixture Other"]
 1 Window(StandardWindow) "Fixture Main"
   2 Button "Press Me" focused [Press]
   3 StaticText value="presses: 0"
-  4 TextField placeholder="Plain" id="plain-field" editable [ShowMenu,Confirm]
-  5 TextField secure placeholder="Secret" editable [ShowMenu,Confirm]
+  4 TextField placeholder="Plain" id="plain-field" editable [Confirm]
+  5 TextField secure placeholder="Secret" editable [Confirm]
   6 Slider value="10" editable [Increment,Decrement]
 ```
 
 `press` with `element: 2` presses the button in the background, while you work in another app, and replies with what changed:
 
 ```json
-{ "delivery": "accessibility", "action": "AXPress",
+{ "delivery": "accessibility", "action": "AXPress", "verified": false,
   "state": { "changed": true, "removed": ["3 StaticText value=\"presses: 0\""], "added": ["3 StaticText value=\"presses: 1\""] } }
 ```
 
@@ -128,6 +128,7 @@ This keeps agents from using other apps through Backstage by mistake. It does no
 
 - List entries name the app's bundle id and signer, so another app claiming the same bundle id is not covered.
 - Apps that give agents a shell or control of the system (terminals, Shortcuts, Finder, System Settings, Xcode and similar) carry a warning.
+- An allowed app can expose its own [Settings commands](docs/tools.md#choosing-a-menu-item). For example, an agent can open Logic Pro’s audio settings.
 - Passwords, Keychain Access, the system's login, authentication and permission prompts, Backstage itself, and password managers, authenticators and wallets from other makers (such as 1Password, Bitwarden, LastPass, KeePassXC, Proton Pass, Yubico Authenticator, Ledger Live and Trezor Suite; the full list is in `Sources/App/Approvals.swift`) are never available, whatever the settings. Neither are the Apple menu, the Services and Share menus and a toolbar's Share button in any app, with the few gaps [SECURITY.md](SECURITY.md#design) lists.
 
 `backstage approvals add <app>` only asks; the app goes on the list when you click Add in the window. [SECURITY.md](SECURITY.md) has the full model and what it does not protect against.

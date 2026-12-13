@@ -9,20 +9,51 @@ import ApplicationServices
 
 private let maxMenuDepth = 12
 
-// The Services and Share menus' titles in English and in the language AppKit shows, since they have no identifier
-// of their own; a context menu carries them too, away from the menu bar.
-let handOffTitles: Set<String> = {
-  var titles: Set<String> = ["Share", "Services"]
+// A native menu can track the keyboard above another app without ever making its owner frontmost.
+// Returning focus afterwards cannot prevent that. Refuse before dispatch, including on a press fallback.
+let menuRequiresUser = HelperError(code: "menu_requires_user", message: "This action can display a menu over the user's work and intercept typing. It was not sent. Use list_menu_commands and run_menu_command, or press an exposed leaf MenuItem directly. For a PopUpButton use set_value with the exact title. Only use foreground with consent to interrupt. Do not retry with clicks or keys.")
+
+private let menuControls: Set<String> = [kAXMenuButtonRole, kAXPopUpButtonRole, kAXComboBoxRole,
+                                         kAXMenuBarItemRole, kAXMenuBarRole, kAXMenuRole]
+
+// AXExpanded describes disclosure, including ordinary web content. Only a declared popup or
+// an attached menu identifies a button as a menu opener. Text and image children are labels.
+private let buttonRoles: Set<String> = [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole]
+
+extension MenuReader {
+  func hasMenuChild(_ element: AXUIElement) throws -> Bool {
+    try elements(element).contains { try string($0, kAXRoleAttribute) == kAXMenuRole }
+  }
+
+  func activationBlock(_ element: AXUIElement, role: String, submenu: Bool) throws -> HelperError? {
+    if menuControls.contains(role) || submenu { return menuRequiresUser }
+    guard buttonRoles.contains(role) else { return nil }
+    if try value(element, kAXEnabledAttribute) as? Bool == false {
+      return HelperError(code: "disabled", message: "The control is disabled. Read its state before acting.")
+    }
+    let kind = try string(element, "AXPopupValue")?.lowercased()
+    // A dialog (for example a file chooser) is an explicit non-menu popup type.
+    if try (kind != "dialog" && bool(element, "AXHasPopup")) ||
+        ["true", "menu", "listbox", "tree", "grid"].contains(kind) || hasMenuChild(element) { return menuRequiresUser }
+    return nil
+  }
+}
+
+// AppKit can run the target and the helper in different languages. Its Services and MenuCommands
+// tables on macOS supply the localized titles, including Dienste and Usługi.
+private func titles(for key: String, table: String) -> Set<String> {
+  var titles: Set<String> = [key]
   if let appKit = Bundle(identifier: "com.apple.AppKit") {
-    for key in ["Share", "Services"] {
-      for table in ["MenuCommands", "SharingServices", "Localizable", "ServicesMenu"] {
-        let localized = appKit.localizedString(forKey: key, value: "", table: table)
-        if !localized.isEmpty, localized != key { titles.insert(localized) }
-      }
+    for language in appKit.localizations {
+      let title = appKit.localizedString(forKey: key, value: nil, table: table, localizations: [.init(identifier: language)])
+      if !title.isEmpty { titles.insert(title) }
     }
   }
   return titles
-}()
+}
+
+private let shareTitles = titles(for: "Share", table: "MenuCommands")
+let handOffTitles = shareTitles.union(titles(for: "Services", table: "Services"))
 
 // Why an item may not be acted on, from where it sits: `topIndex` is its menu's place in the menu bar (nil in a
 // context menu), and `submenuTitles` are the titles of the items with a submenu on its path from the menu bar,
@@ -32,8 +63,8 @@ func refusedMenu(topIndex: Int?, submenuTitles: [String]) -> String? {
     return handOff == "Share" ? "the Share menu" : "a Services or Share menu"
   }
   if topIndex == 0 { return "the Apple menu" }
-  // The app menu's only submenu is Services; an item inside it is a service.
-  if topIndex == 1, !submenuTitles.isEmpty { return "the Services menu" }
+  // An unnamed app submenu has no title to distinguish it from Services.
+  if topIndex == 1, submenuTitles.contains("") { return "an unnamed app submenu" }
   return nil
 }
 
@@ -128,11 +159,11 @@ private enum MenuPlace {
 // whose parents loop.
 private let maxAncestorDepth = 256
 
-// Why `element` may not be acted on, or nil: an item in the Apple menu, or under a Services or Share submenu,
+// Check the place first, even for an action that can open a menu: an item in the Apple menu, or under a Services or Share submenu,
 // whether in the menu bar or in a context menu, or a Share button in a toolbar. Only a way up that ends at the menu
 // bar, a window or the app decides; one that breaks off (no parent), runs past the depth bound or meets a menu bar
 // the app does not list is refused, since the item could belong to any menu.
-func restrictedMenu(_ element: AXUIElement, in application: AXUIElement, reader: MenuReader) throws -> String? {
+func requireAllowedMenu(_ element: AXUIElement, in application: AXUIElement, reader: MenuReader, activating: Bool = true) throws {
   var chain = [element]
   var place: MenuPlace?
   if try reader.string(element, kAXRoleAttribute) == kAXApplicationRole { place = .outsideMenuBar }
@@ -151,13 +182,31 @@ func restrictedMenu(_ element: AXUIElement, in application: AXUIElement, reader:
       chain.append(parent)
     }
   }
-  if try isShareButton(element, chain: chain, reader: reader) { return "the Share button" }
+  var shareButton = false
   var submenuTitles: [String] = []
-  for item in chain.reversed() where try reader.string(item, kAXRoleAttribute) == kAXMenuItemRole && !reader.elements(item).isEmpty {
-    submenuTitles.append(try reader.string(item, kAXTitleAttribute) ?? "")
+  var blocked: HelperError?
+  var insideItem = false
+  for item in chain {
+    let role = try reader.string(item, kAXRoleAttribute) ?? ""
+    // A hit on a label inside a toolbar's Share button acts on the button too.
+    if role == kAXToolbarRole, shareButton { throw refusal("the Share button") }
+    if role == kAXButtonRole || role == kAXMenuButtonRole {
+      let label = try reader.string(item, kAXDescriptionAttribute) ?? reader.string(item, kAXTitleAttribute) ?? ""
+      if shareTitles.contains(label) { shareButton = true }
+    }
+    let submenu = try role == kAXMenuItemRole && reader.hasMenuChild(item)
+    if submenu { submenuTitles.append(try reader.string(item, kAXTitleAttribute) ?? "") }
+    // A label inside a button activates it. A leaf command inside a menu activates only the command,
+    // but every ancestor still counts for the Apple, Services and Share restrictions.
+    if activating, !insideItem {
+      if blocked == nil { blocked = try reader.activationBlock(item, role: role, submenu: submenu) }
+      if role == kAXMenuItemRole { insideItem = true }
+    }
   }
-  if case .menuBar(let index) = place { return refusedMenu(topIndex: index, submenuTitles: submenuTitles) }
-  return refusedMenu(topIndex: nil, submenuTitles: submenuTitles)
+  var topIndex: Int?
+  if case .menuBar(let index) = place { topIndex = index }
+  if let menu = refusedMenu(topIndex: topIndex, submenuTitles: submenuTitles.reversed()) { throw refusal(menu) }
+  if let blocked { throw blocked }
 }
 
 // `top` sits in `bar`: the app's menu bar, where its place must be found, or the bar of its own status items, which
@@ -177,15 +226,6 @@ private func untraceable(_ appName: String, _ why: String) -> HelperError {
   HelperError(code: "not_allowed", message: "This element of \(appName) \(why), so it cannot be told apart from an item of the Apple, Services or Share menu, and nothing was done. Read the state again, or use list_menu_commands and run_menu_command.")
 }
 
-// A toolbar's Share button has no identifier of its own either: it is told by its role, AppKit's title for Share
-// and its place in a toolbar.
-private func isShareButton(_ element: AXUIElement, chain: [AXUIElement], reader: MenuReader) throws -> Bool {
-  guard [kAXButtonRole, kAXMenuButtonRole].contains(try reader.string(element, kAXRoleAttribute) ?? "") else { return false }
-  let label = try reader.string(element, kAXDescriptionAttribute) ?? reader.string(element, kAXTitleAttribute) ?? ""
-  guard label != "Services", handOffTitles.contains(label) else { return false }
-  return try chain.dropFirst().contains { try reader.string($0, kAXRoleAttribute) == kAXToolbarRole }
-}
-
 // `shortcut` names the combination when a key, not an element, was refused.
 private func refusal(_ menu: String, shortcut: KeyCombination? = nil) -> HelperError {
   let what = menu.hasSuffix("button")
@@ -195,23 +235,18 @@ private func refusal(_ menu: String, shortcut: KeyCombination? = nil) -> HelperE
   return HelperError(code: "not_allowed", message: key + what + " Ask the user to do it.")
 }
 
-func requireAllowedMenu(_ element: AXUIElement, app: AppIdentity) throws {
-  try requireAllowedMenu(element, in: AXUIElementCreateApplication(app.pid), reader: MenuReader(appName: app.name))
+func requireAllowedMenu(_ element: AXUIElement, app: AppIdentity, activating: Bool = true) throws {
+  try requireAllowedMenu(element, in: AXUIElementCreateApplication(app.pid), reader: MenuReader(appName: app.name), activating: activating)
 }
 
-func requireAllowedMenu(_ element: AXUIElement, in application: AXUIElement, reader: MenuReader) throws {
-  guard let menu = try restrictedMenu(element, in: application, reader: reader) else { return }
-  throw refusal(menu)
-}
-
-private let pointRoles: Set<String> = [kAXMenuItemRole, kAXMenuBarItemRole, kAXButtonRole, kAXMenuButtonRole]
+private let pointRoles = menuControls.union(buttonRoles).union([kAXMenuItemRole])
 // A menu item's or button's text and image lie a level or two below it.
 private let pointAncestorDepth = 3
 
 // What lies under a point on the screen, checked when it is part of a menu or a button, since a click there acts
 // on it as a press would. The hit may be a part of the item, such as its image or text, so its ancestors up to the
 // window are looked at too.
-func requireAllowedPoint(_ point: CGPoint, app: AppIdentity) throws {
+func requireAllowedPoint(_ point: CGPoint, app: AppIdentity, foreground: Bool = false, target: PointerTarget? = nil) throws {
   let application = AXUIElementCreateApplication(app.pid)
   let reader = MenuReader(appName: app.name)
   var found: AXUIElement?
@@ -222,13 +257,23 @@ func requireAllowedPoint(_ point: CGPoint, app: AppIdentity) throws {
   }
   // A hit on the window or the app itself, or on an element outside any window, says no more than a failed one.
   let foundRole = try reader.string(found, kAXRoleAttribute) ?? ""
+  // AppKit returned the bare AXMenuBar over a covered NSButton and NSCheckBox on a display
+  // left of the main one. Never disregard an actual menu item or a hit in the menu bar strip.
+  if foundRole == kAXMenuBarRole, !foreground, let target {
+    try requireNoMenuUnder(point, app: app, application: application, reader: reader, barHit: target)
+    guard let window = windows(of: application).first(where: { windowNumber(of: $0) == target.window }) else {
+      throw menuRequiresUser
+    }
+    try checkWindowControls(at: point, window: window, application: application, reader: reader)
+    return
+  }
   if [kAXWindowRole, kAXApplicationRole].contains(foundRole) {
     return try requireNoMenuUnder(point, app: app, application: application, reader: reader)
   }
   var element = found
   for _ in 0..<pointAncestorDepth {
     let role = try reader.string(element, kAXRoleAttribute) ?? ""
-    if pointRoles.contains(role) { return try requireAllowedMenu(element, in: application, reader: reader) }
+    if pointRoles.contains(role) { return try requireAllowedMenu(element, in: application, reader: reader, activating: !foreground) }
     guard role != kAXWindowRole, let parent = try reader.element(element, kAXParentAttribute) else {
       // An element outside any window may be part of a menu.
       if role != kAXWindowRole { try requireNoMenuUnder(point, app: app, application: application, reader: reader) }
@@ -240,13 +285,45 @@ func requireAllowedPoint(_ point: CGPoint, app: AppIdentity) throws {
   try requireNoMenuUnder(point, app: app, application: application, reader: reader)
 }
 
+func isWindowPoint(_ point: CGPoint, target: PointerTarget, pid: pid_t, screens: [Display], windows: [[String: Any]]) -> Bool {
+  guard let number = target.window, screens.contains(where: {
+    $0.visible.contains(point) && point.y >= $0.frame.minY + 32
+  }) else { return false }
+  return windows.contains { info in
+    guard info[kCGWindowNumber as String] as? CGWindowID == number, info[kCGWindowOwnerPID as String] as? pid_t == pid,
+          info[kCGWindowLayer as String] as? Int == 0, let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+          let box = CGRect(dictionaryRepresentation: bounds) else { return false }
+    return box.origin == target.origin && box.contains(point)
+  }
+}
+
+// Check every overlapping control in the target window, including buttons under a label.
+private func checkWindowControls(at point: CGPoint, window: AXUIElement, application: AXUIElement, reader: MenuReader) throws {
+  var pending = [window]
+  var visited = Set<AXUIElement>()
+  while let parent = pending.popLast() {
+    guard visited.insert(parent).inserted else { continue }
+    for child in try reader.elements(parent) {
+      if let box = frame(of: child), !box.contains(point) { continue }
+      if pointRoles.contains(try reader.string(child, kAXRoleAttribute) ?? "") {
+        try requireAllowedMenu(child, in: application, reader: reader)
+      }
+      pending.append(child)
+    }
+  }
+}
+
 // When Accessibility cannot tell what is under a point, as in many custom views and web content, or gives only the
 // window, the click goes on unless one of the app's menus is open or one of its windows at menu level covers the
 // point: the item there cannot be checked then.
-private func requireNoMenuUnder(_ point: CGPoint, app: AppIdentity, application: AXUIElement, reader: MenuReader) throws {
+private func requireNoMenuUnder(_ point: CGPoint, app: AppIdentity, application: AXUIElement, reader: MenuReader,
+                                barHit: PointerTarget? = nil) throws {
   let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
   guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
     throw HelperError(code: "action_failed", message: "The window server's list of windows could not be read to check what lies under that point, so nothing was clicked.")
+  }
+  if let barHit, !isWindowPoint(point, target: barHit, pid: app.pid, screens: displays(), windows: windows) {
+    throw menuRequiresUser
   }
   let menuWindow = windows.contains { info in
     guard (info[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }) == app.pid,
@@ -266,18 +343,18 @@ private func requireNoMenuUnder(_ point: CGPoint, app: AppIdentity, application:
 // Every click and drag goes out through these, wherever its point came from (coordinates or an element's
 // center), so what lies under each point is checked right before the events are posted.
 func postAllowedClick(at point: CGPoint, app: AppIdentity, target: PointerTarget, count: Int, style: ClickStyle = ClickStyle()) throws {
-  try requireAllowedPoint(point, app: app)
+  try requireAllowedPoint(point, app: app, target: target)
   try postClick(at: point, target: target, app: app, count: count, style: style)
 }
 
 func postAllowedForegroundClick(at point: CGPoint, app: AppIdentity, window: AXUIElement, count: Int, style: ClickStyle) throws {
-  try requireAllowedPoint(point, app: app)
+  try requireAllowedPoint(point, app: app, foreground: true)
   try postForegroundClick(at: point, window: window, app: app, count: count, style: style)
 }
 
 func postAllowedDrag(from start: CGPoint, to end: CGPoint, app: AppIdentity, target: PointerTarget) throws {
-  try requireAllowedPoint(start, app: app)
-  try requireAllowedPoint(end, app: app)
+  try requireAllowedPoint(start, app: app, target: target)
+  try requireAllowedPoint(end, app: app, target: target)
   try postDrag(from: start, to: end, target: target, app: app)
 }
 
@@ -312,9 +389,15 @@ func requireAllowedKey(_ combination: KeyCombination, app: AppIdentity) throws {
 
 func requireAllowedKey(_ combination: KeyCombination, application: AXUIElement, appName: String,
                        copy: @escaping MenuReader.Copy = readAttribute, shortcutSeconds: TimeInterval = refusedSearchSeconds) throws {
+  if combination == KeyCombination(modifiers: [.ctrl], key: "return") { throw menuRequiresUser }
   if confirmingKeys.contains(combination.key) {
     let reader = MenuReader(appName: appName, copy: copy)
-    if let item = try selectedMenuItem(of: application, reader: reader) { try requireAllowedMenu(item, in: application, reader: reader) }
+    if let item = try selectedMenuItem(of: application, reader: reader) {
+      try requireAllowedMenu(item, in: application, reader: reader)
+    } else if combination.modifiers.isEmpty, let focus = try reader.element(application, kAXFocusedUIElementAttribute),
+              pointRoles.contains(try reader.string(focus, kAXRoleAttribute) ?? "") {
+      try requireAllowedMenu(focus, in: application, reader: reader)
+    }
   }
   guard combination.isShortcut else { return }
   if let menu = refusedMenu(for: combination, among: []) { throw refusal(menu, shortcut: combination) }
@@ -324,10 +407,7 @@ func requireAllowedKey(_ combination: KeyCombination, application: AXUIElement, 
 
 let refusedSearchSeconds = 1.0
 
-// The shortcuts of the app's refused items, read only where they can be: the whole Apple menu, and in full the
-// submenus that `refusedMenu` refuses from their title among the direct items of each top-level menu (every
-// submenu of the app menu, which is Services, and a Services or Share submenu anywhere). Allowed commands are not
-// read. A Share submenu nested inside another submenu is not looked for; such items carry no shortcuts in practice.
+// Collect the Apple menu and named handoffs, including nested submenus of the application menu.
 // An app without a menu bar has no such items; one whose menu bar or menus cannot be read in full is refused.
 private func refusedShortcuts(of application: AXUIElement, reader: MenuReader) throws -> [(shortcut: String, menu: String)] {
   guard let bar = try reader.element(application, kAXMenuBarAttribute) else { return [] }
@@ -344,18 +424,24 @@ private func refusedShortcuts(of application: AXUIElement, reader: MenuReader) t
       }
     }
   }
-  for (index, top) in try reader.elements(bar).enumerated() {
-    if let menu = refusedMenu(topIndex: index, submenuTitles: []) {
-      try collect(top, menu: menu, depth: 1)
-      continue
+  func inspect(_ parent: AXUIElement, index: Int, path: [String]) throws {
+    if let menu = refusedMenu(topIndex: index, submenuTitles: path) {
+      try collect(parent, menu: menu, depth: path.count + 1)
+      return
     }
-    for list in try reader.elements(top) {
+    guard path.isEmpty || index == 1 else { return }
+    guard path.count < maxMenuDepth else {
+      throw HelperError(code: "timeout", message: "The app menu nests too deeply to check the shortcut. No key was sent.")
+    }
+    for list in try reader.elements(parent) {
       for item in try reader.elements(list) {
         let title = try reader.string(item, kAXTitleAttribute) ?? ""
-        guard let menu = refusedMenu(topIndex: index, submenuTitles: [title]) else { continue }
-        try collect(item, menu: menu, depth: 2)
+        try inspect(item, index: index, path: path + [title])
       }
     }
+  }
+  for (index, top) in try reader.elements(bar).enumerated() {
+    try inspect(top, index: index, path: [])
   }
   return found
 }

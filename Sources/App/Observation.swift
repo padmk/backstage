@@ -219,7 +219,14 @@ func acting(app: AppIdentity, session: ApprovalSession, _ action: () throws -> J
   }
   defer { _ = returnFocus(to: frontBefore, from: app.pid) }
   if returnFocus(to: frontBefore, from: app.pid) { result["focus_returned"] = true }
-  let state = observeChange(app: app, session: session, watch: watch)
+  return try actionReport(result, state: observeChange(app: app, session: session, watch: watch))
+}
+
+func actionReport(_ delivery: JSON, state: JSON) throws -> JSON {
+  var result = delivery
+  if result["verified"] as? Bool == false, result["note"] == nil, state["changed"] as? Bool != true {
+    result["note"] = "No effect was confirmed. Check the intended result before repeating the action."
+  }
   // Nothing changed in what was read before, but the action may have worked elsewhere, or later.
   if let appError = result[appErrorKey] as? String, state["changed"] as? Bool == false {
     throw HelperError(code: "outcome_unknown", message: "\(appError) Nothing changed in what was read before the action, so it may or may not have worked. Read the state before trying again.")

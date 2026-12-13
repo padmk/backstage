@@ -65,6 +65,18 @@ private func line(for element: AXUIElement, attributes: ElementAttributes, role:
   return text
 }
 
+func visibleActions(_ offered: [String], element: AXUIElement, role: String, reader: MenuReader) -> [String] {
+  guard !offered.isEmpty else { return [] }
+  do {
+    let submenu = try role == kAXMenuItemRole && reader.hasMenuChild(element)
+    let blocked = try reader.activationBlock(element, role: role, submenu: submenu) != nil
+    return offered.filter { !isShowMenuAction($0) && (!blocked || $0 == kAXCancelAction) }
+  } catch {
+    // When the app could not describe the control, advertise only dismissal.
+    return offered.filter { $0 == kAXCancelAction }
+  }
+}
+
 // `attributesOf` reads an element; the tests pass a stand-in.
 func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElements: Int, shownToAgent: Bool,
                 seconds: TimeInterval = treeDeadlineSeconds,
@@ -99,7 +111,8 @@ func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElemen
     }
     let kids = attributes.children
     let role = attributes.string(kAXRoleAttribute) ?? "AXUnknown"
-    let actionNames = actions(of: element)
+    let actionNames = visibleActions(actions(of: element) ?? [], element: element, role: role,
+                                     reader: MenuReader(appName: "app", seconds: deadline.timeIntervalSinceNow))
 
     // Containers that say nothing would only add noise.
     let says = attributes.string(kAXTitleAttribute) ?? attributes.string(kAXDescriptionAttribute)
