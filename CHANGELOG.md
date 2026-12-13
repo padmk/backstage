@@ -1,12 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - Buttons, checkboxes and radio buttons support ordinary background actions across native and web views, including file dialogs. A collapsed state or nested label no longer hides Press.
 - Backstage recognizes a spurious menu bar hit inside a covered window after checking its owner, frame and controls. Accepted presses and posted clicks report `verified: false` until the effect can be confirmed.
 - Direct commands work in named app submenus, including localized settings. Apple, Services and Share remain restricted.
 - `set_value` selects an exposed pop-up item by exact title in the background. Opening a native pop-up requires explicit consent to interrupt. Backstage checks the resulting value.
-- Background actions now refuse `ShowMenu`, recognizable menu controls and context clicks with `menu_requires_user` before they interrupt typing in another app. Use a menu command or press the exposed final item directly. Custom controls can still display unexpected UI. [Choosing a menu item](docs/tools.md#choosing-a-menu-item) covers dynamic menus.
+- Background actions now refuse `ShowMenu`, recognizable menu controls and context clicks with `menu_requires_user` before they interrupt typing in another app. Use a menu command or press the exposed final item directly. Custom controls can still display unexpected UI. [Choosing a menu item](https://github.com/padmk/backstage/blob/v0.6.0/docs/tools.md#choosing-a-menu-item) covers dynamic menus.
 
 ## 0.5.0
 
