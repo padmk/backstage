@@ -225,7 +225,11 @@ func acting(app: AppIdentity, session: ApprovalSession, _ action: () throws -> J
 func actionReport(_ delivery: JSON, state: JSON) throws -> JSON {
   var result = delivery
   if result["verified"] as? Bool == false, result["note"] == nil, state["changed"] as? Bool != true {
-    result["note"] = "No effect was confirmed. Check the intended result before repeating the action."
+    if result["delivery"] as? String == "pointer_event" {
+      result["note"] = "The pointer event was posted. Accessibility did not confirm the result. Check the window with screenshot before retrying. Custom views can change without reporting it or ignore input while inactive."
+    } else {
+      result["note"] = "No effect was confirmed. Check the intended result before repeating the action."
+    }
   }
   // Nothing changed in what was read before, but the action may have worked elsewhere, or later.
   if let appError = result[appErrorKey] as? String, state["changed"] as? Bool == false {

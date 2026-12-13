@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- When Accessibility shows no change after a background pointer event, the reply suggests checking the window image before retrying.
+
 ## 0.6.0
 
 - Buttons, checkboxes and radio buttons support ordinary background actions across native and web views, including file dialogs. A collapsed state or nested label no longer hides Press.

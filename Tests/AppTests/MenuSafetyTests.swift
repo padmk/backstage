@@ -432,6 +432,19 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     #expect(code { try actionReport(failed, state: ["changed": false]) } == "outcome_unknown")
   }
 
+  @Test func anUnconfirmedPointerEventNeedsAVisualCheck() throws {
+    let posted: JSON = ["verified": false, "delivery": "pointer_event"]
+    for state: JSON in [["changed": false], ["unknown": true]] {
+      let report = try actionReport(posted, state: state)
+      #expect(report["verified"] as? Bool == false)
+      #expect((report["note"] as? String)?.contains("screenshot") == true)
+    }
+    #expect(try actionReport(posted, state: ["changed": true])["note"] == nil)
+    var explained = posted
+    explained["note"] = "Specific advice"
+    #expect(try actionReport(explained, state: ["changed": false])["note"] as? String == "Specific advice")
+  }
+
   @Test func aWebViewWhereEverythingIsCollapsedStillHasPlainButtons() throws {
     let menus = FakeMenus()
     let app = menus.app()
