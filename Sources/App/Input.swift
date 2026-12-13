@@ -151,6 +151,7 @@ func postText(_ text: String, app: AppIdentity) throws {
 struct ClickStyle {
   var button: CGMouseButton = .left
   var flags: CGEventFlags = []
+  var uncounted = false
 
   static func parse(button name: String?, modifiers names: [String], foreground: Bool = false) throws -> ClickStyle {
     var style = ClickStyle()
@@ -212,6 +213,18 @@ private func postMove(to point: CGPoint, source: CGEventSource?, target: Pointer
   sleep(seconds: pointerEventGap)
 }
 
+func backgroundClickEvent(_ type: CGEventType, at point: CGPoint, source: CGEventSource?, target: PointerTarget, pid: pid_t,
+                          style: ClickStyle, click: Int, gesture: Int64) throws -> CGEvent {
+  guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: style.button) else {
+    throw HelperError(code: "action_failed", message: "Could not create a mouse event.")
+  }
+  // AppKit can consume click 1 to select an inactive window. With state 0 it delivers the pair
+  // to a custom view that refuses first mouse, without a modifier or a second press.
+  let state = style.uncounted ? 0 : Int64(click)
+  route(event, point: point, target: target, pid: pid, extra: clickFields(state: state, gesture: gesture), flags: style.flags)
+  return event
+}
+
 func postClick(at point: CGPoint, target: PointerTarget, app: AppIdentity, count: Int, style: ClickStyle = ClickStyle()) throws {
   let input = ProcessInput(app)
   let source = CGEventSource(stateID: .hidSystemState)
@@ -221,10 +234,8 @@ func postClick(at point: CGPoint, target: PointerTarget, app: AppIdentity, count
   try postMove(to: point, source: source, target: target, input: input, gesture: gesture, start)
   for click in 1...min(max(1, count), 3) {
     for type in [style.types.down, style.types.up] {
-      guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: style.button) else {
-        throw HelperError(code: "action_failed", message: "Could not create a mouse event.")
-      }
-      route(event, point: point, target: target, pid: app.pid, extra: clickFields(state: Int64(click), gesture: gesture), flags: style.flags)
+      let event = try backgroundClickEvent(type, at: point, source: source, target: target, pid: app.pid,
+                                           style: style, click: click, gesture: gesture)
       try input.postPointer(event, start)
       sleep(seconds: pointerEventGap)
     }

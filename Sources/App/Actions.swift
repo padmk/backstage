@@ -493,10 +493,33 @@ func clickWindow<Window>(own: Window?, foreground: Bool) throws -> Window? {
   return own
 }
 
+// Only use an uncounted press for a plain coordinate click in a window exposing just its frame.
+// A control may depend on clickCount == 1, so keep ordinary clicks on any uncertainty.
+func useUncountedClick(style: ClickStyle, count: Int, atCoordinates: Bool, inactive: Bool, frameOnly: () -> Bool) -> Bool {
+  atCoordinates && count == 1 && style.button == .left && style.flags.isEmpty && inactive && frameOnly()
+}
+
+func isFrameChild(subrole: String?, role: String?, title: String?, value: String?) -> Bool {
+  if ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"].contains(subrole) { return true }
+  return role == kAXStaticTextRole && title != nil && value == title
+}
+
+private func exposesOnlyFrame(_ window: AXUIElement) -> Bool {
+  // Bound the extra reads even if a large window lists all its controls directly.
+  guard let children = attribute(window, kAXChildrenAttribute) as? [AnyObject], children.count <= 8 else { return false }
+  let title = stringAttribute(window, kAXTitleAttribute)
+  return children.allSatisfy { value in
+    guard let child = cfCast(value, to: AXUIElement.self, typeID: AXUIElementGetTypeID()) else { return false }
+    let role = stringAttribute(child, kAXRoleAttribute)
+    return isFrameChild(subrole: stringAttribute(child, kAXSubroleAttribute), role: role, title: title,
+                        value: role == kAXStaticTextRole ? stringAttribute(child, kAXValueAttribute) : nil)
+  }
+}
+
 // A click at a point in window coordinates, or at an element's center.
 func clickAt(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
   let application = try applicationElement(app)
-  let style = try ClickStyle.parse(button: params["button"] as? String, modifiers: params["modifiers"] as? [String] ?? [],
+  var style = try ClickStyle.parse(button: params["button"] as? String, modifiers: params["modifiers"] as? [String] ?? [],
                                    foreground: params["foreground"] as? Bool == true)
   let window: AXUIElement
   let point: CGPoint
@@ -527,7 +550,14 @@ func clickAt(app: AppIdentity, params: JSON, session: ApprovalSession) throws ->
     return ["delivery": "foreground_pointer_event", "verified": false, "window": stringAttribute(window, kAXTitleAttribute) ?? ""]
   }
   try prepareInput(app: app, window: window, points: [point])
-  try postAllowedClick(at: point, app: app, target: pointerTarget(for: window), count: count, style: style)
+  let target = pointerTarget(for: window)
+  if target.window != nil, point.y >= target.origin.y + 32, !isChromiumApp(path: app.path) {
+    style.uncounted = useUncountedClick(style: style, count: count, atCoordinates: params["element"] == nil,
+                                       inactive: onMain { NSRunningApplication(processIdentifier: app.pid)?.isActive } == false) {
+      exposesOnlyFrame(window)
+    }
+  }
+  try postAllowedClick(at: point, app: app, target: target, count: count, style: style)
   return ["delivery": "pointer_event", "verified": false, "window": stringAttribute(window, kAXTitleAttribute) ?? ""]
 }
 

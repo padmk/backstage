@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A single background click can now reach custom views that discard the first click in an inactive window.
 - When Accessibility shows no change after a background pointer event, the reply suggests checking the window image before retrying.
 
 ## 0.6.0
