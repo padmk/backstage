@@ -197,7 +197,7 @@ private func reference(_ window: AXUIElement) -> JSON {
 
 // MARK: Changing a window
 
-private func axValue(_ point: CGPoint) -> AXValue {
+func axValue(_ point: CGPoint) -> AXValue {
   var value = point
   return AXValueCreate(.cgPoint, &value)!
 }

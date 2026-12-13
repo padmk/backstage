@@ -72,6 +72,37 @@ private func windowRecord(kind: UInt8, window: CGWindowID) -> [UInt8] {
   return record
 }
 
+// Some custom views explicitly activate their process on mouseDown if NSApp.isActive is false.
+// Pair the app-local AppKit notifications without making a window key or sending a second click.
+// The matching notification must go out even if the request times out or the menu check fails.
+func withLocalActivation(window: CGWindowID, app: AppIdentity, perform: () throws -> Void) throws {
+  let unavailable = HelperError(code: "action_failed", message: "Cannot prepare this window for background input. Nothing was clicked.")
+  guard let postEventRecord, let processForPid else { throw unavailable }
+  try requireSameProcess(app)
+  var serial = [UInt8](repeating: 0, count: 8)
+  guard processForPid(app.pid, &serial) == 0 else { throw unavailable }
+  let input = ProcessInput(app)
+  let start = try beginEffect()
+  func notify(_ state: UInt8) throws -> Bool {
+    var record = windowRecord(kind: 0x0D, window: window)
+    record[0x8A] = state
+    return try input.postRecord(start) { postEventRecord(serial, record) == 0 }
+  }
+  guard try notify(1) else { throw unavailable }
+  let result = Result {
+    sleep(seconds: keyRecordSettleSeconds)
+    try requireSameProcess(app)
+    try perform()
+  }
+  // If the user switched to this app, its actual activation takes precedence.
+  if onMain({ NSWorkspace.shared.frontmostApplication?.processIdentifier }) != app.pid {
+    guard try notify(2) else {
+      throw HelperError(code: "outcome_unknown", message: "Could not restore the window’s inactive state. Check the result before continuing.")
+    }
+  }
+  try result.get()
+}
+
 // Chromium takes pointer and key input only in its key window, and a window in an app the user is not using
 // is not key. These records make `window` key inside the app, without activating the app or raising the
 // window, so the user's front app keeps its focus. Returns whether every record was posted.

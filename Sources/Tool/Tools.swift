@@ -157,7 +157,7 @@ let tools: [ToolDefinition] = [
     required: ["app"], annotations: changes),
   ToolDefinition(
     name: "click_at",
-    description: "Send a click at a point in window coordinates, or at an element's center, in the background and without moving the cursor. Right-click, Control-click and detected menu openers are refused in the background. Custom views can still display menus. A posted click can miss, especially in a covered window. Check state or a screenshot before repeating.",
+    description: "Send a click at a point in window coordinates, or at an element's center, in the background and without moving the cursor. Right-click, Control-click and detected menu openers are refused in the background. Custom views can still display menus. For a covered point in a recognized JUCE view, a plain coordinate click may briefly move the window and restore its position. A posted click can miss, especially in a covered window. Check state or a screenshot before repeating.",
     properties: [
       ("app", app),
       ("element", described(element, "Click this element's center instead of a point")),

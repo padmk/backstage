@@ -344,7 +344,20 @@ private func requireNoMenuUnder(_ point: CGPoint, app: AppIdentity, application:
 // center), so what lies under each point is checked right before the events are posted.
 func postAllowedClick(at point: CGPoint, app: AppIdentity, target: PointerTarget, count: Int, style: ClickStyle = ClickStyle()) throws {
   try requireAllowedPoint(point, app: app, target: target)
-  try postClick(at: point, target: target, app: app, count: count, style: style)
+  guard style.uncounted, try usesCustomWindowRuntime(app) else {
+    return try postClick(at: point, target: target, app: app, count: count, style: style)
+  }
+  guard let number = target.window, let window = windows(of: AXUIElementCreateApplication(app.pid)).first(where: { windowNumber(of: $0) == number }),
+        let original = frame(of: window), original.origin == target.origin, original.contains(point) else {
+    throw HelperError(code: "stale_element", message: "The window changed. Read it again before clicking.")
+  }
+  try withVisibleClick(app: app, window: window, number: number, original: original, point: point) { box, location in
+    let current = PointerTarget(window: number, origin: box.origin)
+    try requireAllowedPoint(location, app: app, target: current)
+    try requireClickWindow(app: app, window: window, number: number, box: box)
+    guard clickIsExposed(location, number: number) else { throw coveredClick }
+    try postClick(at: location, target: current, app: app, count: count, style: style)
+  }
 }
 
 func postAllowedForegroundClick(at point: CGPoint, app: AppIdentity, window: AXUIElement, count: Int, style: ClickStyle) throws {

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Background coordinate clicks in recognized JUCE windows check that the target point is exposed. Backstage can briefly reposition a covered window and restore it without requesting foreground focus.
 - A single background click can now reach custom views that discard the first click in an inactive window.
 - When Accessibility shows no change after a background pointer event, the reply suggests checking the window image before retrying.
 

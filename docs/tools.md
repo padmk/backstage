@@ -76,6 +76,8 @@ The apps with ready operations and the operations themselves are in [App knowled
 
 For a single left click at coordinates without modifiers, Backstage can send one press and release with a click count of zero. This lets some AppKit views receive the pair when they would otherwise discard the first click. It applies only below the top 32 points of a numbered window in an inactive, non-Chromium app when Accessibility exposes only the window frame. Views that require a click count of one may ignore it. Check the result before taking another action. Backstage never retries the click automatically.
 
+For a recognized JUCE view in that case, Backstage checks which window would receive the point. If it is covered, Backstage looks for a temporary position on a connected display away from the pointer. The window may briefly become visible. Backstage keeps its size and stacking order, checks the same window and point again, and restores the position even on cancellation unless the window changed. If no suitable position is found, the click is refused. It never switches to foreground input automatically.
+
 ### Windows
 
 | Tool | Arguments | What it does |
@@ -171,7 +173,7 @@ A failed call returns an MCP tool error whose text starts with the code, such as
 | `unknown_app`, `unknown_operation`, `unknown_method` | No ready operations for that app, no such operation, or no such request | Check `list_operations` and the tool name |
 | `store_failed` | The app list could not be saved | Tell the user |
 | `unsupported_format` | WhatsApp keeps its data in a format Backstage does not know, usually after an update | Read the chat through the window |
-| `window_not_found`, `out_of_window`, `point_covered` | No such window, a point outside it, or another window on top of the point (`foreground: true` only) | Read again and pick another target |
+| `window_not_found`, `out_of_window`, `point_covered` | No such window, a point outside it, or a covered point for a foreground click or a view that requires exposure | Read again and pick another target |
 | `invalid_request`, `invalid_arguments`, `invalid_key` | The request is malformed; the message names the problem and, for operations, the whole argument list | Fix the call |
 | `not_settable`, `no_text`, `text_not_found`, `ambiguous_text`, `ambiguous`, `not_found` | The element or item cannot do what was asked, or the target is not unique | Follow the message |
 | `cancelled`, `interrupted`, `expired`, `app_changed` | The request was cancelled, ran out of the time the command waits for it before acting, or the app stopped | Read the state, then try again if nothing changed |
