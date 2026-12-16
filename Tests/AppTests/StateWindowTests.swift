@@ -208,7 +208,7 @@ import Testing
 @Suite struct CaptureMatchTests {
   private let frame = CGRect(x: 100, y: 100, width: 800, height: 600)
 
-  private func pick(_ candidates: [CaptureCandidate], number: CGWindowID?, title: String = "") -> Int? {
+  private func pick(_ candidates: [CaptureCandidate], number: CGWindowID?, title: String? = "") -> Int? {
     // try?: nil stands for window_not_found, the only error it gives.
     try? captureMatch(candidates, number: number, frame: frame, title: title).get()
   }
@@ -222,7 +222,16 @@ import Testing
     #expect(pick(twins, number: 13) == nil)
   }
 
-  // Accessibility and ScreenCaptureKit both give an untitled window an empty title.
+  @Test func missingTitlesCannotIdentifyAnUntitledWindow() {
+    let unknown = CaptureCandidate(number: 11, frame: frame, title: nil)
+    let empty = CaptureCandidate(number: 12, frame: frame, title: "")
+    #expect(pick([empty], number: nil, title: nil) == nil)
+    #expect(pick([unknown], number: nil, title: "") == nil)
+    #expect(pick([unknown], number: nil, title: nil) == nil)
+    #expect(pick([unknown, empty], number: nil, title: "") == nil)
+    #expect(pick([unknown], number: 11, title: nil) == 0)
+  }
+
   @Test func withoutANumberAnUntitledWindowMatchesByItsEmptyTitle() {
     let windows = [CaptureCandidate(number: 11, frame: frame, title: ""),
                    CaptureCandidate(number: 12, frame: frame, title: "Notes")]

@@ -251,32 +251,23 @@ func requireAllowedPoint(_ point: CGPoint, app: AppIdentity, foreground: Bool = 
   let reader = MenuReader(appName: app.name)
   var hit: AXUIElement?
   let hitFound = AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &hit) == .success
-  // The hit test answers for the app's window on top at the point, while a background event goes to the target
-  // window: when it answered for another window of the app that covers the target there, the target's own
-  // controls are checked.
-  if !foreground, let number = target?.window, try answersForAnotherWindow(hitFound ? hit : nil, at: point, target: number, pid: app.pid, reader: reader) {
-    try requireNoMenuUnder(point, app: app, application: application, reader: reader)
-    guard let window = windows(of: application).first(where: { windowNumber(of: $0) == number }) else {
+  let found = hitFound ? hit : nil
+  let foundRole = try found.flatMap { try reader.string($0, kAXRoleAttribute) } ?? ""
+  // AppKit sometimes returns a bare menu bar over a covered control. Validate
+  // the target's geometry even if a different window of the app is on top.
+  if !foreground, let target,
+     try foundRole == kAXMenuBarRole || answersForAnotherWindow(found, role: foundRole, at: point, target: target.window, pid: app.pid, reader: reader) {
+    try requireNoMenuUnder(point, app: app, application: application, reader: reader,
+                           barHit: foundRole == kAXMenuBarRole ? target : nil)
+    guard let window = windows(of: application).first(where: { windowNumber(of: $0) == target.window }) else {
+      if foundRole == kAXMenuBarRole { throw menuRequiresUser }
       throw HelperError(code: "stale_element", message: "The window is gone. Read the state again.")
     }
     try checkWindowControls(at: point, window: window, application: application, reader: reader)
     return
   }
-  guard hitFound, let found = hit else {
-    try requireNoMenuUnder(point, app: app, application: application, reader: reader)
-    return
-  }
-  // A hit on the window or the app itself, or on an element outside any window, says no more than a failed one.
-  let foundRole = try reader.string(found, kAXRoleAttribute) ?? ""
-  // AppKit returned the bare AXMenuBar over a covered NSButton and NSCheckBox on a display
-  // left of the main one. Never disregard an actual menu item or a hit in the menu bar strip.
-  if foundRole == kAXMenuBarRole, !foreground, let target {
-    try requireNoMenuUnder(point, app: app, application: application, reader: reader, barHit: target)
-    guard let window = windows(of: application).first(where: { windowNumber(of: $0) == target.window }) else {
-      throw menuRequiresUser
-    }
-    try checkWindowControls(at: point, window: window, application: application, reader: reader)
-    return
+  guard let found else {
+    return try requireNoMenuUnder(point, app: app, application: application, reader: reader)
   }
   if [kAXWindowRole, kAXApplicationRole].contains(foundRole) {
     return try requireNoMenuUnder(point, app: app, application: application, reader: reader)
@@ -299,11 +290,11 @@ func requireAllowedPoint(_ point: CGPoint, app: AppIdentity, foreground: Bool = 
 // Whether another window of the app lies over the window numbered `target` at `point` and the hit test answered for
 // it. A sheet is a window of its own for the window server but part of its window for Accessibility, so a hit in it
 // still belongs to the target.
-private func answersForAnotherWindow(_ hit: AXUIElement?, at point: CGPoint, target: CGWindowID, pid: pid_t, reader: MenuReader) throws -> Bool {
-  guard let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
+private func answersForAnotherWindow(_ hit: AXUIElement?, role: String, at point: CGPoint, target: CGWindowID?, pid: pid_t, reader: MenuReader) throws -> Bool {
+  guard let target, let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
     let top = ownWindowOnTop(listed, at: point, pid: pid), top != target else { return false }
   guard let hit else { return true }
-  let window = try reader.string(hit, kAXRoleAttribute) == kAXWindowRole ? hit : try reader.element(hit, kAXWindowAttribute)
+  let window = role == kAXWindowRole ? hit : try reader.element(hit, kAXWindowAttribute)
   return window.flatMap(windowNumber(of:)) != target
 }
 

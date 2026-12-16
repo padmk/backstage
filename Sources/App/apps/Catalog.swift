@@ -201,8 +201,11 @@ private func execute(_ operation: Operation, of app: AppKnowledge, target: AppId
   let scripted = app.scripted && app.usesScripting(operation.name)
   let started = scripted && target.pid == 0 ? try startHidden(app, at: target.path) : nil
   // Runs after the operation whether it worked or not, so a started app never stays visible.
+  var scriptDispatched = false
   let tidyUp = { () -> Bool in
-    let returned = returnFocus(to: frontBefore, fromBundleId: target.bundleId, wasRunning: target.pid > 0)
+    // EventKit reads cannot bring the app forward. A user who switched to it keeps focus.
+    // Apple events can activate the app even on a read, without starting a change.
+    let returned = (connection.effectBegan || scriptDispatched) && returnFocus(to: frontBefore, fromBundleId: target.bundleId, wasRunning: target.pid > 0)
     // Some apps show themselves when they open a document. Nothing of the user's is in an app this started.
     if let started, onMain({ !started.isHidden }) { _ = onMain { started.hide() } }
     return returned
@@ -218,6 +221,7 @@ private func execute(_ operation: Operation, of app: AppKnowledge, target: AppId
   }
   do {
     // Operations that address the app by id get the one actually chosen.
+    scriptDispatched = scripted
     result = try operation.run(arguments.merging(["app_id": target.bundleId]) { $1 })
   } catch let error as HelperError where ["timeout", "interrupted"].contains(error.code) && operation.effect == .changes {
     // The child was running, so the change may have been made; a cancel before any work stays `cancelled`.

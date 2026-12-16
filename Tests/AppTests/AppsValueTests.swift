@@ -132,3 +132,11 @@ private func littleEndian(_ value: Int, bytes: Int) -> [UInt8] { (0..<bytes).map
     #expect(searchFolded("Łódź ZOË Đorđe Øystein") == "lodz zoe dorde oystein")
   }
 }
+
+@Suite struct FinderOperationTests {
+  @Test func tagsUseFileMetadataWithoutStartingFinder() {
+    #expect(!finderKnowledge.usesScripting("get_tags"))
+    #expect(!finderKnowledge.usesScripting("set_tags"))
+    #expect(finderKnowledge.usesScripting("selection"))
+  }
+}

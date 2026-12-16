@@ -180,3 +180,26 @@ import Testing
   } catch { Issue.record(error) }
   #expect(clicks == 1)
 }
+
+@Test func losingTheProcessDuringCleanupNeverSuggestsAnotherClick() {
+  let original = CGRect(x: 50, y: 50, width: 300, height: 200)
+  let temporary = original.offsetBy(dx: 300, dy: 0)
+  for lostAfterRestore in [false, true] {
+    var restored = false
+    do {
+      try withTemporaryPosition(original: original, temporary: temporary, current: {
+        if lostAfterRestore && !restored { return temporary }
+        throw HelperError(code: "app_changed", message: "Try again.")
+      }, restore: {
+        restored = true
+        return true
+      }) {
+        throw HelperError(code: "outcome_unknown", message: "Click sent.")
+      }
+      Issue.record("Lost the click outcome")
+    } catch let error as HelperError {
+      #expect(error.code == "outcome_unknown")
+    } catch { Issue.record(error) }
+    #expect(restored == lostAfterRestore)
+  }
+}

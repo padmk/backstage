@@ -453,7 +453,11 @@ func scrollBarReport(from position: Double, wanted: Double, now: Double?) -> JSO
   if wanted == position {
     return ["delivery": "accessibility", "verified": false, "note": "The area is already at its end in that direction, so nothing moved."]
   }
-  return ["delivery": "accessibility", "verified": now.map { abs($0 - wanted) < 0.001 } ?? false]
+  let verified = now.map { value in
+    let moved = wanted > position ? value > position : value < position
+    return moved && abs(value - wanted) < 0.001
+  } ?? false
+  return ["delivery": "accessibility", "verified": verified]
 }
 
 // One page action after another. Pages that went through stay scrolled, so a refusal after the first leaves the

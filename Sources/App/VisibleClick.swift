@@ -138,11 +138,17 @@ func withVisibleClick(app: AppIdentity, window: AXUIElement, number: CGWindowID,
 func withTemporaryPosition(original: CGRect, temporary: CGRect, current: () throws -> CGRect?, restore: () -> Bool,
                            perform: () throws -> Void) throws {
   let result = Result { try perform() }
-  guard let after = try current(), after == temporary || after == original else {
+  // Once the click may have been posted, losing the process makes its outcome
+  // unknown. A pre-dispatch error suggesting a retry would risk a second click.
+  func observedFrame() -> CGRect? {
+    // An identity check failure means the original frame is no longer available.
+    try? current()
+  }
+  guard let after = observedFrame(), after == temporary || after == original else {
     throw HelperError(code: "outcome_unknown", message: "The window changed during the click. Its position was left alone. Check the result before continuing.")
   }
   if after == temporary {
-    guard restore(), try current() == original else {
+    guard restore(), observedFrame() == original else {
       throw HelperError(code: "outcome_unknown", message: "Could not confirm the window returned to its original position. Check the window and click result.")
     }
   }

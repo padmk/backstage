@@ -92,7 +92,9 @@ private let trash = Operation(
 }
 
 let finderKnowledge = AppKnowledge(
-  bundleId: "com.apple.finder", name: "Finder", scripted: true, summary: "Read the selection and front folder, reveal files, set tags, move to the Trash",
+  bundleId: "com.apple.finder", name: "Finder", scripted: true,
+  usesScripting: { $0 != "get_tags" && $0 != "set_tags" },
+  summary: "Read the selection and front folder, reveal files, set tags, move to the Trash",
   access: "Reach your files through Finder",
   pitfalls: [
     "For reading, copying or moving files, use a shell; these operations cover what only Finder knows.",
