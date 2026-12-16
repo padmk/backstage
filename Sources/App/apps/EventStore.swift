@@ -7,8 +7,18 @@ private let accessRequestSeconds = 170
 
 // The store operations use, and one of its own for reading back what they saved.
 private struct EventStores {
-  var main = EKEventStore()
-  var checking = EKEventStore()
+  // The kinds of data these stores were made with full access to. A store made before a grant does not see the
+  // accounts, also when the user grants it later in System Settings rather than through Backstage's prompt.
+  let granted: Set<EKEntityType>
+  let main: EKEventStore
+  let checking: EKEventStore
+
+  init() {
+    // Read before the stores are made, so a grant in between counts as missing and makes them again.
+    granted = Set([EKEntityType.event, .reminder].filter { EKEventStore.authorizationStatus(for: $0) == .fullAccess })
+    main = EKEventStore()
+    checking = EKEventStore()
+  }
 }
 
 // One operation at a time, because the store is shared and saving is not safe to interleave.
@@ -20,7 +30,14 @@ func withEventStore<T>(_ type: EKEntityType, _ work: (_ store: EKEventStore, _ c
   try stores.withLock { stores in
     // The wait for the lock can outlast a cancel; nothing has changed yet.
     try currentConnection()?.throwIfStopped()
-    try requireAccess(to: type)
+    do {
+      try requireAccess(to: type)
+    } catch {
+      // Access was taken away since the stores were made: the next grant must find them made without it.
+      if stores.granted.contains(type) { stores = EventStores() }
+      throw error
+    }
+    if !stores.granted.contains(type) { stores = EventStores() }
     let checking = stores.checking
     return try work(stores.main) {
       checking.reset()

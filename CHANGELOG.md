@@ -8,6 +8,7 @@
 - A background click or drag on a window covered by another window of the same app is checked against the controls of the window it goes to, instead of the window on top.
 - `press_key` with return or space reaches a focused combo box again, as `type_text` advises for submitting one; they are no longer refused as `menu_requires_user`.
 - `screenshot` finds the window by its number, so two windows of an app with the same frame and title, or untitled ones, no longer fail to match or capture the wrong one.
+- Reminders and Calendar operations see the user's lists and calendars right after full access is granted in System Settings, without restarting Backstage.
 
 - Background coordinate clicks in recognized JUCE windows check that the target point is exposed. Backstage can briefly reposition a covered window and restore it without requesting foreground focus.
 - A single background click can now reach custom views that discard the first click in an inactive window.
