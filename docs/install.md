@@ -85,6 +85,8 @@ To update, run `brew upgrade backstage` (or pull and `make install`), then `back
 
 ## Uninstall
 
+Run `backstage uninstall --help` to see usage. Extra or unknown arguments stop the command before it changes anything.
+
 `backstage uninstall` quits the app, turns off its login item and menu bar item, removes its MCP registrations from Claude Code and Codex and moves the app to the Trash; the app list, settings and certificate stay for a later install. `backstage uninstall --reset` removes those too, after you type `yes`, and resets the app's macOS permissions and the defaults macOS keeps for it. With Homebrew, run it before `brew uninstall backstage`, which does not touch the copy in Applications.
 
 ## Files

@@ -335,7 +335,9 @@ func runCommand(_ arguments: [String]) -> Int32 {
     switch arguments.first {
     case "setup": return try setup(register: !arguments.contains("--no-register"))
     case "doctor": return doctor()
-    case "uninstall": return try uninstall(reset: arguments.contains("--reset"))
+    case "uninstall":
+      guard arguments == ["uninstall"] || arguments == ["uninstall", "--reset"] else { return usage() }
+      return try uninstall(reset: arguments.count == 2)
     case "approvals": return try approvals(Array(arguments.dropFirst()))
     case "version":
       printLine(Product.version)

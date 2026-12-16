@@ -383,6 +383,17 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
     withExtendedLifetime(helper) {}
   }
 
+  @Test func uninstallRejectsUnexpectedArgumentsBeforeRemoval() throws {
+    let home = TemporaryHome()
+    for flag in ["--help", "-h", "--resett", "extra"] {
+      let result = try cli(home, "uninstall", flag)
+      #expect(result.status == 2)
+      #expect(result.output.contains("Usage:"))
+    }
+    #expect(try cli(home, "uninstall", "--reset", "--help").status == 2)
+    #expect(try cli(home, "uninstall", "--reset", "--reset").status == 2)
+  }
+
   // Only the refusal: the confirmed path also moves the installed app to the Trash and resets the real macOS
   // permissions and MCP registrations, which no test may touch.
   @Test func uninstallWithResetChangesNothingWithoutYes() throws {
