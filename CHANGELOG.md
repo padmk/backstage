@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
 
 - `backstage setup --help` and invalid setup arguments show usage before installation or registration.
 - `backstage uninstall --help` now shows usage and leaves the installation intact. Uninstall also rejects unexpected arguments.
@@ -15,8 +15,8 @@
 - `scroll` reports `verified` on every route: a scroll bar's value is read back, an area already at its end says so, and a page refused after earlier pages scrolled is `outcome_unknown` instead of `action_failed`.
 - A `run_actions` step after a foreground step is no longer refused as `user_active` for typing in the user's own app before Backstage brought the target forward, and `run_actions` reports `focus_returned`.
 - After `brew upgrade backstage`, `backstage doctor` and other hints name the upgraded command's `setup` instead of the installed app's old one, which only reported that Backstage was up to date.
-
-- Background coordinate clicks in recognized JUCE windows check that the target point is exposed. Backstage can briefly reposition a covered window and restore it without requesting foreground focus.
+- Reading calendars or reminders leaves focus where you put it. A screenshot without a window number requires a readable title, and a scroll bar must move in the requested direction to confirm a scroll.
+- Background coordinate clicks in recognized JUCE windows check that the target point is exposed. Backstage can briefly reposition a covered window and restore it without requesting foreground focus. If the app quits during cleanup, the result is reported as unknown to avoid repeating the click.
 - A single background click can now reach custom views that discard the first click in an inactive window.
 - When Accessibility shows no change after a background pointer event, the reply suggests checking the window image before retrying.
 
