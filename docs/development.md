@@ -65,6 +65,8 @@ Only a bare build outside a bundle honors `--home`; any copy of the app bundle u
 
 CI (`.github/workflows/ci.yml`) runs on `macos-26` on every push to `main` and every pull request, and cancels a run that a newer push to the same branch supersedes. One job prints the Swift version, lints with SwiftLint's release (checked against its published digest), builds and assembles the app (`make app`, failing on any warning in its log, since the release build reports some concurrency warnings that `-warnings-as-errors` leaves as warnings), type-checks the fixture app and runs `swift test`; a second runs the tests under the thread sanitizer, with the reports of the helper and the command the tests start written to files, and fails on any report. The live test needs real permissions, so it runs only locally. Dependabot proposes updates of the pinned GitHub Actions once a month.
 
+If GitHub reports that it could not assign a macOS runner, `recover.yml` retries once for a push to the current tip of main or a version tag. It runs on Linux without checking out code. It retries the missing job and its dependents, or the whole run if no job started. It leaves test failures, manual cancellations and any run that reached publication alone. Check the original run for attempt 2. If capacity is still unavailable, the run stays red and publication remains blocked. The release waits up to an hour for checks, including three minutes for a retry to start after a first CI failure.
+
 ## Releasing
 
 1. Set `Product.version` in `Sources/HelperLink/Product.swift`.
@@ -73,7 +75,7 @@ CI (`.github/workflows/ci.yml`) runs on `macos-26` on every push to `main` and e
 4. Push `main` and wait until CI passes for that commit.
 5. Push the tag `v<version>` on that commit.
 
-The tag starts `.github/workflows/release.yml`. It builds the app and runs the tests on `macos-26`, checks the signature and that `backstage version` matches the tag, renders the formula, and takes the CHANGELOG section as notes; a tag without a matching version or section stops there, as does one while the `release` environment (open to `v*` tags only) has no `HOMEBREW_TAP_TOKEN`, a fine-grained token that may write to the tap's contents. It then requires the tag to point at a commit of `main` whose CI run passed, waiting up to 30 minutes for one still running, and creates the GitHub release. Last, it renders `packaging/homebrew/backstage.rb.tmpl` with the version and the checksum of the tag's source archive into the tap (`<owner>/homebrew-tap`) as `Formula/backstage.rb`. Running the workflow by hand is a dry run that builds and checks without publishing.
+The tag starts `.github/workflows/release.yml`. It builds the app and runs the tests on `macos-26`, checks the signature and that `backstage version` matches the tag, renders the formula, and takes the CHANGELOG section as notes; a tag without a matching version or section stops there, as does one while the `release` environment (open to `v*` tags only) has no `HOMEBREW_TAP_TOKEN`, a fine-grained token that may write to the tap's contents. It then requires the tag to point at a commit of `main` whose CI run passed, waiting up to an hour for one still running, and creates the GitHub release. Last, it renders `packaging/homebrew/backstage.rb.tmpl` with the version and the checksum of the tag's source archive into the tap (`<owner>/homebrew-tap`) as `Formula/backstage.rb`. Running the workflow by hand is a dry run that builds and checks without publishing.
 
 ## Code map
 
