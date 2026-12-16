@@ -12,6 +12,7 @@
 - Full Disk Access granted for WhatsApp or the Messages history counts for the other one too: its Setup row shows it as allowed and its operations run, without asking again.
 - A press or menu command the app answered with an error is `outcome_unknown` unless a change was seen, also when there was no earlier read to compare with; it no longer comes back as an ordinary reply.
 - `scroll` reports `verified` on every route: a scroll bar's value is read back, an area already at its end says so, and a page refused after earlier pages scrolled is `outcome_unknown` instead of `action_failed`.
+- A `run_actions` step after a foreground step is no longer refused as `user_active` for typing in the user's own app before Backstage brought the target forward, and `run_actions` reports `focus_returned`.
 
 - Background coordinate clicks in recognized JUCE windows check that the target point is exposed. Backstage can briefly reposition a covered window and restore it without requesting foreground focus.
 - A single background click can now reach custom views that discard the first click in an inactive window.

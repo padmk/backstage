@@ -47,17 +47,20 @@ func recentFrontInput(age: TimeInterval, sinceActivation: TimeInterval?, now: Ti
 }
 
 // The user works in an app when they scrolled, dragged or clicked in one of its windows, in front or behind, and in
-// the front app also when they typed or clicked anywhere, or moved the pointer over its window on top.
+// the front app also when they typed or clicked anywhere, or moved the pointer over its window on top. When the
+// running request brought the app forward itself, as a foreground step of run_actions does, input from before that
+// went to the app in front then and does not count; `sinceActivation` gives such a moment too.
 func requireUserNotWorking(in app: AppIdentity, sinceActivation: TimeInterval? = nil) throws {
+  let activated = [sinceActivation, currentConnection()?.activation(of: app.pid)].compactMap { $0 }.min()
   func recent(_ types: [CGEventType]) -> Bool {
-    recentFrontInput(age: secondsSinceUserInput(types), sinceActivation: sinceActivation, now: ProcessInfo.processInfo.systemUptime)
+    recentFrontInput(age: secondsSinceUserInput(types), sinceActivation: activated, now: ProcessInfo.processInfo.systemUptime)
   }
   let working = PointerActivity.recentInput(in: app.pid)
     || (onMain({ NSWorkspace.shared.frontmostApplication?.processIdentifier }) == app.pid
       && (recent(directedInput) || (recent(pointerInput) && pointerIsOverWindow(of: app.pid))))
   guard !working else {
-    if sinceActivation != nil {
-      throw HelperError(code: "user_active", message: "Input was detected after bringing the app forward. Selection stopped. Read the control again.")
+    if activated != nil {
+      throw HelperError(code: "user_active", message: "Input was detected in \(app.name) after Backstage brought it forward, so nothing more was sent there. Read the state again before going on, or ask the user.")
     }
     throw HelperError(code: "user_active", message: "The user is working in \(app.name) right now, so nothing was done there. Try again in a few seconds, or ask the user.")
   }

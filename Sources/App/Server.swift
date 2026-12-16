@@ -105,6 +105,8 @@ final class Connection: Sendable {
     var currentSession: ApprovalSession
     var adoptedSession: ApprovalSession?
     var requestGeneration = 0
+    // When the running request first brought each app forward while another app was in front.
+    var activations: [pid_t: TimeInterval] = [:]
 
     // The connection closed, a cancel of all its requests came after the running one began, or the running one
     // was cancelled by its id.
@@ -187,8 +189,20 @@ final class Connection: Sendable {
       state.runningId = id
       state.runningDeadline = deadline
       state.effectBegan = false
+      state.activations = [:]
     }
   }
+
+  // Marks that the running request brought `pid` forward at `time` (system uptime) while another app was in front.
+  // The first time counts: the user may have typed in the app after it, also when it later came forward again.
+  func noteActivation(of pid: pid_t, at time: TimeInterval) {
+    state.withLock { state in
+      if state.activations[pid] == nil { state.activations[pid] = time }
+    }
+  }
+
+  // Since when the app has been in front by the running request's doing; nil when it never brought it forward.
+  func activation(of pid: pid_t) -> TimeInterval? { state.withLock { $0.activations[pid] } }
 
   // When the client gives up on the running request, if it said.
   var deadline: Date? { state.withLock { $0.runningDeadline } }
@@ -216,6 +230,7 @@ final class Connection: Sendable {
       state.runningId = nil
       state.runningDeadline = nil
       state.effectBegan = false
+      state.activations = [:]
     }
   }
 

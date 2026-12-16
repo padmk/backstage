@@ -211,3 +211,30 @@ private func code(of error: any Error) -> String? { (error as? HelperError)?.cod
     #expect(try result.get() == false)
   }
 }
+
+// A request that brought an app forward itself counts the system's input only from then on, so a run_actions step
+// after a foreground step is not refused for the user's typing in their own app before it.
+@Suite struct RequestActivationTests {
+  @Test func theFirstActivationOfARequestCountsUntilItEnds() throws {
+    let pair = try SocketPair()
+    pair.connection.begin(generation: 0, id: "1", deadline: nil)
+    #expect(pair.connection.activation(of: 42) == nil)
+    pair.connection.noteActivation(of: 42, at: 100)
+    // The user may have typed in the app between two activations, so the later one does not move the moment.
+    pair.connection.noteActivation(of: 42, at: 105)
+    #expect(pair.connection.activation(of: 42) == 100)
+    #expect(pair.connection.activation(of: 43) == nil)
+    pair.connection.finish(id: "1")
+    #expect(pair.connection.activation(of: 42) == nil)
+    pair.connection.noteActivation(of: 42, at: 110)
+    pair.connection.begin(generation: 0, id: "2", deadline: nil)
+    #expect(pair.connection.activation(of: 42) == nil)
+  }
+
+  @Test func inputBeforeTheActivationIsNotTheUsersWorkInTheApp() {
+    // Typed 1 s ago in the app then in front; Backstage brought the target forward 0.5 s ago.
+    #expect(!recentFrontInput(age: 1, sinceActivation: 99.5, now: 100))
+    #expect(recentFrontInput(age: 0.25, sinceActivation: 99.5, now: 100))
+    #expect(recentFrontInput(age: 1, sinceActivation: nil, now: 100))
+  }
+}

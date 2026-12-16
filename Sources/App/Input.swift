@@ -322,6 +322,9 @@ func bringForward(_ app: NSRunningApplication, waiting seconds: TimeInterval = 0
   let pid = app.processIdentifier
   let isFront = { onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid } }
   guard !app.isTerminated else { return false }
+  let wasFront = isFront()
+  let started = ProcessInfo.processInfo.systemUptime
+  defer { if !wasFront, isFront() { currentConnection()?.noteActivation(of: pid, at: started) } }
   _ = onMain { app.activate() }
   // Not through the effect gate: this also gives the focus back to the user's app, which must happen after a stop too.
   if !isFront(), !app.isTerminated {

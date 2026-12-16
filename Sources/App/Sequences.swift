@@ -36,6 +36,8 @@ func runActions(app: AppIdentity, params: JSON, session: ApprovalSession) throws
         try ApprovalGate.require(app, session: session)
         try requireSameProcess(app)
         try requireScreenUnlocked("run_actions", params: params, app: app, session: session)
+        // A foreground step before may have brought the app forward; typing in the user's own app before then
+        // does not count (see requireUserNotWorking).
         try requireUserNotWorking(in: app)
       }
       var arguments = step
@@ -64,8 +66,9 @@ func runActions(app: AppIdentity, params: JSON, session: ApprovalSession) throws
       break
     }
   }
-  _ = returnFocus(to: frontBefore, from: app.pid)
+  let focusReturned = returnFocus(to: frontBefore, from: app.pid)
   var result: JSON = ["completed": done.count, "steps": done]
+  if focusReturned { result["focus_returned"] = true }
   if let failure {
     result["failed"] = failure
     result["note"] = "Steps after the failed one did not run. Read the state before going on."
