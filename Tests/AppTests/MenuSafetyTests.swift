@@ -132,6 +132,28 @@ private func code<Result>(of call: () throws -> Result) -> String? {
     #expect(scrollPosition(from: 0.5, step: step, pages: -3) == 0)
   }
 
+  @Test func aScrollBarReportsOnlyAMoveItReadsBack() {
+    #expect(scrollBarReport(from: 0.2, wanted: 0.45, now: 0.45)["verified"] as? Bool == true)
+    #expect(scrollBarReport(from: 0.2, wanted: 0.45, now: 0.2)["verified"] as? Bool == false)
+    #expect(scrollBarReport(from: 0.2, wanted: 0.45, now: nil)["verified"] as? Bool == false)
+    let atEnd = scrollBarReport(from: 1, wanted: 1, now: 1)
+    #expect(atEnd["verified"] as? Bool == false)
+    #expect(atEnd["note"] != nil)
+  }
+
+  // Pages already scrolled stay scrolled, so a refusal after the first is no plain failure.
+  @Test func aPageRefusedAfterOthersWentThroughIsUnknown() {
+    var calls = 0
+    let refuseThird = { () -> AXError in
+      calls += 1
+      return calls == 3 ? .failure : .success
+    }
+    helperError("outcome_unknown") { try scrollByPages(5, page: refuseThird) }
+    #expect(calls == 3)
+    helperError("action_failed") { try scrollByPages(5) { .failure } }
+    #expect(throws: Never.self) { try scrollByPages(2) { .success } }
+  }
+
   @Test func hasNoStepWhenNothingCanScroll() {
     #expect(scrollBarPageStep(visible: 500, content: 500) == nil)
     #expect(scrollBarPageStep(visible: 0, content: 500) == nil)

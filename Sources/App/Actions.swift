@@ -413,17 +413,15 @@ func scroll(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> 
     let next = scrollPosition(from: position, step: step, pages: forward ? pages : -pages)
     let outcome = try setAXAttribute(bar, kAXValueAttribute, NSNumber(value: next))
     guard outcome == .success else { throw axFailure(outcome, "scrolling") }
-    return ["delivery": "accessibility"]
+    return scrollBarReport(from: position, wanted: next, now: attribute(bar, kAXValueAttribute) as? Double)
   }
   // A list without a scroll bar may still move by its own page actions, as WhatsApp's chat does, which needs no
   // pointer event. A scroll bar comes first: a standard scroll view lists these actions and refuses them.
   let pageAction = vertical ? (forward ? "AXScrollDownByPage" : "AXScrollUpByPage") : (forward ? "AXScrollRightByPage" : "AXScrollLeftByPage")
   if let area = selfOrAncestor(of: element, where: { actions(of: $0)?.contains(pageAction) == true }) {
-    for _ in 0..<pages {
-      let outcome = try performAXAction(area, pageAction)
-      guard outcome == .success else { throw axFailure(outcome, "scrolling") }
-    }
-    return ["delivery": "accessibility", "action": pageAction]
+    try scrollByPages(pages) { try performAXAction(area, pageAction) }
+    // The app accepted each page; whether the content moved shows only in what it reads back.
+    return ["delivery": "accessibility", "action": pageAction, "verified": false]
   }
   guard vertical, let box = frame(of: element) else {
     throw HelperError(code: "action_failed", message: "No scroll bar or scroll action was found for this element.")
@@ -447,6 +445,27 @@ private func selfOrAncestor(of element: AXUIElement, where matches: (AXUIElement
 func scrollBarPageStep(visible: Double, content: Double) -> Double? {
   guard visible > 0, content > visible else { return nil }
   return visible / (content - visible)
+}
+
+// A scroll bar's value read back after it was set. A bar already at its end in that direction did not move, and a
+// value that cannot be read back or did not take is not confirmed.
+func scrollBarReport(from position: Double, wanted: Double, now: Double?) -> JSON {
+  if wanted == position {
+    return ["delivery": "accessibility", "verified": false, "note": "The area is already at its end in that direction, so nothing moved."]
+  }
+  return ["delivery": "accessibility", "verified": now.map { abs($0 - wanted) < 0.001 } ?? false]
+}
+
+// One page action after another. Pages that went through stay scrolled, so a refusal after the first leaves the
+// position between where it was and where it was asked to go.
+func scrollByPages(_ pages: Int, page: () throws -> AXError) throws {
+  for done in 0..<pages {
+    let outcome = try page()
+    guard outcome == .success else {
+      guard done > 0 else { throw axFailure(outcome, "scrolling") }
+      throw HelperError(code: "outcome_unknown", message: "The area scrolled \(done) of \(pages) pages, then the app refused the next (AX error \(outcome.rawValue)). Read the state before scrolling again.")
+    }
+  }
 }
 
 func scrollPosition(from position: Double, step: Double, pages: Int) -> Double {
