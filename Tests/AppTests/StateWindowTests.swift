@@ -203,3 +203,36 @@ import Testing
     #expect(menuChecks == 2 && windowChecks == 1)
   }
 }
+
+// screenshot captures the window asked for, also when another window of the app has the same frame and title.
+@Suite struct CaptureMatchTests {
+  private let frame = CGRect(x: 100, y: 100, width: 800, height: 600)
+
+  private func pick(_ candidates: [CaptureCandidate], number: CGWindowID?, title: String = "") -> Int? {
+    // try?: nil stands for window_not_found, the only error it gives.
+    try? captureMatch(candidates, number: number, frame: frame, title: title).get()
+  }
+
+  @Test func theWindowNumberDecidesBetweenTwinWindows() {
+    let twins = [CaptureCandidate(number: 11, frame: frame, title: ""),
+                 CaptureCandidate(number: 12, frame: frame, title: "")]
+    #expect(pick(twins, number: 12) == 1)
+    #expect(pick(twins, number: 11) == 0)
+    // A number no candidate has is not replaced by a window that looks alike.
+    #expect(pick(twins, number: 13) == nil)
+  }
+
+  // Accessibility and ScreenCaptureKit both give an untitled window an empty title.
+  @Test func withoutANumberAnUntitledWindowMatchesByItsEmptyTitle() {
+    let windows = [CaptureCandidate(number: 11, frame: frame, title: ""),
+                   CaptureCandidate(number: 12, frame: frame, title: "Notes")]
+    #expect(pick(windows, number: nil, title: "") == 0)
+    #expect(pick(windows, number: nil, title: "Notes") == 1)
+    let tie = [CaptureCandidate(number: 11, frame: frame, title: ""),
+               CaptureCandidate(number: 12, frame: frame, title: "")]
+    #expect(pick(tie, number: nil) == nil)
+    #expect(pick(tie + [windows[1]], number: nil) == nil)
+    #expect(pick(windows, number: nil, title: "Unknown") == nil)
+    #expect(pick([windows[1]], number: nil, title: "Unknown") == nil)
+  }
+}

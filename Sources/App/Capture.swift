@@ -14,32 +14,51 @@ private struct CapturedWindow: Sendable {
 }
 private let maxFrameDifference: CGFloat = 24
 
+// One of the app's ordinary windows as ScreenCaptureKit lists it.
+struct CaptureCandidate {
+  let number: CGWindowID
+  let frame: CGRect
+  // Empty for an untitled window, as ScreenCaptureKit and Accessibility both give it.
+  let title: String
+}
+
+// Which candidate is the window asked for, by its window number when that can be read. Without one, windows at
+// the same place need a unique matching title. Visibility cannot identify the requested window.
+func captureMatch(_ candidates: [CaptureCandidate], number: CGWindowID?, frame target: CGRect, title: String) -> Result<Int, HelperError> {
+  if let number {
+    guard let index = candidates.firstIndex(where: { $0.number == number }) else {
+      return .failure(HelperError(code: "window_not_found", message: "The window could not be found for capture. Read the state again."))
+    }
+    return .success(index)
+  }
+  let difference = { (candidate: CaptureCandidate) -> CGFloat in
+    abs(candidate.frame.minX - target.minX) + abs(candidate.frame.minY - target.minY)
+      + abs(candidate.frame.width - target.width) + abs(candidate.frame.height - target.height)
+  }
+  let matches = candidates.indices.filter { difference(candidates[$0]) <= maxFrameDifference }
+  let exact = matches.filter { candidates[$0].title == title }
+  guard exact.count == 1, let picked = exact.first else {
+    return .failure(HelperError(code: "window_not_found", message: "The window could not be matched for capture (\(matches.count) candidates)."))
+  }
+  return .success(picked)
+}
+
 func captureWindow(pid: pid_t, window: AXUIElement, recognizeText: Bool = false) throws -> JSON {
   try requirePermission(.screenRecording, for: "A screenshot")
   guard let target = frame(of: window) else {
     throw HelperError(code: "action_failed", message: "The window has no position.")
   }
-  let title = stringAttribute(window, kAXTitleAttribute)
+  let number = windowNumber(of: window)
+  let title = textAttribute(window, kAXTitleAttribute) ?? ""
   let outcome = AsyncOutcome<CapturedWindow>()
   Task.detached {
     do {
       let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-      let difference = { (candidate: SCWindow) -> CGFloat in
-        abs(candidate.frame.minX - target.minX) + abs(candidate.frame.minY - target.minY)
-          + abs(candidate.frame.width - target.width) + abs(candidate.frame.height - target.height)
+      let windows = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
+      let candidates = windows.map {
+        CaptureCandidate(number: $0.windowID, frame: $0.frame, title: $0.title ?? "")
       }
-      let matches = content.windows
-        .filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 && difference($0) <= maxFrameDifference }
-      // Windows at the same place are told apart by title; an unresolved tie must not show the wrong one.
-      // Hidden windows of the same size (such as Chromium's) are dropped next.
-      let exact = matches.filter { $0.title == title }
-      let onScreen = matches.filter(\.isOnScreen)
-      let picked = exact.count == 1 ? exact[0]
-        : matches.count == 1 ? matches[0]
-        : onScreen.count == 1 ? onScreen[0] : nil
-      guard let match = picked else {
-        throw HelperError(code: "window_not_found", message: "The window could not be matched for capture (\(matches.count) candidates).")
-      }
+      let match = windows[try captureMatch(candidates, number: number, frame: target, title: title).get()]
       let configuration = SCStreamConfiguration()
       configuration.width = Int(match.frame.width)
       configuration.height = Int(match.frame.height)
