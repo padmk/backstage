@@ -418,6 +418,25 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     #expect(!allowed(CGPoint(x: -500, y: 353)))
   }
 
+  // A background click goes to its window even under another window of the same app, while the hit test answers for
+  // the window on top: the covering window is found so the target's own controls are checked instead.
+  @Test func findsTheAppsOwnWindowOnTopAtAPoint() {
+    func info(_ number: Int, pid: Int = 42, layer: Int = 0, alpha: Double = 1, frame: CGRect) -> [String: Any] {
+      [kCGWindowNumber as String: number, kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer,
+       kCGWindowAlpha as String: alpha, kCGWindowBounds as String: frame.dictionaryRepresentation]
+    }
+    let front = CGRect(x: 0, y: 0, width: 400, height: 300)
+    let back = CGRect(x: 200, y: 100, width: 400, height: 300)
+    let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
+    let listed = [info(5, pid: 7, frame: CGRect(x: 0, y: 0, width: 1000, height: 1000)),
+                  info(3, layer: menuLevel, frame: back), info(4, alpha: 0, frame: back),
+                  info(1, frame: front), info(2, frame: back)]
+    #expect(ownWindowOnTop(listed, at: CGPoint(x: 300, y: 200), pid: 42) == 1)
+    #expect(ownWindowOnTop(listed, at: CGPoint(x: 500, y: 350), pid: 42) == 2)
+    #expect(ownWindowOnTop(listed, at: CGPoint(x: 900, y: 900), pid: 42) == nil)
+    #expect(ownWindowOnTop(listed, at: CGPoint(x: 300, y: 200), pid: 43) == nil)
+  }
+
   @Test func anAcceptedPressDoesNotConfirmAnEffect() throws {
     let accepted = try pressReply(.success, "pressing", ["delivery": "accessibility"])
     #expect(accepted["verified"] as? Bool == false)

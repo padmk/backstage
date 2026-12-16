@@ -249,9 +249,20 @@ private let pointAncestorDepth = 3
 func requireAllowedPoint(_ point: CGPoint, app: AppIdentity, foreground: Bool = false, target: PointerTarget? = nil) throws {
   let application = AXUIElementCreateApplication(app.pid)
   let reader = MenuReader(appName: app.name)
-  var found: AXUIElement?
-  guard AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &found) == .success,
-    let found else {
+  var hit: AXUIElement?
+  let hitFound = AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &hit) == .success
+  // The hit test answers for the app's window on top at the point, while a background event goes to the target
+  // window: when it answered for another window of the app that covers the target there, the target's own
+  // controls are checked.
+  if !foreground, let number = target?.window, try answersForAnotherWindow(hitFound ? hit : nil, at: point, target: number, pid: app.pid, reader: reader) {
+    try requireNoMenuUnder(point, app: app, application: application, reader: reader)
+    guard let window = windows(of: application).first(where: { windowNumber(of: $0) == number }) else {
+      throw HelperError(code: "stale_element", message: "The window is gone. Read the state again.")
+    }
+    try checkWindowControls(at: point, window: window, application: application, reader: reader)
+    return
+  }
+  guard hitFound, let found = hit else {
     try requireNoMenuUnder(point, app: app, application: application, reader: reader)
     return
   }
@@ -283,6 +294,33 @@ func requireAllowedPoint(_ point: CGPoint, app: AppIdentity, foreground: Bool = 
   }
   // No menu item, button or window within reach above the hit: what it belongs to is unknown.
   try requireNoMenuUnder(point, app: app, application: application, reader: reader)
+}
+
+// Whether another window of the app lies over the window numbered `target` at `point` and the hit test answered for
+// it. A sheet is a window of its own for the window server but part of its window for Accessibility, so a hit in it
+// still belongs to the target.
+private func answersForAnotherWindow(_ hit: AXUIElement?, at point: CGPoint, target: CGWindowID, pid: pid_t, reader: MenuReader) throws -> Bool {
+  guard let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
+    let top = ownWindowOnTop(listed, at: point, pid: pid), top != target else { return false }
+  guard let hit else { return true }
+  let window = try reader.string(hit, kAXRoleAttribute) == kAXWindowRole ? hit : try reader.element(hit, kAXWindowAttribute)
+  return window.flatMap(windowNumber(of:)) != target
+}
+
+// The number of the window of `pid` on top at `point`, below menu level, given the on-screen windows front to back
+// as CGWindowListCopyWindowInfo lists them; nil when none of its windows is there. Menus and windows at menu level
+// are requireNoMenuUnder's to judge.
+func ownWindowOnTop(_ windows: [[String: Any]], at point: CGPoint, pid: pid_t) -> CGWindowID? {
+  let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
+  let top = windows.first { info in
+    guard (info[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }) == pid,
+      (info[kCGWindowLayer as String] as? Int ?? 0) < menuLevel,
+      (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+      let frame = CGRect(dictionaryRepresentation: bounds) else { return false }
+    return frame.contains(point)
+  }
+  return (top?[kCGWindowNumber as String] as? Int).map { CGWindowID($0) }
 }
 
 func isWindowPoint(_ point: CGPoint, target: PointerTarget, pid: pid_t, screens: [Display], windows: [[String: Any]]) -> Bool {
