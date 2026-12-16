@@ -268,10 +268,8 @@ private let launchWatchInterval = 0.1
 private func returnFocus(to previous: NSRunningApplication?, fromBundleId bundleId: String, wasRunning: Bool) -> Bool {
   guard let previous, previous.bundleIdentifier != bundleId, !previous.isTerminated else { return false }
   let bringBack = {
-    onMain {
-      guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleId else { return false }
-      return previous.activate()
-    }
+    guard onMain({ NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) == bundleId else { return false }
+    return bringForward(previous)
   }
   let startedNow = !wasRunning && onMain { !NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).isEmpty }
   guard startedNow else { return bringBack() }

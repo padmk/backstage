@@ -315,13 +315,18 @@ func coveringWindowProblem(_ windows: [[String: Any]], at point: CGPoint, pid: p
 }
 
 // Brings an app forward and waits until it is. macOS may ignore activate() from an app in the background, as
-// this helper is; Accessibility can still make the app frontmost.
+// this helper is; Accessibility can still make the app frontmost. Every route that brings an app forward or gives
+// the user's app the focus back goes through here. An app that has quit is left alone, since Accessibility
+// addresses it by a pid that another process may have taken over.
 func bringForward(_ app: NSRunningApplication, waiting seconds: TimeInterval = 0.5) -> Bool {
   let pid = app.processIdentifier
   let isFront = { onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid } }
+  guard !app.isTerminated else { return false }
   _ = onMain { app.activate() }
   // Not through the effect gate: this also gives the focus back to the user's app, which must happen after a stop too.
-  if !isFront() { AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
+  if !isFront(), !app.isTerminated {
+    AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+  }
   let deadline = Date().addingTimeInterval(seconds)
   while !isFront(), Date() < deadline { sleep(seconds: 0.05) }
   return isFront()

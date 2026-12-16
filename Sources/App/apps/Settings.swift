@@ -114,7 +114,7 @@ private let openPane = Operation(
   while Date() < deadline {
     if let previous, previous.bundleIdentifier != settingsBundleId,
       onMain({ NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) == settingsBundleId {
-      focusReturned = onMain { previous.activate() } || focusReturned
+      focusReturned = bringForward(previous) || focusReturned
     }
     title = settingsWindowTitle()
     if let title, !title.isEmpty, title != before || title == pane.name {

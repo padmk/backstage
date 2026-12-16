@@ -150,7 +150,7 @@ private func openInApp(_ url: URL, files: [URL], bundleId: String, name: String)
   while result == nil {
     if let frontBefore, frontBefore.bundleIdentifier != bundleId,
        onMain({ NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) == bundleId {
-      returnedEarly = onMain { frontBefore.activate() } || returnedEarly
+      returnedEarly = bringForward(frontBefore) || returnedEarly
     }
     guard Date() < launchDeadline else { throw HelperError(code: "timeout", message: "\(name) did not start in time.") }
     result = outcome.wait(until: .now() + 0.05)
@@ -172,7 +172,7 @@ private func keepFocusWhileStarting(_ launched: NSRunningApplication, previous: 
   var returned = false
   while Date() < deadline, !launched.isTerminated {
     if onMain({ NSWorkspace.shared.frontmostApplication?.processIdentifier }) == launched.processIdentifier {
-      returned = onMain { previous.activate() } || returned
+      returned = bringForward(previous) || returned
       quietSince = Date()
     } else if launched.isFinishedLaunching, Date().timeIntervalSince(quietSince) >= launchQuietSeconds {
       break
