@@ -10,6 +10,8 @@ This page covers what Backstage needs, what `setup` does, updates and signing, u
 
 ## Setup
 
+Run `backstage setup --help` to see usage. Only `setup` and `setup --no-register` start installation.
+
 With Homebrew:
 
 ```sh

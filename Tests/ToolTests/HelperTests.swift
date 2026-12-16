@@ -383,6 +383,17 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
     withExtendedLifetime(helper) {}
   }
 
+  @Test func setupRejectsUnexpectedArgumentsBeforeInstallation() throws {
+    let home = TemporaryHome()
+    for flag in ["--help", "-h", "--no-regster", "extra"] {
+      let result = try cli(home, "setup", flag)
+      #expect(result.status == 2)
+      #expect(result.output.contains("Usage:"))
+    }
+    #expect(try cli(home, "setup", "--no-register", "--help").status == 2)
+    #expect(try cli(home, "setup", "--no-register", "--no-register").status == 2)
+  }
+
   @Test func uninstallRejectsUnexpectedArgumentsBeforeRemoval() throws {
     let home = TemporaryHome()
     for flag in ["--help", "-h", "--resett", "extra"] {

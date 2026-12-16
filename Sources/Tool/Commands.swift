@@ -333,7 +333,9 @@ func describe(_ error: Error) -> String {
 func runCommand(_ arguments: [String]) -> Int32 {
   do {
     switch arguments.first {
-    case "setup": return try setup(register: !arguments.contains("--no-register"))
+    case "setup":
+      guard arguments == ["setup"] || arguments == ["setup", "--no-register"] else { return usage() }
+      return try setup(register: arguments.count == 1)
     case "doctor": return doctor()
     case "uninstall":
       guard arguments == ["uninstall"] || arguments == ["uninstall", "--reset"] else { return usage() }
