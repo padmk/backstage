@@ -22,18 +22,18 @@ HANDOFF_REVISION := $(shell sed -n 's/.*static let sessionHandoffRevision = \([0
 COMMAND := $(shell echo $(APP_NAME) | tr A-Z a-z)
 SWIFT_BUILD_FLAGS ?=
 SWIFT_BUILD := swift build -c release --arch arm64 $(SWIFT_BUILD_FLAGS)
-BUILD = $(shell $(SWIFT_BUILD) --show-bin-path)
 APP := build/$(APP_NAME).app
 
 .PHONY: app install test tsan lint hooks live bench check clean
 
+# One SwiftPM build can compile the two executable products in parallel.
 app:
-	$(SWIFT_BUILD) --product $(APP_NAME)
-	$(SWIFT_BUILD) --product $(COMMAND)-tool
+	$(SWIFT_BUILD)
 	rm -rf $(APP).partial
 	mkdir -p $(APP).partial/Contents/MacOS $(APP).partial/Contents/Helpers $(APP).partial/Contents/Resources
-	cp "$(BUILD)/$(APP_NAME)" $(APP).partial/Contents/MacOS/$(APP_NAME)
-	cp "$(BUILD)/$(COMMAND)-tool" $(APP).partial/Contents/Helpers/$(COMMAND)
+	build="$$( $(SWIFT_BUILD) --show-bin-path )" && \
+	    cp "$$build/$(APP_NAME)" $(APP).partial/Contents/MacOS/$(APP_NAME) && \
+	    cp "$$build/$(COMMAND)-tool" $(APP).partial/Contents/Helpers/$(COMMAND)
 	cp assets/AppIcon.icns assets/Assets.car $(APP).partial/Contents/Resources/
 	sed -e 's/@APP_NAME@/$(APP_NAME)/g' -e 's/@VERSION@/$(VERSION)/g' -e 's/@BUNDLE_ID@/$(BUNDLE_ID)/g' \
 	    -e 's/@MINIMUM_MACOS@/$(MINIMUM_MACOS)/g' -e 's/@HANDOFF_KEY@/$(HANDOFF_KEY)/g' -e 's/@HANDOFF_REVISION@/$(HANDOFF_REVISION)/g' packaging/Info.plist > $(APP).partial/Contents/Info.plist
