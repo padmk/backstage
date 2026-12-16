@@ -84,13 +84,49 @@ var installedAppPath: String {
 
 var installedCommandPath: String { installedAppPath + "/" + Product.commandRelativePath }
 
-// How to run this command in a message: its name when that finds the installed one, otherwise its full path.
+// How to run this command in a message, such as `setup` after an upgrade, which must run from this build: its name
+// when the first one on PATH leads to this very command, otherwise its full path. A bare build outside a bundle
+// points at the installed command instead.
 func commandHint() -> String {
-  for directory in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":") {
+  let searchPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+  guard let own = ownBundlePath().map({ $0 + "/" + Product.commandRelativePath }) else {
+    for directory in searchPath.split(separator: ":") {
+      let candidate = "\(directory)/\(Product.commandName)"
+      guard FileManager.default.isExecutableFile(atPath: candidate) else { continue }
+      let resolved = (candidate as NSString).resolvingSymlinksInPath
+      if resolved == installedCommandPath || resolved.hasSuffix("/" + Product.commandRelativePath) { return Product.commandName }
+    }
+    return FileManager.default.isExecutableFile(atPath: installedCommandPath) ? installedCommandPath : Product.commandName
+  }
+  return commandHint(own: own, searchPath: searchPath)
+}
+
+func commandHint(own: String, searchPath: String) -> String {
+  // The shell runs the first one it finds, so only that one counts.
+  for directory in searchPath.split(separator: ":") {
     let candidate = "\(directory)/\(Product.commandName)"
     guard FileManager.default.isExecutableFile(atPath: candidate) else { continue }
-    let resolved = (candidate as NSString).resolvingSymlinksInPath
-    if resolved == installedCommandPath || resolved.hasSuffix("/" + Product.commandRelativePath) { return Product.commandName }
+    return leads(candidate, to: own) ? Product.commandName : own
   }
-  return FileManager.default.isExecutableFile(atPath: installedCommandPath) ? installedCommandPath : Product.commandName
+  return own
+}
+
+// Homebrew puts a short script on PATH (`bin.write_exec_script`) that execs the command in its Cellar by its full
+// path, rather than a link; a link or such a script leads to `own` when its target, links resolved, is `own`.
+private let maxWrapperBytes = 4096
+
+func leads(_ candidate: String, to own: String) -> Bool {
+  let resolve = { (path: String) in (path as NSString).resolvingSymlinksInPath }
+  if resolve(candidate) == resolve(own) { return true }
+  guard let handle = FileHandle(forReadingAtPath: candidate) else { return false }
+  defer { try? handle.close() } // try?: the file was only read; a failed close loses nothing.
+  // try?: a file that cannot be read is no wrapper of this command.
+  guard let data = try? handle.read(upToCount: maxWrapperBytes + 1), data.count <= maxWrapperBytes,
+    let text = String(data: data, encoding: .utf8), text.hasPrefix("#!") else { return false }
+  return text.split(separator: "\n").contains { line in
+    let words = line.trimmingCharacters(in: .whitespaces)
+    guard words.hasPrefix("exec ") else { return false }
+    let target = words.dropFirst("exec ".count).split(separator: "\"", omittingEmptySubsequences: false)
+    return target.count >= 3 && target[0].trimmingCharacters(in: .whitespaces).isEmpty && resolve(String(target[1])) == resolve(own)
+  }
 }

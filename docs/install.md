@@ -105,7 +105,7 @@ Copies an agent asked for and recordings live in private folders in the system's
 
 ## Troubleshooting
 
-`backstage doctor` checks macOS, the installed app and its signature, Accessibility, Screen Recording, System Audio Recording, the grants of the listed apps and the private macOS calls background delivery uses. It exits with 1 when a required check fails; optional ones are marked `--`.
+`backstage doctor` checks macOS, the installed app and its signature, Accessibility, Screen Recording, System Audio Recording, the grants of the listed apps and the private macOS calls background delivery uses. It exits with 1 when a required check fails; optional ones are marked `--`. A fix it names, such as `setup` after `brew upgrade backstage`, runs the build you ran `doctor` from: by its name when the first `backstage` on your PATH leads to that build, through a link or Homebrew's wrapper script, otherwise by its full path.
 
 | Symptom | Fix |
 |---|---|
