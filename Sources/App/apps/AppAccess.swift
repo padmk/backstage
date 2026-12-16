@@ -161,7 +161,7 @@ func grantState(_ grant: AppGrant) -> GrantState {
   case .contacts: return contactsAccessState()
   case .events(let type): return eventAccessState(type)
   case .automation(let bundleId): return automationState(bundleId, ask: false)
-  case .appData(let bundleId, let path): return appDataState(bundleId, path: path)
+  case .appData(_, let path): return appDataState(path: path, requests: Preferences.askedAppData)
   case .photos: return photosAccessState()
   }
 }
@@ -180,22 +180,28 @@ func requestGrant(_ grant: AppGrant) {
     }
     _ = automationState(bundleId, ask: true)
   case .photos: requestPhotosAccess()
-  case .appData(let bundleId, let path):
-    // Marked first: reading is what makes macOS ask, and from then on a read gets its answer without a prompt.
+  case .appData(let bundleId, _):
+    // Both rows lead to the same Full Disk Access pane. Keep the existing per-row settings format.
     Preferences.askedAppData.insert(bundleId)
-    _ = appDataState(bundleId, path: path)
   }
 }
 
-// macOS has no call that tells this grant without asking, and any read of the files asks while it has not been
-// answered. So the files are read only after the user asked for the grant in the window; until then it is not asked.
-func appDataState(_ bundleId: String, path: String) -> GrantState {
+// The request is shared, but never assume that opening Settings granted access. Check only the
+// requested app's own file. Its absence, denial or removal says nothing about another app.
+func appDataState(path: String, requests: Set<String>) -> GrantState {
+  guard appGrants.contains(where: { grant in
+    if case .appData(let id, _) = grant.kind { return requests.contains(id) }
+    return false
+  }) else { return .notAsked }
   guard FileManager.default.fileExists(atPath: path) else { return .unknown }
-  guard Preferences.askedAppData.contains(bundleId) else { return .notAsked }
+  return canOpen(path) ? .granted : .denied
+}
+
+private func canOpen(_ path: String) -> Bool {
   let descriptor = open(path, O_RDONLY)
-  guard descriptor >= 0 else { return .denied }
+  guard descriptor >= 0 else { return false }
   close(descriptor)
-  return .granted
+  return true
 }
 
 func automationState(_ bundleId: String, ask: Bool) -> GrantState {

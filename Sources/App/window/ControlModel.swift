@@ -46,9 +46,9 @@ private struct Reading {
     recent = recentDecisions(limit: 50)
     let names = Dictionary(rows.map { ($0.bundleId, $0.name) }, uniquingKeysWith: { first, _ in first })
     appNames = Dictionary(Set(recent.map(\.bundleId)).map { ($0, names[$0] ?? AppRow(bundleId: $0).name) }, uniquingKeysWith: { first, _ in first })
-    grants = Dictionary(uniqueKeysWithValues: appGrants.map { ($0.id, grantState($0)) })
     allowsEveryApp = Preferences.allowsEveryApp
     relevantGrants = appGrants(forListed: Set(rows.map(\.bundleId)), everyApp: allowsEveryApp)
+    grants = Dictionary(uniqueKeysWithValues: relevantGrants.map { ($0.id, grantState($0)) })
     login = LaunchAtLogin.state
     showsMenuBarItem = Preferences.showsMenuBarItem
     worksInWindowsWhileLocked = Preferences.worksInWindowsWhileLocked
