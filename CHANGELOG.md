@@ -6,6 +6,7 @@
 - `set_window` no longer reports a verified change when the window refused it or its minimized or full-screen state cannot be read back. Such a change fails, or is `outcome_unknown`, and a partly refused move says so in `adjusted`.
 - `launch_app`, ready operations and `open_pane` give the focus back the same way actions do, falling back to Accessibility when macOS ignores the request, so an app that brings itself forward no longer keeps the focus or holds `launch_app` for its full focus watch.
 - A background click or drag on a window covered by another window of the same app is checked against the controls of the window it goes to, instead of the window on top.
+- `press_key` with return or space reaches a focused combo box again, as `type_text` advises for submitting one; they are no longer refused as `menu_requires_user`.
 
 - Background coordinate clicks in recognized JUCE windows check that the target point is exposed. Backstage can briefly reposition a covered window and restore it without requesting foreground focus.
 - A single background click can now reach custom views that discard the first click in an inactive window.

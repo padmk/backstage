@@ -589,6 +589,19 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     #expect(try keyCheck("escape", menus, app) == nil)
   }
 
+  // type_text and set_value tell an agent to submit a combo box with return, which commits its text there.
+  @Test func returnAndSpaceReachAFocusedComboBox() throws {
+    let menus = FakeMenus()
+    let app = menus.app()
+    let window = menus.element([kAXRoleAttribute: kAXWindowRole as NSString])
+    let combo = menus.element([kAXRoleAttribute: kAXComboBoxRole as NSString, kAXParentAttribute: window])
+    menus.set(app.application, kAXFocusedUIElementAttribute, combo)
+    #expect(try keyCheck("return", menus, app) == nil)
+    #expect(try keyCheck("space", menus, app) == nil)
+    // A press or click on it can still show its list.
+    #expect(check(combo, menus, app) == "menu_requires_user")
+  }
+
   @Test func aRefusedPressDoesNotStartAnEffect() throws {
     let menus = FakeMenus()
     let app = menus.app()

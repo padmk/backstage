@@ -428,6 +428,9 @@ func refusedMenu(for combination: KeyCombination, among refused: [(shortcut: Str
 }
 
 private let confirmingKeys: Set<String> = ["return", "space"]
+// The focused controls that return or space would open a menu from. In a combo box, which is a text field with a
+// list, they commit and type, so it stays out here while a press or click on it is still checked.
+private let keyActivationRoles = pointRoles.subtracting([kAXComboBoxRole])
 
 // A key the app's menus answer to: a shortcut of a refused item, or a key that confirms the selected item of an
 // open menu when that item is refused. Other keys go to the focused view and are not looked at.
@@ -446,7 +449,7 @@ func requireAllowedKey(_ combination: KeyCombination, application: AXUIElement, 
     if let item = try selectedMenuItem(of: application, reader: reader) {
       try requireAllowedMenu(item, in: application, reader: reader)
     } else if combination.modifiers.isEmpty, let focus = try reader.element(application, kAXFocusedUIElementAttribute),
-              pointRoles.contains(try reader.string(focus, kAXRoleAttribute) ?? "") {
+              keyActivationRoles.contains(try reader.string(focus, kAXRoleAttribute) ?? "") {
       try requireAllowedMenu(focus, in: application, reader: reader)
     }
   }
