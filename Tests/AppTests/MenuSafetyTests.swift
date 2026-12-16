@@ -449,6 +449,9 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     #expect(change["note"] == nil)
     let failed = try pressReply(.failure, "pressing", [:])
     #expect(code { try actionReport(failed, state: ["changed": false]) } == "outcome_unknown")
+    // Without an earlier read nothing can show that the press worked, so the app's error is not a success either.
+    #expect(code { try actionReport(failed, state: ["unknown": true, "reason": "Nothing was read before this action."]) } == "outcome_unknown")
+    #expect(try actionReport(failed, state: ["changed": true])[appErrorKey] != nil)
   }
 
   @Test func anUnconfirmedPointerEventNeedsAVisualCheck() throws {

@@ -10,6 +10,7 @@
 - `screenshot` finds the window by its number, so two windows of an app with the same frame and title, or untitled ones, no longer fail to match or capture the wrong one.
 - Reminders and Calendar operations see the user's lists and calendars right after full access is granted in System Settings, without restarting Backstage.
 - Full Disk Access granted for WhatsApp or the Messages history counts for the other one too: its Setup row shows it as allowed and its operations run, without asking again.
+- A press or menu command the app answered with an error is `outcome_unknown` unless a change was seen, also when there was no earlier read to compare with; it no longer comes back as an ordinary reply.
 
 - Background coordinate clicks in recognized JUCE windows check that the target point is exposed. Backstage can briefly reposition a covered window and restore it without requesting foreground focus.
 - A single background click can now reach custom views that discard the first click in an inactive window.

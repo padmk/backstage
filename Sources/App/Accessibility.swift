@@ -142,7 +142,7 @@ let appErrorKey = "app_error"
 
 // The reply to a press. Apps built with SwiftUI answer a press that opens or closes a sheet with a plain failure
 // although it took effect, so that failure is reported with the press and the change report settles it: `acting`
-// turns it into action_failed when nothing changed, and run_actions stops at it.
+// turns it into outcome_unknown unless a change was seen, and run_actions stops at it.
 func pressReply(_ result: AXError, _ doing: String, _ reply: JSON) throws -> JSON {
   var reply = reply
   reply["verified"] = false

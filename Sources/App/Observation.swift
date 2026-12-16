@@ -231,9 +231,13 @@ func actionReport(_ delivery: JSON, state: JSON) throws -> JSON {
       result["note"] = "No effect was confirmed. Check the intended result before repeating the action."
     }
   }
-  // Nothing changed in what was read before, but the action may have worked elsewhere, or later.
-  if let appError = result[appErrorKey] as? String, state["changed"] as? Bool == false {
-    throw HelperError(code: "outcome_unknown", message: "\(appError) Nothing changed in what was read before the action, so it may or may not have worked. Read the state before trying again.")
+  // Only a change seen in what was read before settles an error the app answered with. Without one the action may
+  // have worked elsewhere, or later, or not at all, also when no change could be read.
+  if let appError = result[appErrorKey] as? String, state["changed"] as? Bool != true {
+    let seen = state["changed"] as? Bool == false
+      ? "Nothing changed in what was read before the action"
+      : "What changed could not be read (\(state["reason"] as? String ?? "no earlier read"))"
+    throw HelperError(code: "outcome_unknown", message: "\(appError) \(seen), so it may or may not have worked. Read the state before trying again.")
   }
   result["state"] = state
   return result
