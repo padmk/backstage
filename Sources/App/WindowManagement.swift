@@ -264,9 +264,15 @@ private func setFrame(_ window: AXUIElement, to target: CGRect) throws -> JSON {
     throw HelperError(code: "not_settable", message: "This window cannot be moved or resized.")
   }
   let before = frame(of: window)
-  if isSettable(window, kAXPositionAttribute) { try setAXAttribute(window, kAXPositionAttribute, axValue(target.origin)) }
-  if isSettable(window, kAXSizeAttribute) { try setAXAttribute(window, kAXSizeAttribute, axValue(target.size)) }
-  if isSettable(window, kAXPositionAttribute) { try setAXAttribute(window, kAXPositionAttribute, axValue(target.origin)) }
+  var refused: AXError?
+  let write = { (name: String, value: AXValue?) throws in
+    guard isSettable(window, name), let value else { return }
+    let outcome = try setAXAttribute(window, name, value)
+    if outcome != .success, refused == nil { refused = outcome }
+  }
+  try write(kAXPositionAttribute, axValue(target.origin))
+  try write(kAXSizeAttribute, axValue(target.size))
+  try write(kAXPositionAttribute, axValue(target.origin))
   var after = frame(of: window)
   let started = Date()
   while Date().timeIntervalSince(started) < settleSeconds {
@@ -276,13 +282,38 @@ private func setFrame(_ window: AXUIElement, to target: CGRect) throws -> JSON {
     after = now
   }
   guard let after else { throw HelperError(code: "outcome_unknown", message: "The window's frame cannot be read back. Read the state before trying again.") }
-  var result: JSON = ["delivery": "accessibility", "requested": target.json, "frame": after.json, "verified": nearlyEqual(after, target)]
+  return try frameReport(requested: target, before: before, after: after, refused: refused)
+}
+
+// What a move or resize did, from the frame read back. A write the window refused is an error when nothing moved,
+// and is named when the window moved only part of the way, so it never reads as the app's own placement.
+func frameReport(requested target: CGRect, before: CGRect?, after: CGRect, refused: AXError?) throws -> JSON {
+  let reached = nearlyEqual(after, target)
+  if !reached, let refused, let before, nearlyEqual(after, before) { throw axFailure(refused, "moving or resizing the window") }
+  var result: JSON = ["delivery": "accessibility", "requested": target.json, "frame": after.json, "verified": reached]
   if let before { result["before"] = before.json }
-  if !nearlyEqual(after, target) {
+  if !reached {
     let moved = abs(after.minX - target.minX) <= frameTolerance && abs(after.minY - target.minY) <= frameTolerance
-    result["adjusted"] = moved ? "size: the app keeps the window within its own minimum or maximum" : "the app placed the window elsewhere"
+    result["adjusted"] = if let refused {
+      "the window refused part of the change (AX error \(refused.rawValue))"
+    } else if moved {
+      "size: the app keeps the window within its own minimum or maximum"
+    } else {
+      "the app placed the window elsewhere"
+    }
   }
   return result
+}
+
+// A yes-or-no state of a window after it was set, read back once the wait is over. A refused write fails unless the
+// window reached the state anyway, and a state that cannot be read back is unknown, never taken for false.
+func windowFlagReport(_ key: String, wanted: Bool, value: Bool?, written: AXError, doing: String) throws -> JSON {
+  if value == wanted { return ["delivery": "accessibility", key: wanted, "verified": true] }
+  if written != .success { throw axFailure(written, doing) }
+  guard let value else {
+    throw HelperError(code: "outcome_unknown", message: "The window's \(key) state cannot be read back, so it is unknown whether it changed. Read the state before trying again.")
+  }
+  return ["delivery": "accessibility", key: value, "verified": false]
 }
 
 private func waitFor(_ check: () -> Bool, seconds: Double) -> Bool {
@@ -341,19 +372,23 @@ func setWindow(app: AppIdentity, params: JSON) throws -> JSON {
     }
     guard isSettable(window, kAXMinimizedAttribute) else { throw HelperError(code: "not_settable", message: "This window cannot be minimized.") }
     let front = onMain { NSWorkspace.shared.frontmostApplication }
-    try setAXAttribute(window, kAXMinimizedAttribute, wanted as CFBoolean)
-    let reached = waitFor({ boolAttribute(window, kAXMinimizedAttribute) == wanted }, seconds: settleSeconds)
-    result = ["delivery": "accessibility", "minimized": boolAttribute(window, kAXMinimizedAttribute), "verified": reached]
-    if !wanted, returnFocus(to: front, from: app.pid) { result["focus_returned"] = true }
+    let written = try setAXAttribute(window, kAXMinimizedAttribute, wanted as CFBoolean)
+    _ = waitFor({ optionalBoolAttribute(window, kAXMinimizedAttribute) == wanted }, seconds: settleSeconds)
+    let value = optionalBoolAttribute(window, kAXMinimizedAttribute)
+    // Before the report, which may fail: the window may have come forward either way.
+    let focusReturned = !wanted && returnFocus(to: front, from: app.pid)
+    result = try windowFlagReport("minimized", wanted: wanted, value: value, written: written, doing: wanted ? "minimizing the window" : "bringing the window back")
+    if focusReturned { result["focus_returned"] = true }
   default:
     let wanted = params["fullscreen"] as? Bool == true
     guard foreground else {
       throw HelperError(code: "needs_foreground", message: "Full screen moves the window to a Space of its own and switches to it. Pass foreground: true to do it anyway, and tell the user.")
     }
     guard isSettable(window, "AXFullScreen") else { throw HelperError(code: "not_settable", message: "This window has no full screen.") }
-    try setAXAttribute(window, "AXFullScreen", wanted as CFBoolean)
-    let reached = waitFor({ boolAttribute(window, "AXFullScreen") == wanted }, seconds: 3)
-    result = ["delivery": "accessibility", "fullscreen": boolAttribute(window, "AXFullScreen"), "verified": reached]
+    let written = try setAXAttribute(window, "AXFullScreen", wanted as CFBoolean)
+    _ = waitFor({ optionalBoolAttribute(window, "AXFullScreen") == wanted }, seconds: 3)
+    result = try windowFlagReport("fullscreen", wanted: wanted, value: optionalBoolAttribute(window, "AXFullScreen"), written: written,
+                                  doing: wanted ? "entering full screen" : "leaving full screen")
   }
   result["window"] = reference(window)
   return result

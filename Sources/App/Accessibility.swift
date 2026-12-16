@@ -67,7 +67,12 @@ func textAttribute(_ element: AXUIElement, _ name: String) -> String? {
 }
 
 func boolAttribute(_ element: AXUIElement, _ name: String) -> Bool {
-  (attribute(element, name) as? Bool) ?? false
+  optionalBoolAttribute(element, name) ?? false
+}
+
+// Unlike boolAttribute, this tells a failed read from false, for a check that false would wrongly pass.
+func optionalBoolAttribute(_ element: AXUIElement, _ name: String) -> Bool? {
+  attribute(element, name) as? Bool
 }
 
 func isSettable(_ element: AXUIElement, _ name: String) -> Bool {

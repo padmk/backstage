@@ -114,6 +114,55 @@ import Testing
   }
 }
 
+// What set_window reports once it has read the window back: a refused write or a state that cannot be read never
+// passes for a verified change.
+@Suite struct WindowChangeReportTests {
+  private let target = CGRect(x: 100, y: 100, width: 800, height: 600)
+  private let before = CGRect(x: 300, y: 200, width: 640, height: 480)
+
+  @Test func aStateReachedIsVerifiedEvenWhenTheWriteReportedAnError() throws {
+    let reply = try windowFlagReport("minimized", wanted: false, value: false, written: .failure, doing: "bringing the window back")
+    #expect(reply["verified"] as? Bool == true)
+    #expect(reply["minimized"] as? Bool == false)
+  }
+
+  @Test func aRefusedWriteThatChangedNothingFails() {
+    helperError("action_failed") { try windowFlagReport("fullscreen", wanted: false, value: true, written: .failure, doing: "leaving full screen") }
+    helperError("stale_element") { try windowFlagReport("minimized", wanted: false, value: nil, written: .invalidUIElement, doing: "bringing the window back") }
+  }
+
+  // A window that closed or stopped answering reads as no value; false would have matched a wish for false.
+  @Test func aStateThatCannotBeReadBackIsUnknown() {
+    helperError("outcome_unknown") { try windowFlagReport("minimized", wanted: false, value: nil, written: .success, doing: "bringing the window back") }
+    helperError("outcome_unknown") { try windowFlagReport("fullscreen", wanted: false, value: nil, written: .success, doing: "leaving full screen") }
+  }
+
+  @Test func anAcceptedWriteTheWindowDidNotFollowIsUnverified() throws {
+    let reply = try windowFlagReport("minimized", wanted: true, value: false, written: .success, doing: "minimizing the window")
+    #expect(reply["verified"] as? Bool == false)
+    #expect(reply["minimized"] as? Bool == false)
+  }
+
+  @Test func aRefusedMoveThatLeftTheWindowInPlaceFails() {
+    helperError("action_failed") { try frameReport(requested: target, before: before, after: before, refused: .failure) }
+    helperError("outcome_unknown") { try frameReport(requested: target, before: before, after: before, refused: .cannotComplete) }
+  }
+
+  @Test func aPartlyRefusedMoveNamesTheRefusalInsteadOfTheAppsPlacement() throws {
+    let moved = CGRect(origin: target.origin, size: before.size)
+    let reply = try frameReport(requested: target, before: before, after: moved, refused: .failure)
+    #expect(reply["verified"] as? Bool == false)
+    #expect((reply["adjusted"] as? String)?.contains("refused") == true)
+    let kept = try frameReport(requested: target, before: before, after: moved, refused: nil)
+    #expect((kept["adjusted"] as? String)?.hasPrefix("size:") == true)
+  }
+
+  @Test func aReachedFrameIsVerifiedWhateverTheWritesSaid() throws {
+    #expect(try frameReport(requested: target, before: before, after: target, refused: .failure)["verified"] as? Bool == true)
+    #expect(try frameReport(requested: target, before: before, after: target, refused: nil)["adjusted"] == nil)
+  }
+}
+
 // A click through the system lands on whatever window is on top; only the window asked for may be there.
 @Suite struct ForegroundClickTests {
   private func info(pid: Int, number: Int, owner: String) -> [String: Any] {
