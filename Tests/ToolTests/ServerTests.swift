@@ -71,7 +71,9 @@ private func statelessMeta(_ protocolVersion: String = "2026-07-28") -> Object {
     #expect((try setup.server.request("nonsense")["error"] as? Object)?["code"] as? Int == -32601)
   }
 
-  @Test(arguments: [("null", -32600), ("[1]", -32600), ("{broken", -32700), (#"{"id":1,"method":"x","params":5}"#, -32600)])
+  // Each input launches a command and helper. Run the inputs of each table in order
+  // to avoid a burst of 17 processes competing with the other suites on CI.
+  @Test(.serialized, arguments: [("null", -32600), ("[1]", -32600), ("{broken", -32700), (#"{"id":1,"method":"x","params":5}"#, -32600)])
   func answersABadLineAndKeepsWorking(line: String, code: Int) throws {
     let setup = try Setup()
     setup.server.write(line)
@@ -86,7 +88,7 @@ private func statelessMeta(_ protocolVersion: String = "2026-07-28") -> Object {
     #expect((setup.helper.first("type_text")?["params"] as? Object)?["text"] as? String == "a\u{2028}b")
   }
 
-  @Test(arguments: [
+  @Test(.serialized, arguments: [
     ("press", #"{"app":"Notes"}"#, "element is required"),
     ("press", #"{"app":"Notes","element":"5"}"#, "element must be a whole number"),
     ("press", #"{"app":"Notes","element":0}"#, "at least 1"),
