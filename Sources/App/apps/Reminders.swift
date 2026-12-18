@@ -69,12 +69,14 @@ private let list = Operation(
     let predicate = arguments["include_completed"] as? Bool == true
       ? store.predicateForReminders(in: calendars)
       : store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: calendars)
-    let due = { (item: EKReminder) in item.dueDateComponents.flatMap { isoCalendar.date(from: $0) } ?? .distantFuture }
+    let calendar = isoCalendar
+    let due = { (item: EKReminder) in item.dueDateComponents.flatMap { calendar.date(from: $0) } ?? .distantFuture }
     let query = optionalString(arguments, "query")
     let matches = { (item: EKReminder) in
       query.map { ((item.title ?? "") + "\n" + (item.notes ?? "")).localizedCaseInsensitiveContains($0) } ?? true
     }
-    let found = try fetch(predicate, in: store).filter(matches).sorted { due($0) < due($1) }
+    // Each due date worked out once, not at every comparison of the sort.
+    let found = try fetch(predicate, in: store).filter(matches).map { (item: $0, due: due($0)) }.sorted { $0.due < $1.due }.map(\.item)
     return ["total": found.count, "has_more": found.count > limit(arguments), "reminders": found.prefix(limit(arguments)).map(describe)]
   }
 }

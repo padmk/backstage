@@ -171,13 +171,18 @@ func whatsAppReadChat(_ opened: WhatsAppDatabase, _ arguments: JSON) throws -> J
     "SELECT \(select) FROM ZWAMESSAGE m\(joins) WHERE \(conditions.joined(separator: " AND ")) ORDER BY m.ZMESSAGEDATE DESC, m.Z_PK DESC LIMIT \(count + 1)",
     bindings)
   // A group member's name comes from the user's contacts, else from the name they gave themselves.
+  // Only a group's messages show them, and only for the senders among the messages shown.
+  let shown = rows.prefix(count)
   var names: [String: String] = [:]
-  if pushNames.isSuperset(of: ["ZJID", "ZPUSHNAME"]) {
-    for row in try database.rows("SELECT ZJID, ZPUSHNAME FROM ZWAPROFILEPUSHNAME") {
+  let senders = isGroup(chat.id) ? Set(shown.filter { int($0["mine"]) != 1 }.compactMap { text($0["member_jid"]) ?? text($0["from_jid"]) }) : []
+  if pushNames.isSuperset(of: ["ZJID", "ZPUSHNAME"]), !senders.isEmpty {
+    let jids = Array(senders)
+    let marks = (1...jids.count).map { "?\($0)" }.joined(separator: ", ")
+    for row in try database.rows("SELECT ZJID, ZPUSHNAME FROM ZWAPROFILEPUSHNAME WHERE ZJID IN (\(marks))", jids) {
       if let jid = text(row["ZJID"]), let name = text(row["ZPUSHNAME"]) { names[jid] = name }
     }
   }
-  let messages = rows.prefix(count).reversed().map { row -> JSON in
+  let messages = shown.reversed().map { row -> JSON in
     var item: JSON = ["id": int(row["id"]) ?? 0, "time": time(row["at"]) ?? ""]
     if int(row["mine"]) == 1 {
       item["from"] = "me"

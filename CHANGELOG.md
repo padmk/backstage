@@ -4,6 +4,7 @@
 
 - `list_menu_commands` and `run_menu_command` read each menu item in one request to the app, so long menus list faster (Mail's 275 commands in about 100 to 200 ms instead of 350 to 900 ms on an M4 Pro) and reach the time limit less often. A menu item that does not answer now marks the list `truncated` (and `run_menu_command` answers `timeout`) instead of being left out silently, so a command is never taken as unique from part of the menus.
 - `get_window_state`, `wait_for` and the change reports after actions check a control's menu state from the attributes already read for its line, and acting on an element looks it up once, so reads and actions ask the app fewer times. A control whose state could not be read still offers only dismissal.
+- Messages' `read_chat` reads the attachments of all shown messages in one query, WhatsApp's `read_chat` looks up only the names of the group members it shows, and long event, message and reminder listings no longer make a new date formatter for every row.
 
 ## 0.6.1
 

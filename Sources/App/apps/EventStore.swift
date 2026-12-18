@@ -97,12 +97,34 @@ struct Moment {
   let isDay: Bool
 }
 
-private func formatter(_ format: String, in zone: TimeZone = .current) -> DateFormatter {
-  let formatter = DateFormatter()
-  formatter.locale = Locale(identifier: "en_US_POSIX")
-  formatter.timeZone = zone
-  formatter.dateFormat = format
-  return formatter
+// Formatters are slow to make and a long listing formats every row, so each one is made once per format and time
+// zone, and used under the lock, since a formatter holds state.
+private let formatters = Exclusive<[String: DateFormatter]>([:])
+private let isoFormatters = Exclusive<[String: ISO8601DateFormatter]>([:])
+
+private func withFormatter<T>(_ format: String, in zone: TimeZone, _ body: (DateFormatter) -> T) -> T {
+  formatters.withLock { cache in
+    let key = format + "|" + zone.identifier
+    if let formatter = cache[key] { return body(formatter) }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = zone
+    formatter.dateFormat = format
+    cache[key] = formatter
+    return body(formatter)
+  }
+}
+
+private func withISOFormatter<T>(_ options: ISO8601DateFormatter.Options, in zone: TimeZone, _ body: (ISO8601DateFormatter) -> T) -> T {
+  isoFormatters.withLock { cache in
+    let key = "\(options.rawValue)|" + zone.identifier
+    if let formatter = cache[key] { return body(formatter) }
+    let formatter = ISO8601DateFormatter()
+    formatter.timeZone = zone
+    formatter.formatOptions = options
+    cache[key] = formatter
+    return body(formatter)
+  }
 }
 
 // ISO 8601: a date, or a date and time with or without an offset; without one it is local time.
@@ -117,25 +139,21 @@ func moment(_ text: String, key: String, in zone: TimeZone = .current) throws ->
       if components.isValidDate(in: calendar), let day = calendar.date(from: components) { return Moment(date: day, isDay: true) }
     }
   }
+  // A time with an offset names its own zone, so the zone these parse in does not matter; GMT is ISO8601DateFormatter's own.
   for options: ISO8601DateFormatter.Options in [[.withInternetDateTime], [.withInternetDateTime, .withFractionalSeconds]] {
-    let iso = ISO8601DateFormatter()
-    iso.formatOptions = options
-    if let date = iso.date(from: text) { return Moment(date: date, isDay: false) }
+    if let date = withISOFormatter(options, in: TimeZone(secondsFromGMT: 0)!, { $0.date(from: text) }) { return Moment(date: date, isDay: false) }
   }
   for format in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm"] {
-    if let date = formatter(format, in: zone).date(from: text) { return Moment(date: date, isDay: false) }
+    if let date = withFormatter(format, in: zone, { $0.date(from: text) }) { return Moment(date: date, isDay: false) }
   }
   throw HelperError(code: "invalid_arguments", message: "\(key) must be an ISO 8601 date or time, such as 2026-11-05 or 2026-11-05T14:30.")
 }
 
 func timeText(_ date: Date) -> String {
-  let iso = ISO8601DateFormatter()
-  iso.timeZone = .current
-  iso.formatOptions = [.withInternetDateTime]
-  return iso.string(from: date)
+  withISOFormatter([.withInternetDateTime], in: .current) { $0.string(from: date) }
 }
 
-func dayText(_ date: Date) -> String { formatter("yyyy-MM-dd").string(from: date) }
+func dayText(_ date: Date) -> String { withFormatter("yyyy-MM-dd", in: .current) { $0.string(from: date) } }
 
 // MARK: Access, for the App Access list
 

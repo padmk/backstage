@@ -93,6 +93,27 @@ private func ids(_ result: JSON) -> [Int64] { messages(result).compactMap { $0["
     #expect(read.last?["text"] as? String == "archived")
   }
 
+  // Each message's attachments in order, read for all messages at once; one marked as having some that has none
+  // lists none.
+  @Test func attachmentsBelongToTheirMessages() throws {
+    try written.run("""
+      CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
+      CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, filename TEXT, mime_type TEXT, transfer_name TEXT);
+      INSERT INTO attachment VALUES (1, '~/a.jpg', 'image/jpeg', 'a.jpg'), (2, '~/b.pdf', 'application/pdf', 'b.pdf'),
+        (3, '~/c.png', 'image/png', 'c.png');
+      INSERT INTO message_attachment_join VALUES (4, 2), (4, 1), (6, 3);
+      UPDATE message SET cache_has_attachments = 1 WHERE ROWID IN (2, 4, 6);
+      """)
+    let read = try openMessagesDatabase(at: written.path)
+    let shown = Dictionary(uniqueKeysWithValues: messages(try readMessagesChat(read, ["chat": "iMessage;-;+48111"])).compactMap { item in
+      (item["id"] as? Int64).map { ($0, (item["attachments"] as? [JSON])?.compactMap { $0["name"] as? String }) }
+    })
+    #expect(shown[4] == ["a.jpg", "b.pdf"])
+    #expect(shown[6] == ["c.png"])
+    #expect(shown[2] == [])
+    #expect(shown[1] == .some(nil))
+  }
+
   @Test func aDatabaseWithoutAColumnItReadsIsAnUnknownFormat() throws {
     let other = try TestDatabase(in: folder, messagesTables.replacingOccurrences(of: "attributedBody BLOB, ", with: ""))
     helperError("unsupported_format") { try openMessagesDatabase(at: other.path) }
@@ -258,6 +279,21 @@ private let whatsAppRows = #"""
     #expect(instant(read.first?["time"]) == Date(timeIntervalSinceReferenceDate: 700_000_000))
     let since = timeText(Date(timeIntervalSinceReferenceDate: 700_000_100))
     #expect(ids(try whatsAppReadChat(database, ["chat": "1@s.whatsapp.net", "since": since])) == [2, 3, 4, 5])
+  }
+
+  // A group's sender without a contact name goes by the name they gave themselves; a one-to-one chat shows its own name.
+  @Test func groupSendersGoByTheirOwnNames() throws {
+    let tables = whatsAppTables.replacingOccurrences(of: "ZMESSAGETYPE INTEGER);", with: "ZMESSAGETYPE INTEGER, ZFROMJID TEXT);")
+      + "CREATE TABLE ZWAPROFILEPUSHNAME (ZJID TEXT, ZPUSHNAME TEXT);"
+    let other = try TestDatabase(in: folder, tables + """
+      INSERT INTO ZWACHATSESSION VALUES (1, '9@g.us', 'Team', 700000500), (2, '2@s.whatsapp.net', 'Bob', 700000400);
+      INSERT INTO ZWAMESSAGE VALUES (1, 1, 0, 700000000, 'hi', 0, '7@s.whatsapp.net'), (2, 1, 0, 700000100, 'yo', 0, '8@s.whatsapp.net'),
+        (3, 1, 1, 700000200, 'mine', 0, NULL), (4, 2, 0, 700000000, 'direct', 0, '2@s.whatsapp.net');
+      INSERT INTO ZWAPROFILEPUSHNAME VALUES ('7@s.whatsapp.net', 'Ann'), ('2@s.whatsapp.net', 'Bobby'), ('5@s.whatsapp.net', 'Eve');
+      """)
+    let opened = try openWhatsAppDatabase(at: other.path)
+    #expect(messages(try whatsAppReadChat(opened, ["chat": "9@g.us"])).map { $0["from"] as? String } == ["Ann", "8@s.whatsapp.net", "me"])
+    #expect(messages(try whatsAppReadChat(opened, ["chat": "2@s.whatsapp.net"])).map { $0["from"] as? String } == ["Bob"])
   }
 
   @Test func aDatabaseWithoutAColumnItReadsIsAnUnknownFormat() throws {

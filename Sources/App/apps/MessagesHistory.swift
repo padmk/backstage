@@ -234,7 +234,21 @@ func readMessagesChat(_ database: ReadOnlyDatabase, _ arguments: JSON, contacts:
     """, bindings)
   // An older database without these columns reads messages without attachments.
   let attachmentsReadable = (try? database.requireColumns(attachmentColumns)) != nil
-  let messages = try rows.prefix(count).reversed().map { row -> JSON in
+  let shown = rows.prefix(count)
+  // The attachments of every shown message that has any, in one query.
+  var attachments: [Int64: [JSON]] = [:]
+  let attached = shown.filter { int($0["attached"]) == 1 }.compactMap { int($0["id"]) }
+  if attachmentsReadable, !attached.isEmpty {
+    for row in try database.rows("""
+      SELECT x.message_id AS message, a.transfer_name AS name, a.mime_type AS type
+      FROM message_attachment_join x JOIN attachment a ON a.ROWID = x.attachment_id
+      WHERE x.message_id IN (\(placeholders(attached.count))) ORDER BY a.ROWID
+      """, attached) {
+      guard let message = int(row["message"]) else { continue }
+      attachments[message, default: []].append(["name": text(row["name"]) ?? "", "type": text(row["type"]) ?? ""])
+    }
+  }
+  let messages = try shown.reversed().map { row -> JSON in
     var item: JSON = ["id": int(row["id"]) ?? 0, "time": seconds(row["at"]).map { timeText(Date(timeIntervalSinceReferenceDate: $0)) } ?? ""]
     item["from"] = int(row["mine"]) == 1 ? "me" : text(row["sender"]) ?? "unknown"
     if int(row["mine"]) != 1, let sender = try person(text(row["sender"]), contacts) { item["from_name"] = sender.name }
@@ -245,12 +259,7 @@ func readMessagesChat(_ database: ReadOnlyDatabase, _ arguments: JSON, contacts:
     } else if let archived = (row["archived"] ?? nil) as? Data, !archived.isEmpty {
       if let decoded = typedstreamText(archived) { item["text"] = decoded } else { item["text_unreadable"] = true }
     }
-    if int(row["attached"]) == 1, attachmentsReadable, let id = int(row["id"]) {
-      item["attachments"] = try database.rows("""
-        SELECT a.transfer_name AS name, a.mime_type AS type FROM message_attachment_join x JOIN attachment a ON a.ROWID = x.attachment_id
-        WHERE x.message_id = ?1 ORDER BY a.ROWID
-        """, [id]).map { ["name": text($0["name"]) ?? "", "type": text($0["type"]) ?? ""] as JSON }
-    }
+    if int(row["attached"]) == 1, attachmentsReadable, let id = int(row["id"]) { item["attachments"] = attachments[id] ?? [] }
     return item
   }
   return ["chat": ["id": found.id, "name": found.name], "messages": messages, "earlier": rows.count > count]
