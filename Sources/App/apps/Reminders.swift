@@ -69,8 +69,8 @@ private let list = Operation(
     let predicate = arguments["include_completed"] as? Bool == true
       ? store.predicateForReminders(in: calendars)
       : store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: calendars)
-    let calendar = isoCalendar
-    let due = { (item: EKReminder) in item.dueDateComponents.flatMap { calendar.date(from: $0) } ?? .distantFuture }
+    let dueCalendar = isoCalendar
+    let due = { (item: EKReminder) in item.dueDateComponents.flatMap { dueCalendar.date(from: $0) } ?? .distantFuture }
     let query = optionalString(arguments, "query")
     let matches = { (item: EKReminder) in
       query.map { ((item.title ?? "") + "\n" + (item.notes ?? "")).localizedCaseInsensitiveContains($0) } ?? true

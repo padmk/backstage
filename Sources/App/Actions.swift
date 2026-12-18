@@ -436,11 +436,11 @@ func scroll(app: AppIdentity, params: JSON, session: ApprovalSession, elements: 
     found = (area, bar, position)
     return true
   }
-  if let (area, bar, position) = found, let step = pageStep(area: area, bar: bar, vertical: vertical) {
-    let next = scrollPosition(from: position, step: step, pages: forward ? pages : -pages)
-    let outcome = try setAXAttribute(bar, kAXValueAttribute, NSNumber(value: next))
+  if let found, let step = pageStep(area: found.area, bar: found.bar, vertical: vertical) {
+    let next = scrollPosition(from: found.position, step: step, pages: forward ? pages : -pages)
+    let outcome = try setAXAttribute(found.bar, kAXValueAttribute, NSNumber(value: next))
     guard outcome == .success else { throw axFailure(outcome, "scrolling") }
-    return scrollBarReport(from: position, wanted: next, now: attribute(bar, kAXValueAttribute) as? Double)
+    return scrollBarReport(from: found.position, wanted: next, now: attribute(found.bar, kAXValueAttribute) as? Double)
   }
   // A list without a scroll bar may still move by its own page actions, as WhatsApp's chat does, which needs no
   // pointer event. A scroll bar comes first: a standard scroll view lists these actions and refuses them.
