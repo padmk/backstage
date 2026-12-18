@@ -24,4 +24,40 @@ import Testing
     let failing = MenuReader(appName: "Example", copy: menus.copy).answering(from: unreadable, of: button)
     #expect(visibleActions(["AXPress", kAXCancelAction], element: button, role: kAXButtonRole, reader: failing) == [kAXCancelAction])
   }
+
+  @Test func aFailedTitleReadIsNotASeparator() {
+    let menus = FakeMenus()
+    let app = menus.app()
+    let reader = MenuReader(appName: "Example", copy: menus.copy)
+    func read(_ attributes: ElementAttributes) -> MenuBarRead {
+      menuCommands(bar: app.bar, topMenu: "file", reader: reader) { _ in attributes }
+    }
+    #expect(read(ElementAttributes(values: [:], unreadable: [kAXTitleAttribute: .cannotComplete])).truncated)
+    let separator = read(ElementAttributes(values: [kAXTitleAttribute: "" as NSString]))
+    #expect(!separator.truncated && separator.commands.isEmpty)
+    let save = ElementAttributes(values: [kAXTitleAttribute: "Save" as NSString])
+    #expect(read(save).commands.map(\.joinedPath) == ["File > Save"])
+    menus.set(app.appTop, kAXTitleAttribute, .unreadable(.failure))
+    #expect(read(save).truncated)
+  }
+
+  @Test func unreadableShortcutMayHideAnotherMatch() throws {
+    let menus = FakeMenus()
+    let save = ElementAttributes(values: ["AXMenuItemCmdChar": "s" as NSString])
+    let unknown = ElementAttributes(values: [:], unreadable: ["AXMenuItemCmdChar": .failure])
+    let commands = [
+      MenuCommand(path: ["File", "Save"], element: menus.element(), attributes: save),
+      MenuCommand(path: ["Other"], element: menus.element(), attributes: unknown),
+    ]
+    do {
+      _ = try resolveCommand(commands, params: ["shortcut": "cmd+s"])
+      Issue.record("Ran a shortcut with an unreadable candidate")
+    } catch let error as HelperError {
+      #expect(error.code == "timeout")
+    }
+    let noKey = ElementAttributes(values: [:], unreadable: ["AXMenuItemCmdModifiers": .failure])
+    let other = MenuCommand(path: ["Other"], element: menus.element(), attributes: noKey)
+    #expect(try resolveCommand([commands[0], other], params: ["shortcut": "cmd+s"]).joinedPath == "File > Save")
+    #expect(try resolveCommand(commands, params: ["command": "File > Save"]).joinedPath == "File > Save")
+  }
 }

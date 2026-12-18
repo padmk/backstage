@@ -91,8 +91,8 @@ For a recognized JUCE view in that case, Backstage checks which window would rec
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `list_menu_commands` | `app` (required), `query`, `enabled_only`, `max` (1 to 2000, default 300) | Lists the app's menu commands with their path (`File > Export…`), keyboard shortcut, enabled state and element number, without opening a menu. `query` keeps commands whose path or shortcut contains it. The Apple, Services and Share menus are left out |
-| `run_menu_command` | `app` (required), `command` (a path separated by `>`, or the last title alone when it is unique) or `shortcut` (such as `cmd+shift+s`) | Runs one menu command in the background, without opening the menu or typing the keys. A path that starts with its menu (`File > Export…`) reads only that menu. A disabled or ambiguous command is refused, with the matches. When the menus cannot be read in time, nothing runs and the reply is `timeout`; give the whole path from its menu. A toggle is verified by its checkmark |
+| `list_menu_commands` | `app` (required), `query`, `enabled_only`, `max` (1 to 2000, default 300) | Lists the app's menu commands with their path (`File > Export…`), keyboard shortcut, enabled state and element number, without opening a menu. `query` keeps commands whose path or shortcut contains it. The Apple, Services and Share menus are left out. A menu title read error marks the list `truncated` |
+| `run_menu_command` | `app` (required), `command` (a path separated by `>`, or the last title alone when it is unique) or `shortcut` (such as `cmd+shift+s`) | Runs one menu command in the background, without opening the menu or typing the keys. A path that starts with its menu (`File > Export…`) reads only that menu. A disabled or ambiguous command is refused, with the matches. An incomplete menu read or a failed shortcut read when matching by shortcut returns `timeout` without running anything. Try the full path from its menu. A toggle is verified by its checkmark |
 
 Commands that act on the current document (Save, Duplicate) are disabled while the app is in the background, because it has no key window.
 

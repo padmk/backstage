@@ -46,10 +46,10 @@ struct MenuBarRead {
 
 // `reading` gives an attribute's value; the menu check passes one that throws when the app cannot answer.
 func shortcutText(of item: AXUIElement, reading value: (AXUIElement, String) throws -> AnyObject?) rethrows -> String? {
-  let modifiers = (try value(item, "AXMenuItemCmdModifiers") as? NSNumber)?.intValue ?? 0
   var key = (try value(item, "AXMenuItemCmdChar") as? String)?.lowercased() ?? ""
   if key.isEmpty, let code = (try value(item, "AXMenuItemCmdVirtualKey") as? NSNumber)?.intValue { key = namedKeys[code] ?? "" }
   guard !key.isEmpty else { return nil }
+  let modifiers = (try value(item, "AXMenuItemCmdModifiers") as? NSNumber)?.intValue ?? 0
   var parts: [String] = []
   if modifiers & controlBit != 0 { parts.append("ctrl") }
   if modifiers & optionBit != 0 { parts.append("alt") }
@@ -67,65 +67,58 @@ func menuCommands(app: AppIdentity, topMenu: String? = nil) throws -> MenuBarRea
   guard let bar = elementAttribute(application, kAXMenuBarAttribute) else {
     throw HelperError(code: "window_not_found", message: "\(app.name) has no menu bar.")
   }
-  var read = MenuBarRead()
-  let started = Date()
-  // Children the app could not give make the read partial, so a path or shortcut is never taken as unique from it.
-  func children(_ element: AXUIElement) -> [AXUIElement] {
-    switch readAttribute(element, kAXChildrenAttribute) {
-    case .value(let value): return (value as? [AXUIElement]) ?? []
-    case .absent: return []
-    case .unreadable:
-      read.truncated = true
-      return []
-    }
+  return menuCommands(bar: bar, topMenu: topMenu, reader: MenuReader(appName: app.name, seconds: listSeconds)) {
+    ElementAttributes(of: $0, names: menuItemAttributeNames)
   }
-  let reader = MenuReader(appName: app.name, seconds: listSeconds)
-  // `menus` are the children of a menu bar item or of an item with a submenu.
-  func walk(_ menus: [AXUIElement], path: [String], topIndex: Int, submenuTitles: [String], depth: Int) {
+}
+
+func menuCommands(bar: AXUIElement, topMenu: String?, reader: MenuReader, attributesOf: (AXUIElement) -> ElementAttributes) -> MenuBarRead {
+  var read = MenuBarRead()
+  func walk(_ menus: [AXUIElement], path: [String], topIndex: Int, submenuTitles: [String], depth: Int) throws {
     guard depth < maxDepth else {
       read.truncated = true
       return
     }
     for menu in menus {
-      for item in children(menu) {
-        guard Date().timeIntervalSince(started) < listSeconds else {
+      for item in try reader.elements(menu) {
+        guard !read.truncated, Date() < reader.deadline else {
           read.truncated = true
           return
         }
-        let attributes = ElementAttributes(of: item, names: menuItemAttributeNames)
+        let attributes = attributesOf(item)
         guard !attributes.appStoppedAnswering else {
           read.truncated = true
           return
         }
-        let title = attributes.string(kAXTitleAttribute) ?? ""
-        guard !title.isEmpty else { continue }
+        let itemReader = reader.answering(from: attributes, of: item)
+        // Separators have no title. A title the app failed to return could hide a second match.
+        guard let title = try itemReader.string(item, kAXTitleAttribute) else { continue }
         let itemPath = path + [title]
-        let kids: [AXUIElement]
-        let submenu: Bool
-        do {
-          let itemReader = reader.answering(from: attributes, of: item)
-          kids = try itemReader.elements(item)
-          submenu = try kids.contains { try itemReader.string($0, kAXRoleAttribute) == kAXMenuRole }
-        } catch {
-          read.truncated = true
-          return
-        }
+        let kids = try itemReader.elements(item)
+        let submenu = try kids.contains { try itemReader.string($0, kAXRoleAttribute) == kAXMenuRole }
         let titles = submenu ? submenuTitles + [title] : submenuTitles
         if refusedMenu(topIndex: topIndex, submenuTitles: titles) != nil { continue }
         if submenu {
-          walk(kids, path: itemPath, topIndex: topIndex, submenuTitles: titles, depth: depth + 1)
+          try walk(kids, path: itemPath, topIndex: topIndex, submenuTitles: titles, depth: depth + 1)
         } else {
           read.commands.append(MenuCommand(path: itemPath, element: item, attributes: attributes))
         }
       }
     }
   }
-  let tops = Array(children(bar).enumerated())
-  let titled = topMenu.map { wanted in tops.filter { normalized(stringAttribute($0.element, kAXTitleAttribute) ?? "") == wanted } } ?? []
-  for (index, top) in titled.isEmpty ? tops : titled {
-    guard !read.truncated else { break }
-    if refusedMenu(topIndex: index, submenuTitles: []) != nil { continue }
-    walk(children(top), path: [stringAttribute(top, kAXTitleAttribute) ?? ""], topIndex: index, submenuTitles: [], depth: 1)
+  do {
+    var tops: [(index: Int, element: AXUIElement, title: String)] = []
+    for (index, top) in try reader.elements(bar).enumerated() {
+      if refusedMenu(topIndex: index, submenuTitles: []) != nil { continue }
+      tops.append((index, top, try reader.string(top, kAXTitleAttribute) ?? ""))
+    }
+    let titled = topMenu.map { wanted in tops.filter { normalized($0.title) == wanted } } ?? []
+    for top in titled.isEmpty ? tops : titled {
+      guard !read.truncated else { break }
+      try walk(reader.elements(top.element), path: [top.title], topIndex: top.index, submenuTitles: [], depth: 1)
+    }
+  } catch {
+    read.truncated = true
   }
   return read
 }
@@ -175,7 +168,7 @@ private func normalized(_ text: String) -> String {
 }
 
 // The one command a path or a shortcut names. A path can leave out its menus when the last title is unique.
-private func resolveCommand(_ all: [MenuCommand], params: JSON) throws -> MenuCommand {
+func resolveCommand(_ all: [MenuCommand], params: JSON) throws -> MenuCommand {
   let matches: [MenuCommand]
   let asked: String
   if let path = params["command"] as? String {
@@ -188,8 +181,16 @@ private func resolveCommand(_ all: [MenuCommand], params: JSON) throws -> MenuCo
   } else if let key = params["shortcut"] as? String {
     asked = key
     let wanted = try KeyCombination.parse(key)
-    // shortcutText writes what parse reads; a text it cannot read matches no key.
-    matches = all.filter { command in command.shortcut.flatMap { try? KeyCombination.parse($0) } == wanted }
+    matches = try all.filter { command in
+      let shortcut = try shortcutText(of: command.element) { _, name in
+        if case .unreadable = command.attributes.read(name) {
+          throw HelperError(code: "timeout", message: "A menu shortcut could not be read, so the command did not run. Give its path instead.")
+        }
+        return command.attributes.value(name)
+      }
+      // A shortcut text the parser cannot read matches no key.
+      return shortcut.flatMap { try? KeyCombination.parse($0) } == wanted
+    }
   } else {
     throw HelperError(code: "invalid_request", message: "Give command (a path such as File > Export…) or shortcut (such as cmd+shift+s).")
   }
@@ -212,7 +213,7 @@ func runMenuCommand(app: AppIdentity, params: JSON, session: ApprovalSession) th
   let read = try menuCommands(app: app, topMenu: (path?.count ?? 0) > 1 ? path?.first : nil)
   // A path or shortcut that looks unique in part of the menus may not be; the command runs only from all of them.
   guard !read.truncated else {
-    throw HelperError(code: "timeout", message: "\(app.name)'s menus could not be read in full, because the app was slow or did not answer, so the command did not run. Give the whole path from its menu, such as File > Export…, so only that menu is read, or use press with an element number from get_window_state with menu_bar.")
+    throw HelperError(code: "timeout", message: "\(app.name)'s menus could not be read in full, so the command did not run. Try the full path, such as File > Export…, to narrow the search, or use press with an element number from get_window_state with menu_bar.")
   }
   let all = read.commands
   let command = try resolveCommand(all, params: params)
