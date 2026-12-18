@@ -315,7 +315,7 @@ func observeChange(app: AppIdentity, session: ApprovalSession, watch: ChangeWatc
     let read: WindowRead
     do {
       read = try readTree(app: app, params: last.request, session: session, shownToAgent: false,
-                          seconds: min(pollReadSeconds, max(settleLimitSeconds - elapsed, pollSeconds)))
+                          seconds: min(pollReadSeconds, max(settleLimitSeconds - elapsed, pollSeconds)), includeHeader: false)
     } catch {
       let reason = (error as? HelperError)?.message ?? error.localizedDescription
       return ["unknown": true, "reason": "The earlier read cannot be repeated: \(reason)"] as JSON

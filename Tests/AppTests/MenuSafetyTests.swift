@@ -182,7 +182,7 @@ private func code<Result>(of call: () throws -> Result) -> String? {
 
 // Menus the check reads through a stand-in for Accessibility: each element is an application element of a process
 // id no process has, which the stand-in answers for, so an app that does not answer can be played without one.
-private final class FakeMenus {
+final class FakeMenus {
   private var nextPid: pid_t = 900_000
   private var answers: [pid_t: [String: AttributeRead]] = [:]
   // One read that takes this long, to play an app that answers slowly.

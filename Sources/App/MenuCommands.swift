@@ -20,20 +20,29 @@ private let namedKeys: [Int: String] = [
   122: "f1", 120: "f2", 99: "f3", 118: "f4", 96: "f5", 97: "f6", 98: "f7", 100: "f8", 101: "f9", 109: "f10", 103: "f11", 111: "f12",
 ]
 
+// What a menu item's line in the list and its number need, asked for in one call per item.
+private let menuItemAttributeNames = [
+  kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXIdentifierAttribute, kAXValueAttribute,
+  kAXEnabledAttribute, kAXChildrenAttribute, "AXMenuItemCmdModifiers", "AXMenuItemCmdChar", "AXMenuItemCmdVirtualKey",
+  "AXMenuItemMarkChar",
+]
+
 struct MenuCommand {
   let path: [String]
   let element: AXUIElement
+  // The item as the menu bar's read found it.
+  let attributes: ElementAttributes
 
   var joinedPath: String { path.joined(separator: " > ") }
-  var shortcut: String? { shortcutText(of: element) }
+  var shortcut: String? { shortcutText(of: element) { _, name in attributes.value(name) } }
+  var enabled: Bool { attributes.bool(kAXEnabledAttribute) ?? false }
+  var checked: Bool { attributes.string("AXMenuItemMarkChar") != nil }
 }
 
 struct MenuBarRead {
   var commands: [MenuCommand] = []
   var truncated = false
 }
-
-func shortcutText(of item: AXUIElement) -> String? { shortcutText(of: item, reading: { attribute($0, $1) }) }
 
 // `reading` gives an attribute's value; the menu check passes one that throws when the app cannot answer.
 func shortcutText(of item: AXUIElement, reading value: (AXUIElement, String) throws -> AnyObject?) rethrows -> String? {
@@ -71,23 +80,32 @@ func menuCommands(app: AppIdentity, topMenu: String? = nil) throws -> MenuBarRea
     }
   }
   let reader = MenuReader(appName: app.name, seconds: listSeconds)
-  func walk(_ menuParent: AXUIElement, path: [String], topIndex: Int, submenuTitles: [String], depth: Int) {
+  // `menus` are the children of a menu bar item or of an item with a submenu.
+  func walk(_ menus: [AXUIElement], path: [String], topIndex: Int, submenuTitles: [String], depth: Int) {
     guard depth < maxDepth else {
       read.truncated = true
       return
     }
-    for menu in children(menuParent) {
+    for menu in menus {
       for item in children(menu) {
         guard Date().timeIntervalSince(started) < listSeconds else {
           read.truncated = true
           return
         }
-        let title = stringAttribute(item, kAXTitleAttribute) ?? ""
+        let attributes = ElementAttributes(of: item, names: menuItemAttributeNames)
+        guard !attributes.appStoppedAnswering else {
+          read.truncated = true
+          return
+        }
+        let title = attributes.string(kAXTitleAttribute) ?? ""
         guard !title.isEmpty else { continue }
         let itemPath = path + [title]
+        let kids: [AXUIElement]
         let submenu: Bool
         do {
-          submenu = try reader.hasMenuChild(item)
+          let itemReader = reader.answering(from: attributes, of: item)
+          kids = try itemReader.elements(item)
+          submenu = try kids.contains { try itemReader.string($0, kAXRoleAttribute) == kAXMenuRole }
         } catch {
           read.truncated = true
           return
@@ -95,9 +113,9 @@ func menuCommands(app: AppIdentity, topMenu: String? = nil) throws -> MenuBarRea
         let titles = submenu ? submenuTitles + [title] : submenuTitles
         if refusedMenu(topIndex: topIndex, submenuTitles: titles) != nil { continue }
         if submenu {
-          walk(item, path: itemPath, topIndex: topIndex, submenuTitles: titles, depth: depth + 1)
+          walk(kids, path: itemPath, topIndex: topIndex, submenuTitles: titles, depth: depth + 1)
         } else {
-          read.commands.append(MenuCommand(path: itemPath, element: item))
+          read.commands.append(MenuCommand(path: itemPath, element: item, attributes: attributes))
         }
       }
     }
@@ -107,7 +125,7 @@ func menuCommands(app: AppIdentity, topMenu: String? = nil) throws -> MenuBarRea
   for (index, top) in titled.isEmpty ? tops : titled {
     guard !read.truncated else { break }
     if refusedMenu(topIndex: index, submenuTitles: []) != nil { continue }
-    walk(top, path: [stringAttribute(top, kAXTitleAttribute) ?? ""], topIndex: index, submenuTitles: [], depth: 1)
+    walk(children(top), path: [stringAttribute(top, kAXTitleAttribute) ?? ""], topIndex: index, submenuTitles: [], depth: 1)
   }
   return read
 }
@@ -131,7 +149,7 @@ func listMenuCommands(app: AppIdentity, params: JSON, session: ApprovalSession) 
   var listed: [JSON] = []
   var more = read.truncated
   for command in read.commands {
-    let enabled = boolAttribute(command.element, kAXEnabledAttribute)
+    let enabled = command.enabled
     if enabledOnly, !enabled { continue }
     let shortcut = command.shortcut
     if let query, !command.joinedPath.lowercased().contains(query), shortcut?.contains(query) != true { continue }
@@ -139,12 +157,12 @@ func listMenuCommands(app: AppIdentity, params: JSON, session: ApprovalSession) 
       more = true
       break
     }
-    guard let number = session.table.number(for: command.element, pid: app.pid, shownToAgent: true) else {
+    guard let number = session.table.number(for: command.element, pid: app.pid, shownToAgent: true, attributes: command.attributes) else {
       throw HelperError(code: "action_failed", message: "The commands cannot be numbered: " + usedUpNumbers + ".")
     }
     var entry: JSON = ["path": command.joinedPath, "enabled": enabled, "element": number]
     if let shortcut { entry["shortcut"] = shortcut }
-    if let mark = checked(command.element), mark { entry["checked"] = true }
+    if command.checked { entry["checked"] = true }
     listed.append(entry)
   }
   var result: JSON = ["app": app.name, "commands": listed, "truncated": more, "omitted": ["Apple menu", "Services", "Share"]]

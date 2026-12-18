@@ -180,45 +180,52 @@ func prepareAccessibility(of application: AXUIElement, pid: pid_t) {
 private let maxRememberedElements = 20000
 private let rolesIdentifiedByValue: Set<String> = [kAXStaticTextRole, kAXCellRole, kAXRowRole]
 
-// The attributes a tree line and a fingerprint need, asked for in one call: each separate call is a round trip
-// to the app, and an app such as Notes answers slowly.
-private let lineAttributeNames = [
+// The attributes a tree line, its actions' menu check and a fingerprint need, asked for in one call: each separate
+// call is a round trip to the app, and an app such as Notes answers slowly.
+let lineAttributeNames = [
   kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
   kAXPlaceholderValueAttribute, kAXIdentifierAttribute, kAXEnabledAttribute, kAXFocusedAttribute,
-  kAXSelectedAttribute, kAXExpandedAttribute, kAXChildrenAttribute,
+  kAXSelectedAttribute, kAXExpandedAttribute, kAXChildrenAttribute, "AXPopupValue", "AXHasPopup",
+]
+
+// What a fingerprint needs, without the children, which can be a long list of elements.
+private let fingerprintAttributeNames = [
+  kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXIdentifierAttribute, kAXValueAttribute,
 ]
 
 struct ElementAttributes {
   private var values: [String: AnyObject] = [:]
+  // What was asked for, and of that what the app answered with an error other than lacking it.
+  private var asked: Set<String> = []
+  private var unreadable: [String: AXError] = [:]
   // The app did not answer, so the element's children are unknown.
   private(set) var appStoppedAnswering = false
-  // The app answered the element's children with an error other than having none, so they are unknown.
-  private(set) var childrenUnreadable = false
 
-  init(of element: AXUIElement) {
+  init(of element: AXUIElement, names: [String] = lineAttributeNames) {
     var answer: CFArray?
-    let outcome = AXUIElementCopyMultipleAttributeValues(element, lineAttributeNames as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &answer)
+    let outcome = AXUIElementCopyMultipleAttributeValues(element, names as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &answer)
     if outcome == .cannotComplete {
       appStoppedAnswering = true
       return
     }
-    guard outcome == .success, let list = answer as? [AnyObject], list.count == lineAttributeNames.count else {
+    asked = Set(names)
+    guard outcome == .success, let list = answer as? [AnyObject], list.count == names.count else {
       // Some elements refuse a batch; asking one by one still works for them.
-      for name in lineAttributeNames {
+      for name in names {
         switch readAttribute(element, name) {
         case .value(let value): values[name] = value
         case .absent: break
-        case .unreadable: if name == kAXChildrenAttribute { childrenUnreadable = true }
+        case .unreadable(let error): unreadable[name] = error
         }
       }
       return
     }
-    for (name, value) in zip(lineAttributeNames, list) {
+    for (name, value) in zip(names, list) {
       // An attribute the element lacks comes back as an error value, and so does one the app could not give.
       if let errorValue = axValue(value), AXValueGetType(errorValue) == .axError {
         var error = AXError.success
         _ = AXValueGetValue(errorValue, .axError, &error)
-        if name == kAXChildrenAttribute, case .unreadable = AttributeRead(error, nil) { childrenUnreadable = true }
+        if case .unreadable = AttributeRead(error, nil) { unreadable[name] = error }
         continue
       }
       values[name] = value
@@ -226,9 +233,21 @@ struct ElementAttributes {
   }
 
   // Attributes as given, for the tests of what reads them.
-  init(values: [String: AnyObject], childrenUnreadable: Bool = false) {
+  init(values: [String: AnyObject], childrenUnreadable: Bool = false, unreadable: [String: AXError] = [:]) {
     self.values = values
-    self.childrenUnreadable = childrenUnreadable
+    self.unreadable = unreadable
+    if childrenUnreadable { self.unreadable[kAXChildrenAttribute] = .failure }
+    asked = Set(values.keys).union(self.unreadable.keys)
+  }
+
+  // The app answered the element's children with an error other than having none, so they are unknown.
+  var childrenUnreadable: Bool { unreadable[kAXChildrenAttribute] != nil }
+
+  // An attribute as the app answered it, or nil when it was not asked for, so a reader asks the app instead.
+  func read(_ name: String) -> AttributeRead? {
+    guard asked.contains(name) else { return nil }
+    if let error = unreadable[name] { return .unreadable(error) }
+    return values[name].map(AttributeRead.value) ?? .absent
   }
 
   func value(_ name: String) -> AnyObject? { values[name] }
@@ -243,7 +262,7 @@ struct ElementAttributes {
 // What an element is, without its value. A list may reuse an element for another row, and a number must not
 // silently come to mean something else than what the agent read.
 func fingerprint(of element: AXUIElement) -> [String?] {
-  fingerprint(from: ElementAttributes(of: element))
+  fingerprint(from: ElementAttributes(of: element, names: fingerprintAttributeNames))
 }
 
 func fingerprint(from attributes: ElementAttributes) -> [String?] {

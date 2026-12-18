@@ -26,8 +26,8 @@ private func selectedRange(of element: AXUIElement) -> CFRange? {
   return AXValueGetValue(value, .cfRange, &range) ? range : nil
 }
 
-func selectText(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
-  let element = try session.table.element(integer(params, "element"), pid: app.pid)
+func selectText(app: AppIdentity, params: JSON, session: ApprovalSession, elements: ActionElements) throws -> JSON {
+  let element = try elements.element(params)
   let text = try nonEmptyString(params, "text")
   let prefix = params["prefix"] as? String ?? ""
   let suffix = params["suffix"] as? String ?? ""

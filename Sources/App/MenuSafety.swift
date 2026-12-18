@@ -78,12 +78,24 @@ struct MenuReader {
   typealias Copy = (AXUIElement, String) -> AttributeRead
   let appName: String
   let deadline: Date
-  private let copy: Copy
+  private var copy: Copy
 
   init(appName: String, seconds: TimeInterval = menuCheckSeconds, copy: @escaping Copy = readAttribute) {
     self.appName = appName
     deadline = Date().addingTimeInterval(seconds)
     self.copy = copy
+  }
+
+  // The same check, answering what a batched read of `element` already holds without asking the app again. What
+  // that read could not get stays unreadable, so the check refuses as it would have.
+  func answering(from attributes: ElementAttributes, of element: AXUIElement) -> MenuReader {
+    var reader = self
+    let ask = copy
+    reader.copy = { target, name in
+      if CFEqual(target, element), let read = attributes.read(name) { return read }
+      return ask(target, name)
+    }
+    return reader
   }
 
   func value(_ element: AXUIElement, _ name: String) throws -> AnyObject? {
@@ -164,30 +176,32 @@ private let maxAncestorDepth = 256
 // bar, a window or the app decides; one that breaks off (no parent), runs past the depth bound or meets a menu bar
 // the app does not list is refused, since the item could belong to any menu.
 func requireAllowedMenu(_ element: AXUIElement, in application: AXUIElement, reader: MenuReader, activating: Bool = true) throws {
-  var chain = [element]
+  // Each element on the way up with its role, read once.
+  let ownRole = try reader.string(element, kAXRoleAttribute)
+  var chain = [(element: element, role: ownRole ?? "")]
   var place: MenuPlace?
-  if try reader.string(element, kAXRoleAttribute) == kAXApplicationRole { place = .outsideMenuBar }
+  if ownRole == kAXApplicationRole { place = .outsideMenuBar }
   while place == nil {
-    let current = chain[chain.count - 1]
+    let current = chain[chain.count - 1].element
     guard chain.count <= maxAncestorDepth else { throw untraceable(reader.appName, "nests deeper than \(maxAncestorDepth) levels") }
     guard let parent = try reader.element(current, kAXParentAttribute) else {
       throw untraceable(reader.appName, "has no parent, so its menu is unknown")
     }
-    switch try reader.string(parent, kAXRoleAttribute) {
+    let parentRole = try reader.string(parent, kAXRoleAttribute)
+    switch parentRole {
     case kAXMenuBarRole:
       place = try menuBarPlace(of: current, in: parent, application: application, reader: reader)
     case kAXWindowRole, kAXApplicationRole:
       place = .outsideMenuBar
     default:
-      chain.append(parent)
+      chain.append((parent, parentRole ?? ""))
     }
   }
   var shareButton = false
   var submenuTitles: [String] = []
   var blocked: HelperError?
   var insideItem = false
-  for item in chain {
-    let role = try reader.string(item, kAXRoleAttribute) ?? ""
+  for (item, role) in chain {
     // A hit on a label inside a toolbar's Share button acts on the button too.
     if role == kAXToolbarRole, shareButton { throw refusal("the Share button") }
     if role == kAXButtonRole || role == kAXMenuButtonRole {

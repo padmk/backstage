@@ -80,7 +80,7 @@ func visibleActions(_ offered: [String], element: AXUIElement, role: String, rea
 // `attributesOf` reads an element; the tests pass a stand-in.
 func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElements: Int, shownToAgent: Bool,
                 seconds: TimeInterval = treeDeadlineSeconds,
-                attributesOf: (AXUIElement) -> ElementAttributes = ElementAttributes.init(of:)) -> RenderedTree {
+                attributesOf: (AXUIElement) -> ElementAttributes = { ElementAttributes(of: $0) }) -> RenderedTree {
   var tree = RenderedTree(lines: [], partialReason: nil)
   let deadline = Date().addingTimeInterval(seconds)
   // An element that lists itself or an ancestor among its children, as apps do while the screen is locked, is
@@ -111,8 +111,8 @@ func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElemen
     }
     let kids = attributes.children
     let role = attributes.string(kAXRoleAttribute) ?? "AXUnknown"
-    let actionNames = visibleActions(actions(of: element) ?? [], element: element, role: role,
-                                     reader: MenuReader(appName: "app", seconds: deadline.timeIntervalSinceNow))
+    let reader = MenuReader(appName: "app", seconds: deadline.timeIntervalSinceNow).answering(from: attributes, of: element)
+    let actionNames = visibleActions(actions(of: element) ?? [], element: element, role: role, reader: reader)
 
     // Containers that say nothing would only add noise.
     let says = attributes.string(kAXTitleAttribute) ?? attributes.string(kAXDescriptionAttribute)

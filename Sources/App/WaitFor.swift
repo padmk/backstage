@@ -33,7 +33,7 @@ func waitFor(app: AppIdentity, params: JSON, connection: Connection) throws -> J
       try requireSameProcess(app)
       serve(app, in: session)
       try requireScreenUnlocked("get_window_state", params: read, app: app, session: session)
-      let tree = try readTree(app: app, params: read, session: session, shownToAgent: false).tree
+      let tree = try readTree(app: app, params: read, session: session, shownToAgent: false, includeHeader: false).tree
       let candidates = tree.lines.filter { line in
         line.localizedCaseInsensitiveContains(text) && (role.map { hasRole(line, $0) } ?? true)
       }

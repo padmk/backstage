@@ -48,14 +48,16 @@ private func header(app: AppIdentity, application: AXUIElement, selected: AXUIEl
 }
 
 struct WindowRead {
+  // Empty for a read that asked to leave it out.
   let header: String
   let tree: RenderedTree
   // The element the read started from, which tells whether a later read is of the same place.
   let root: AXUIElement?
 }
 
+// `includeHeader` false leaves out the line about the app's windows, for repeated reads that only compare trees.
 func readTree(app: AppIdentity, params: JSON, session: ApprovalSession, shownToAgent: Bool,
-              seconds: TimeInterval = treeDeadlineSeconds) throws -> WindowRead {
+              seconds: TimeInterval = treeDeadlineSeconds, includeHeader: Bool = true) throws -> WindowRead {
   let application = try applicationElement(app)
   let maxElements = min(max(params["max_elements"] as? Int ?? defaultMaxElements, 1), 5000)
   var roots: [AXUIElement]
@@ -92,7 +94,7 @@ func readTree(app: AppIdentity, params: JSON, session: ApprovalSession, shownToA
   if let last = session.lock.withLock({ session.lastReads[app.pid] }), !last.isPartial, last.covers(params, root: roots.first) {
     carryNumbers(&tree, previous: last.lines, mintedFrom: mintedFrom, table: session.table, pid: app.pid)
   }
-  return WindowRead(header: header(app: app, application: application, selected: selected), tree: tree, root: roots.first)
+  return WindowRead(header: includeHeader ? header(app: app, application: application, selected: selected) : "", tree: tree, root: roots.first)
 }
 
 // An app can bring itself forward in response to an action, for example when it shows or closes a dialog.
@@ -115,25 +117,48 @@ func performAction(_ method: String, app: AppIdentity, params: JSON, session: Ap
     return try press(element, app: app, name: params["action"] as? String)
   }
   let activating = method == "drag" || (method == "click_at" && params["foreground"] as? Bool != true)
+  // Each element is looked up once: the menu check and the action then act on the same one.
+  var elements = ActionElements(app: app, session: session)
   for key in ["element", "from_element", "to_element"] {
     if let number = params[key] as? Int {
-      try requireAllowedMenu(try session.table.element(number, pid: app.pid), app: app, activating: activating)
+      let element = try session.table.element(number, pid: app.pid)
+      try requireAllowedMenu(element, app: app, activating: activating)
+      elements.resolved[key] = element
+    }
+  }
+  // The check can take a while, and a list can reuse an element for another row meanwhile: each element must still
+  // be what the agent read, and the one checked, when the action starts.
+  for (key, checked) in elements.resolved {
+    guard let number = params[key] as? Int, CFEqual(try session.table.element(number, pid: app.pid), checked) else {
+      throw HelperError(code: "stale_element", message: "The element changed while it was checked. Read the window state again.")
     }
   }
   switch method {
-  case "set_value": return try setValue(app: app, params: params, session: session)
-  case "type_text": return try typeText(app: app, params: params, session: session)
-  case "select_text": return try selectText(app: app, params: params, session: session)
+  case "set_value": return try setValue(app: app, params: params, session: session, elements: elements)
+  case "type_text": return try typeText(app: app, params: params, session: session, elements: elements)
+  case "select_text": return try selectText(app: app, params: params, session: session, elements: elements)
   case "press_key":
     let key = try KeyCombination.parse(try string(params, "key"))
     try requireAllowedKey(key, app: app)
     try prepareInput(app: app, window: nil)
     try postKey(key, app: app)
     return ["delivery": "key_events", "verified": false]
-  case "scroll": return try scroll(app: app, params: params, session: session)
-  case "drag": return try drag(app: app, params: params, session: session)
-  case "click_at": return try clickAt(app: app, params: params, session: session)
+  case "scroll": return try scroll(app: app, params: params, session: session, elements: elements)
+  case "drag": return try drag(app: app, params: params, session: session, elements: elements)
+  case "click_at": return try clickAt(app: app, params: params, session: session, elements: elements)
   default: throw HelperError(code: "unknown_method", message: "Unknown action \(method).")
+  }
+}
+
+// The elements an action names, by argument, as performAction already looked them up; any other is looked up now.
+struct ActionElements {
+  let app: AppIdentity
+  let session: ApprovalSession
+  var resolved: [String: AXUIElement] = [:]
+
+  func element(_ params: JSON, _ key: String = "element") throws -> AXUIElement {
+    if let element = resolved[key] { return element }
+    return try session.table.element(integer(params, key), pid: app.pid)
   }
 }
 
@@ -198,8 +223,8 @@ private func selectableSelfOrRow(_ element: AXUIElement) -> AXUIElement? {
   return nil
 }
 
-func setValue(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
-  let element = try session.table.element(integer(params, "element"), pid: app.pid)
+func setValue(app: AppIdentity, params: JSON, session: ApprovalSession, elements: ActionElements) throws -> JSON {
+  let element = try elements.element(params)
   let text = try string(params, "value")
   let foreground = params["foreground"] as? Bool == true
   let writable = isSettable(element, kAXValueAttribute)
@@ -307,7 +332,7 @@ func requireTextForKeys(_ text: String) throws {
 }
 
 // Once text may have arrived, no later route runs, so nothing is inserted twice.
-func typeText(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
+func typeText(app: AppIdentity, params: JSON, session: ApprovalSession, elements: ActionElements) throws -> JSON {
   let text = try nonEmptyString(params, "text")
   guard let number = params["element"] as? Int else {
     try requireTextForKeys(text)
@@ -315,7 +340,7 @@ func typeText(app: AppIdentity, params: JSON, session: ApprovalSession) throws -
     try postAllowedText(text, app: app)
     return ["delivery": "key_events", "verified": false]
   }
-  let element = try session.table.element(number, pid: app.pid)
+  let element = try elements.resolved["element"] ?? session.table.element(number, pid: app.pid)
   let isSecure = stringAttribute(element, kAXSubroleAttribute) == secureSubrole
   let isSingleLine = isSecure || singleLineRoles.contains(stringAttribute(element, kAXRoleAttribute) ?? "")
   if isSingleLine, text.contains(where: \.isNewline) {
@@ -392,24 +417,26 @@ func typeText(app: AppIdentity, params: JSON, session: ApprovalSession) throws -
   return ["delivery": "key_events", "verified": false]
 }
 
-func scroll(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
+func scroll(app: AppIdentity, params: JSON, session: ApprovalSession, elements: ActionElements) throws -> JSON {
   let direction = try string(params, "direction")
   let pages = min(max(params["pages"] as? Int ?? 1, 1), 20)
   guard ["up", "down", "left", "right"].contains(direction) else {
     throw HelperError(code: "invalid_request", message: "direction must be up, down, left or right.")
   }
-  let element = try session.table.element(integer(params, "element"), pid: app.pid)
+  let element = try elements.element(params)
   let vertical = direction == "up" || direction == "down"
   let forward = direction == "down" || direction == "right"
 
   let barName = vertical ? kAXVerticalScrollBarAttribute : kAXHorizontalScrollBarAttribute
-  let settableBar = { (area: AXUIElement) -> AXUIElement? in
-    guard let bar = elementAttribute(area, barName), attribute(bar, kAXValueAttribute) is Double,
-      isSettable(bar, kAXValueAttribute) else { return nil }
-    return bar
+  // The first area up from the element with a scroll bar that can be set, with the bar and where it stands.
+  var found: (area: AXUIElement, bar: AXUIElement, position: Double)?
+  _ = selfOrAncestor(of: element) { area in
+    guard let bar = elementAttribute(area, barName), let position = attribute(bar, kAXValueAttribute) as? Double,
+      isSettable(bar, kAXValueAttribute) else { return false }
+    found = (area, bar, position)
+    return true
   }
-  if let area = selfOrAncestor(of: element, where: { settableBar($0) != nil }), let bar = settableBar(area),
-    let position = attribute(bar, kAXValueAttribute) as? Double, let step = pageStep(area: area, bar: bar, vertical: vertical) {
+  if let (area, bar, position) = found, let step = pageStep(area: area, bar: bar, vertical: vertical) {
     let next = scrollPosition(from: position, step: step, pages: forward ? pages : -pages)
     let outcome = try setAXAttribute(bar, kAXValueAttribute, NSNumber(value: next))
     guard outcome == .success else { throw axFailure(outcome, "scrolling") }
@@ -540,14 +567,14 @@ private func exposesOnlyFrame(_ window: AXUIElement) -> Bool {
 }
 
 // A click at a point in window coordinates, or at an element's center.
-func clickAt(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
+func clickAt(app: AppIdentity, params: JSON, session: ApprovalSession, elements: ActionElements) throws -> JSON {
   let application = try applicationElement(app)
   var style = try ClickStyle.parse(button: params["button"] as? String, modifiers: params["modifiers"] as? [String] ?? [],
                                    foreground: params["foreground"] as? Bool == true)
   let window: AXUIElement
   let point: CGPoint
-  if let number = params["element"] as? Int {
-    let element = try session.table.element(number, pid: app.pid)
+  if params["element"] is Int {
+    let element = try elements.element(params)
     guard let box = frame(of: element) else { throw HelperError(code: "action_failed", message: "The element has no position.") }
     let own = stringAttribute(element, kAXRoleAttribute) == kAXWindowRole ? element : elementAttribute(element, kAXWindowAttribute)
     window = try clickWindow(own: own, foreground: params["foreground"] as? Bool == true) ?? selectWindow(application, params: params)
@@ -585,9 +612,9 @@ func clickAt(app: AppIdentity, params: JSON, session: ApprovalSession) throws ->
 }
 
 // Each end is an element's center or a point in window coordinates; the window is the element's, or the one chosen.
-private func dragPoint(_ end: String, app: AppIdentity, params: JSON, session: ApprovalSession, window: AXUIElement) throws -> (point: CGPoint, window: AXUIElement) {
-  if let number = params["\(end)_element"] as? Int {
-    let element = try session.table.element(number, pid: app.pid)
+private func dragPoint(_ end: String, params: JSON, elements: ActionElements, window: AXUIElement) throws -> (point: CGPoint, window: AXUIElement) {
+  if params["\(end)_element"] is Int {
+    let element = try elements.element(params, "\(end)_element")
     guard let box = frame(of: element) else { throw HelperError(code: "action_failed", message: "The \(end) element has no position.") }
     let owner = elementAttribute(element, kAXWindowAttribute) ?? window
     return (CGPoint(x: box.midX, y: box.midY), owner)
@@ -601,10 +628,10 @@ private func dragPoint(_ end: String, app: AppIdentity, params: JSON, session: A
   return (CGPoint(x: box.minX + x, y: box.minY + y), window)
 }
 
-func drag(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
+func drag(app: AppIdentity, params: JSON, session: ApprovalSession, elements: ActionElements) throws -> JSON {
   let window = try selectWindow(try applicationElement(app), params: params)
-  let start = try dragPoint("from", app: app, params: params, session: session, window: window)
-  let end = try dragPoint("to", app: app, params: params, session: session, window: window)
+  let start = try dragPoint("from", params: params, elements: elements, window: window)
+  let end = try dragPoint("to", params: params, elements: elements, window: window)
   guard CFEqual(start.window, end.window) else {
     throw HelperError(code: "invalid_request", message: "Both ends must be in the same window.")
   }
