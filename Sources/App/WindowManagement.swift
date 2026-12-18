@@ -13,9 +13,6 @@ private let settleSeconds = 1.0
 private let quitSeconds = 10.0
 private let closeSeconds = 3.0
 
-// The requests that change windows or apps as a whole; each one acts on one app, like the element actions.
-let windowMethods: Set<String> = ["set_window", "set_app_state", "close"]
-
 // MARK: Displays
 
 struct Display {

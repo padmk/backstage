@@ -107,8 +107,7 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
     break
   }
 
-  guard ["get_window_state", "screenshot", "read_text", "run_actions", "record_audio"].contains(method) || actionMethods.contains(method)
-    || windowMethods.contains(method) || ["list_menu_commands", "run_menu_command"].contains(method) else {
+  guard let appMethod = AppMethod(rawValue: method) else {
     throw HelperError(code: "unknown_method", message: "Unknown method \(method).")
   }
 
@@ -123,15 +122,13 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
     try requireSameProcess(app)
     serve(app, in: session)
     try requireScreenUnlocked(method, params: params, app: app, session: session)
-    if ["run_actions", "run_menu_command", "record_audio"].contains(method) || actionMethods.contains(method) || windowMethods.contains(method) {
-      try requireUserNotWorking(in: app)
-    }
+    if appMethod.waitsForUser { try requireUserNotWorking(in: app) }
     try connection.throwIfStopped()
     if isScreenLocked(), worksOnLockedWindows(method, params: params) {
       if method != "screenshot" { try requireAccessibility() }
       return try lockedWindowRequest(method, app: app, params: params)
     }
-    return try performAppRequest(method, app: app, params: params, session: session, connection: connection)
+    return try performAppRequest(appMethod, app: app, params: params, session: session, connection: connection)
   }
 }
 
@@ -147,43 +144,62 @@ private func requestedApp(_ query: String) throws -> AppIdentity {
   }
 }
 
-private func performAppRequest(_ method: String, app: AppIdentity, params: JSON, session: ApprovalSession, connection: Connection) throws -> Any {
-  switch method {
-  case "record_audio":
+// The requests on one app's windows. Each case says whether it waits while the user works in the app, and the
+// switch in performAppRequest runs it, so a new request cannot miss either.
+enum AppMethod: String, CaseIterable {
+  case getWindowState = "get_window_state", screenshot, readText = "read_text", recordAudio = "record_audio"
+  case listMenuCommands = "list_menu_commands", runMenuCommand = "run_menu_command", runActions = "run_actions"
+  case setWindow = "set_window", setAppState = "set_app_state", close
+  case press, setValue = "set_value", typeText = "type_text", selectText = "select_text", pressKey = "press_key", scroll, drag
+  case clickAt = "click_at"
+
+  // A request that changes the app, or records it, waits while the user works in it; reads do not.
+  var waitsForUser: Bool {
+    switch self {
+    case .getWindowState, .screenshot, .readText, .listMenuCommands: false
+    case .recordAudio, .runMenuCommand, .runActions, .setWindow, .setAppState, .close: true
+    case .press, .setValue, .typeText, .selectText, .pressKey, .scroll, .drag, .clickAt: true
+    }
+  }
+}
+
+private func performAppRequest(_ appMethod: AppMethod, app: AppIdentity, params: JSON, session: ApprovalSession, connection: Connection) throws -> Any {
+  switch appMethod {
+  case .recordAudio:
     return try recordAudio(app: app, params: params, session: session, connection: connection)
 
-  case "get_window_state":
+  case .getWindowState:
     return try windowState(app: app, params: params, session: session)
 
-  case "screenshot":
+  case .screenshot:
     let application = try applicationElement(app)
     return try captureWindow(pid: app.pid, window: selectWindow(application, params: params), recognizeText: params["text"] as? Bool == true)
 
-  case "read_text":
+  case .readText:
     try requireAccessibility()
     return try readText(app: app, params: params, session: session)
 
-  case "run_actions":
+  case .runActions:
     try requireAccessibility()
     return try runActions(app: app, params: params, session: session)
 
-  case "list_menu_commands":
+  case .listMenuCommands:
     return try listMenuCommands(app: app, params: params, session: session)
 
-  case "run_menu_command":
+  case .runMenuCommand:
     return try acting(app: app, session: session) { try runMenuCommand(app: app, params: params, session: session) }
 
-  case "set_window":
+  case .setWindow:
     return try setWindow(app: app, params: params)
 
-  case "set_app_state":
+  case .setAppState:
     return try setAppState(app: app, params: params)
 
-  case "close":
+  case .close:
     return try closeWindowOrApp(app: app, params: params)
 
-  default:
+  case .press, .setValue, .typeText, .selectText, .pressKey, .scroll, .drag, .clickAt:
     try requireAccessibility()
-    return try acting(app: app, session: session) { try performAction(method, app: app, params: params, session: session) }
+    return try acting(app: app, session: session) { try performAction(appMethod.rawValue, app: app, params: params, session: session) }
   }
 }
