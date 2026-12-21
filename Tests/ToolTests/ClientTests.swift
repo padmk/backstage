@@ -74,7 +74,7 @@ import Testing
     server.handle(line: line(["jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": ["name": "list_apps", "arguments": [:] as Object]]))
     try until { helper.all("hello").count == 1 ? true : nil }
     #expect(lifecycle.transition(.stop) != nil)
-    let reply = try #require(readLine(output[0], timeout: 5))
+    let reply = try #require(readLine(output[0], timeout: hangLimit))
     #expect(textOf(reply["result"] as? Object ?? [:]).hasPrefix("stopping"), "\(reply)")
     #expect(helper.first("list_apps") == nil)
   }

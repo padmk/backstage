@@ -30,8 +30,13 @@ final class TemporaryHome {
   var socketPath: String { path + "/helper.sock" }
 }
 
+// How long a wait for something that must happen goes on before the test gives up on it. It only ends a run that hangs:
+// how long a step takes depends on the machine's load, and a command built with the thread sanitizer has needed more
+// than 5 s to stop on a CI runner. A shorter limit belongs only where the time itself is what a test checks.
+let hangLimit: TimeInterval = 60
+
 @discardableResult
-func until<T>(timeout: TimeInterval = 10, _ check: () -> T?) throws -> T {
+func until<T>(timeout: TimeInterval = hangLimit, _ check: () -> T?) throws -> T {
   let started = Date()
   while Date().timeIntervalSince(started) < timeout {
     if let value = check() { return value }
@@ -277,7 +282,7 @@ final class ServerProcess: @unchecked Sendable {
   }
 
   // For a server made with `readsOutput` false: one line of its output, read directly, or nil after `timeout`.
-  func readOneLine(timeout: TimeInterval = 10) -> Object? {
+  func readOneLine(timeout: TimeInterval = hangLimit) -> Object? {
     readLine(output.fileHandleForReading.fileDescriptor, timeout: timeout)
   }
 
@@ -313,13 +318,13 @@ final class ServerProcess: @unchecked Sendable {
   // The server may have closed it already.
   func closeInput() { try? input.fileHandleForWriting.close() }
 
-  func waitForExit(timeout: TimeInterval = 10) throws -> (status: Int32, reason: Process.TerminationReason) {
+  func waitForExit(timeout: TimeInterval = hangLimit) throws -> (status: Int32, reason: Process.TerminationReason) {
     guard ended.wait(timeout: .now() + timeout) == .success else { throw TestFailure("The server did not end") }
     return (process.terminationStatus, process.terminationReason)
   }
 
   // Sends a request and returns its answer.
-  func request(_ method: String, _ params: Object = [:], timeout: TimeInterval = 15) throws -> Object {
+  func request(_ method: String, _ params: Object = [:], timeout: TimeInterval = hangLimit) throws -> Object {
     let id = lock.withLock { () -> Int in
       defer { nextId += 1 }
       return nextId

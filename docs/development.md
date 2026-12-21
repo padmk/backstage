@@ -50,8 +50,8 @@ The app writes failures no request hears about, such as a write to the activity 
 | `HELPER_NO_START` | `backstage mcp`, `backstage approvals` | Never start the helper; fail when nothing listens on the socket. Tests only |
 | `HELPER_TEST_INSTALLED_APP` | the command, only with `HELPER_TEST_HOME` | The bundle the command treats as the installed app, for tests of builds and handoffs |
 | `HELPER_TEST_SSH` | the command, only with `HELPER_TEST_HOME` | The program run in place of `/usr/bin/ssh` for `computer`, for tests of calls to another Mac |
-| `HELPER_TEST_EXEC_DELAY` | the command, only with `HELPER_TEST_HOME` | Seconds a handoff waits right before its exec, holding the lock a stop takes, after writing `exec-hold` in the test home, for tests of a stop at that moment |
-| `HELPER_TEST_STOP_DELAY` | the command, only with `HELPER_TEST_HOME` | Seconds a stop waits after it began, before the process ends, after writing `stop-hold` in the test home, for tests of what may still happen then |
+| `HELPER_TEST_EXEC_DELAY` | the command, only with `HELPER_TEST_HOME` | Seconds a handoff waits at most right before its exec, holding the lock a stop takes, after writing `exec-hold` in the test home, for tests of a stop at that moment; removing `exec-hold` ends the wait |
+| `HELPER_TEST_STOP_DELAY` | the command, only with `HELPER_TEST_HOME` | Seconds a stop waits at most after it began, before the process ends, after writing `stop-hold` in the test home, for tests of what may still happen then; removing `stop-hold` ends the wait |
 | `HELPER_TEST_TIMEOUT` | the command, only with `HELPER_TEST_HOME` | Seconds the command waits for a reply from the helper instead of 200 |
 | `INACTIVE_FIXTURE` | isolated AppKit test | Run `INACTIVE_FIXTURE=1 swift test --filter inactiveWindowClick` alone in a graphical session with the mouse still. An invisible, inactive window receives events inside the test process. This tests AppKit dispatch, paired local activation records and cleanup after refusal without Accessibility permission or a running helper. |
 | `LIVE` | the live test | `LIVE=1` runs `LiveTests` (what `make live` sets) |

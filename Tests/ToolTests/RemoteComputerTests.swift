@@ -123,11 +123,11 @@ private final class RemoteSetup {
       _ = try? link.request("tools/call", ["name": "type_text", "arguments": ["text": large]], seconds: 10, lostMessage: "lost")
       returned.signal()
     }
-    #expect(full.wait(timeout: .now() + 10) == .success)
+    #expect(full.wait(timeout: .now() + hangLimit) == .success)
     link.close()
     FileManager.default.createFile(atPath: go, contents: Data())
     // A write that went on after the end could return only once the other side had read nearly all of it.
-    #expect(returned.wait(timeout: .now() + 15) == .success)
+    #expect(returned.wait(timeout: .now() + hangLimit) == .success)
     let size = (try FileManager.default.attributesOfItem(atPath: received)[.size] as? NSNumber)?.intValue ?? -1
     #expect(size >= 0 && size < 1 << 20, "\(size) bytes reached the other side")
   }
@@ -194,7 +194,7 @@ private final class RemoteSetup {
     try until { FileManager.default.fileExists(atPath: gotInitialize) ? true : nil }
     remote.closeForGood()
     FileManager.default.createFile(atPath: go, contents: Data())
-    #expect(returned.wait(timeout: .now() + 10) == .success)
+    #expect(returned.wait(timeout: .now() + hangLimit) == .success)
     #expect(outcome.code == "stopping")
     // A handshake that went on would have written within moments of the answer, before the 2 s of silence.
     try until { FileManager.default.fileExists(atPath: silent) ? true : nil }

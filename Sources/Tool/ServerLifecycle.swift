@@ -47,9 +47,9 @@ func nextPhase(_ phase: ServerPhase, _ event: ServerEvent) -> ServerPhase? {
   }
 }
 
-// Tests with HELPER_TEST_HOME may hold a stop this many seconds after it began, before the process ends, and a
-// handoff as long right before its exec; each writes a marker file in the test home, holding the command's
-// arguments, when its hold begins.
+// Tests with HELPER_TEST_HOME may hold a stop for up to this many seconds after it began, before the process ends, and
+// a handoff right before its exec; each writes a marker file in the test home, holding the command's arguments, when
+// its hold begins, and a test that removes the marker ends the hold, so what it did before comes first at any load.
 private let testHolds: (stop: TimeInterval?, exec: TimeInterval?, home: String?) = {
   let environment = ProcessInfo.processInfo.environment
   guard let home = environment["HELPER_TEST_HOME"] else { return (nil, nil, nil) }
@@ -60,8 +60,10 @@ private let testHolds: (stop: TimeInterval?, exec: TimeInterval?, home: String?)
 private func testHold(_ seconds: TimeInterval?, marker: String) {
   guard let seconds, let home = testHolds.home else { return }
   // The arguments say which command holds: a command a handoff started has the resume argument.
-  FileManager.default.createFile(atPath: home + "/" + marker, contents: Data(CommandLine.arguments.joined(separator: " ").utf8))
-  Thread.sleep(forTimeInterval: seconds)
+  let path = home + "/" + marker
+  let deadline = Date().addingTimeInterval(seconds)
+  FileManager.default.createFile(atPath: path, contents: Data(CommandLine.arguments.joined(separator: " ").utf8))
+  while Date() < deadline, FileManager.default.fileExists(atPath: path) { Thread.sleep(forTimeInterval: 0.01) }
 }
 
 final class ServerLifecycle: Sendable {

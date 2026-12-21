@@ -293,9 +293,7 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
     // The listen queue is short, so a connection may have to try again; one that answers holds its place.
     var open = try (0..<64).map { _ in try until { try? RawSocket(setup.home.socketPath) } }
     for socket in open { socket.send(line(["id": 1, "method": "status"])) }
-    // Each status reads every grant the app checks; 64 at once, with the other tests running, have taken more than 10 s
-    // (62 answered by then), and how long they take is not what this test is about.
-    _ = try until(timeout: 30) { open.allSatisfy { !$0.replies.isEmpty } ? true : nil }
+    _ = try until { open.allSatisfy { !$0.replies.isEmpty } ? true : nil }
     let refused = try RawSocket(setup.home.socketPath)
     _ = try until { refused.ended ? true : nil }
     #expect(open.allSatisfy { !$0.ended })

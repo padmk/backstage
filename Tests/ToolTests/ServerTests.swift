@@ -411,7 +411,7 @@ private func statelessMeta(_ protocolVersion: String = "2026-07-28") -> Object {
     kill(server.process.processIdentifier, SIGTERM)
     // A process that hangs is killed, so it does not outlive the test.
     defer { if server.process.isRunning { kill(server.process.processIdentifier, SIGKILL) } }
-    let ended = try server.waitForExit(timeout: 5)
+    let ended = try server.waitForExit()
     #expect(ended.status == 0 && ended.reason == .exit)
   }
 
@@ -479,13 +479,15 @@ private func statelessMeta(_ protocolVersion: String = "2026-07-28") -> Object {
     #expect(command.readOneLine(timeout: 1) == nil)
   }
 
-  // A stop signal while a handoff holds the stop's lock, right before its exec, reaches the installed command.
+  // A stop signal while a handoff holds the stop's lock, right before its exec, reaches the installed command. What
+  // happens first decides, not how long it takes, which depends on the machine's load: the exec waits until the signal
+  // is sent, and then either the process ends or, had the stop been lost, the press crosses over and reaches the helper.
   @Test func aStopSignalDuringTheExecOfAHandoffStopsTheNextCommand() throws {
     let home = TemporaryHome()
     let installed = try FakeBundle(in: home, named: "Installed", build: 0xA1, handoffRevision: Product.sessionHandoffRevision)
     let older = try FakeBundle(in: home, named: "Older", build: 0xB2)
     let helper = try FakeHelper(home: home, builds: [installed.build]) { _ in ["result": ["ok": true]] }
-    let environment = managing(installed.path).merging(["HELPER_TEST_EXEC_DELAY": "1", "HELPER_TEST_STOP_DELAY": "0.1"]) { $1 }
+    let environment = managing(installed.path).merging(["HELPER_TEST_EXEC_DELAY": "60", "HELPER_TEST_STOP_DELAY": "0.1"]) { $1 }
     let server = try ServerProcess(home: home, executable: older.command, environment: environment)
     _ = try server.initialize("claude-code")
     server.write(line(["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": "press", "arguments": ["app": "Notes", "element": 1]]]))
@@ -493,7 +495,10 @@ private func statelessMeta(_ protocolVersion: String = "2026-07-28") -> Object {
     kill(server.process.processIdentifier, SIGTERM)
     // A command that lives on after the handoff is killed, so it does not outlive the test.
     defer { if server.process.isRunning { kill(server.process.processIdentifier, SIGKILL) } }
-    let ended = try server.waitForExit(timeout: 5)
+    try FileManager.default.removeItem(atPath: home.path + "/exec-hold")
+    let pressed = try until { helper.first("press") != nil ? true : server.process.isRunning ? nil : false }
+    try #require(!pressed, "The installed command went on after the stop")
+    let ended = try server.waitForExit()
     // The stop ran in the installed command, which the exec started with the session's state.
     let stopped = try String(contentsOfFile: home.path + "/stop-hold", encoding: .utf8)
     #expect(stopped.hasPrefix(installed.command) && stopped.contains("--resume-fd"), "\(stopped)")
@@ -532,7 +537,7 @@ private func statelessMeta(_ protocolVersion: String = "2026-07-28") -> Object {
     let installed = try FakeBundle(in: home, named: "Installed", build: 0xA1, handoffRevision: Product.sessionHandoffRevision)
     let older = try FakeBundle(in: home, named: "Older", build: 0xB2)
     let helper = try FakeHelper(home: home, builds: [installed.build]) { _ in ["result": ["ok": true]] }
-    let environment = managing(installed.path).merging(["HELPER_TEST_EXEC_DELAY": "0.5"]) { $1 }
+    let environment = managing(installed.path).merging(["HELPER_TEST_EXEC_DELAY": "60"]) { $1 }
     let server = try ServerProcess(home: home, executable: older.command, environment: environment)
     _ = try server.initialize("claude-code")
     server.write(line(["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": "press", "arguments": ["app": "Notes", "element": 1]]]))
@@ -541,6 +546,8 @@ private func statelessMeta(_ protocolVersion: String = "2026-07-28") -> Object {
     #expect(lock >= 0)
     defer { close(lock) }
     #expect(flock(lock, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK)
+    // The exec waits for this, so the check above came before it.
+    try FileManager.default.removeItem(atPath: home.path + "/exec-hold")
     // The installed command serves the call, so the exec has happened; the lock is free then.
     let pressed = try #require(try until { server.received.first { ($0["id"] as? Int) == 2 } }["result"] as? Object)
     #expect(textOf(pressed).contains("ok"))
@@ -613,11 +620,11 @@ private final class SpawnedCommand {
     pid = spawned
   }
 
-  // Whether it exited with status 0 within 5 s; one that did not is killed, so it does not outlive the test.
+  // Whether it exited with status 0; one that lives on past the limit is killed, so it does not outlive the test.
   func exitedCleanly() -> Bool {
     var status: Int32 = 0
     // A timeout means the command lives on, which the answer reports.
-    let ended = try? until(timeout: 5) { waitpid(pid, &status, WNOHANG) == pid ? true : nil }
+    let ended = try? until { waitpid(pid, &status, WNOHANG) == pid ? true : nil }
     guard ended == true else {
       kill(pid, SIGKILL)
       waitpid(pid, &status, 0)
@@ -631,7 +638,7 @@ private final class SpawnedCommand {
     _ = bytes.withUnsafeBytes { Darwin.write(input, $0.baseAddress, $0.count) }
   }
 
-  func readOneLine(timeout: TimeInterval = 10) -> Object? { readLine(output, timeout: timeout) }
+  func readOneLine(timeout: TimeInterval = hangLimit) -> Object? { readLine(output, timeout: timeout) }
 
   // How many bytes written to its stdin nobody has read.
   var unreadInput: Int {
