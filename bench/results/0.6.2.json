@@ -1,0 +1,280 @@
+{
+ "label": "0.6.2",
+ "version": "0.6.2",
+ "model": "sonnet",
+ "summary": {
+  "passed": 15,
+  "of": 15,
+  "false_success": 0,
+  "came_forward": 0,
+  "median_seconds": 7.9,
+  "median_calls": 3,
+  "median_tokens_in": 67692
+ },
+ "rows": [
+  {
+   "task": "press",
+   "run": 0,
+   "passed": true,
+   "claimed": true,
+   "seconds": 5.1,
+   "calls": [
+    "get_window_state",
+    "run_actions"
+   ],
+   "turns": 3,
+   "tokens_in": 49609,
+   "tokens_out": 219,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "press",
+   "run": 1,
+   "passed": true,
+   "claimed": true,
+   "seconds": 4.9,
+   "calls": [
+    "get_window_state",
+    "run_actions"
+   ],
+   "turns": 3,
+   "tokens_in": 49609,
+   "tokens_out": 202,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "press",
+   "run": 2,
+   "passed": true,
+   "claimed": true,
+   "seconds": 4.9,
+   "calls": [
+    "get_window_state",
+    "run_actions"
+   ],
+   "turns": 3,
+   "tokens_in": 49625,
+   "tokens_out": 209,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "form",
+   "run": 0,
+   "passed": true,
+   "claimed": true,
+   "seconds": 5.0,
+   "calls": [
+    "get_window_state",
+    "run_actions"
+   ],
+   "turns": 3,
+   "tokens_in": 49835,
+   "tokens_out": 219,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "form",
+   "run": 1,
+   "passed": true,
+   "claimed": true,
+   "seconds": 4.6,
+   "calls": [
+    "get_window_state",
+    "run_actions"
+   ],
+   "turns": 3,
+   "tokens_in": 49835,
+   "tokens_out": 207,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "form",
+   "run": 2,
+   "passed": true,
+   "claimed": true,
+   "seconds": 4.8,
+   "calls": [
+    "get_window_state",
+    "run_actions"
+   ],
+   "turns": 3,
+   "tokens_in": 49835,
+   "tokens_out": 223,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "sheet",
+   "run": 0,
+   "passed": true,
+   "claimed": true,
+   "seconds": 8.7,
+   "calls": [
+    "get_window_state",
+    "press",
+    "press",
+    "get_window_state",
+    "type_text"
+   ],
+   "turns": 6,
+   "tokens_in": 102260,
+   "tokens_out": 447,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "sheet",
+   "run": 1,
+   "passed": true,
+   "claimed": true,
+   "seconds": 8.1,
+   "calls": [
+    "get_window_state",
+    "press",
+    "press",
+    "get_window_state",
+    "type_text"
+   ],
+   "turns": 6,
+   "tokens_in": 102260,
+   "tokens_out": 438,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "sheet",
+   "run": 2,
+   "passed": true,
+   "claimed": true,
+   "seconds": 7.9,
+   "calls": [
+    "get_window_state",
+    "press",
+    "press",
+    "get_window_state",
+    "type_text"
+   ],
+   "turns": 6,
+   "tokens_in": 102260,
+   "tokens_out": 446,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "delayed",
+   "run": 0,
+   "passed": true,
+   "claimed": true,
+   "seconds": 11.7,
+   "calls": [
+    "get_window_state",
+    "press",
+    "wait_for",
+    "press",
+    "get_window_state",
+    "screenshot"
+   ],
+   "turns": 7,
+   "tokens_in": 121057,
+   "tokens_out": 650,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "delayed",
+   "run": 1,
+   "passed": true,
+   "claimed": true,
+   "seconds": 12.1,
+   "calls": [
+    "get_window_state",
+    "press",
+    "wait_for",
+    "press",
+    "get_window_state",
+    "screenshot"
+   ],
+   "turns": 7,
+   "tokens_in": 121095,
+   "tokens_out": 681,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "delayed",
+   "run": 2,
+   "passed": true,
+   "claimed": true,
+   "seconds": 11.8,
+   "calls": [
+    "get_window_state",
+    "press",
+    "wait_for",
+    "press",
+    "get_window_state",
+    "screenshot"
+   ],
+   "turns": 7,
+   "tokens_in": 121060,
+   "tokens_out": 654,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "duplicate",
+   "run": 0,
+   "passed": true,
+   "claimed": true,
+   "seconds": 7.7,
+   "calls": [
+    "get_window_state",
+    "press",
+    "get_window_state"
+   ],
+   "turns": 4,
+   "tokens_in": 67679,
+   "tokens_out": 420,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "duplicate",
+   "run": 1,
+   "passed": true,
+   "claimed": true,
+   "seconds": 8.3,
+   "calls": [
+    "get_window_state",
+    "press",
+    "get_window_state"
+   ],
+   "turns": 4,
+   "tokens_in": 67692,
+   "tokens_out": 482,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "duplicate",
+   "run": 2,
+   "passed": true,
+   "claimed": true,
+   "seconds": 8.0,
+   "calls": [
+    "get_window_state",
+    "press",
+    "get_window_state"
+   ],
+   "turns": 4,
+   "tokens_in": 67710,
+   "tokens_out": 478,
+   "came_forward": false,
+   "error": null
+  }
+ ]
+}

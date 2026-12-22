@@ -1,0 +1,249 @@
+{
+ "label": "0.7.0",
+ "version": "0.7.0",
+ "model": "sonnet",
+ "summary": {
+  "passed": 15,
+  "of": 15,
+  "false_success": 0,
+  "came_forward": 0,
+  "median_seconds": 6.2,
+  "median_calls": 2,
+  "median_tokens_in": 33841
+ },
+ "rows": [
+  {
+   "task": "press",
+   "run": 0,
+   "passed": true,
+   "claimed": true,
+   "seconds": 4.8,
+   "calls": [
+    "get_window_state",
+    "run_actions"
+   ],
+   "turns": 3,
+   "tokens_in": 33968,
+   "tokens_out": 185,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "press",
+   "run": 1,
+   "passed": true,
+   "claimed": true,
+   "seconds": 4.2,
+   "calls": [
+    "run_actions"
+   ],
+   "turns": 2,
+   "tokens_in": 22495,
+   "tokens_out": 169,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "press",
+   "run": 2,
+   "passed": true,
+   "claimed": true,
+   "seconds": 4.7,
+   "calls": [
+    "get_window_state",
+    "run_actions"
+   ],
+   "turns": 3,
+   "tokens_in": 33959,
+   "tokens_out": 185,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "form",
+   "run": 0,
+   "passed": true,
+   "claimed": true,
+   "seconds": 3.5,
+   "calls": [
+    "run_actions"
+   ],
+   "turns": 2,
+   "tokens_in": 21861,
+   "tokens_out": 154,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "form",
+   "run": 1,
+   "passed": true,
+   "claimed": true,
+   "seconds": 4.0,
+   "calls": [
+    "run_actions"
+   ],
+   "turns": 2,
+   "tokens_in": 21853,
+   "tokens_out": 154,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "form",
+   "run": 2,
+   "passed": true,
+   "claimed": true,
+   "seconds": 3.7,
+   "calls": [
+    "run_actions"
+   ],
+   "turns": 2,
+   "tokens_in": 21867,
+   "tokens_out": 154,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "sheet",
+   "run": 0,
+   "passed": true,
+   "claimed": true,
+   "seconds": 6.4,
+   "calls": [
+    "run_actions",
+    "run_actions"
+   ],
+   "turns": 3,
+   "tokens_in": 35211,
+   "tokens_out": 313,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "sheet",
+   "run": 1,
+   "passed": true,
+   "claimed": true,
+   "seconds": 6.2,
+   "calls": [
+    "run_actions",
+    "run_actions"
+   ],
+   "turns": 3,
+   "tokens_in": 35207,
+   "tokens_out": 303,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "sheet",
+   "run": 2,
+   "passed": true,
+   "claimed": true,
+   "seconds": 6.1,
+   "calls": [
+    "run_actions",
+    "run_actions"
+   ],
+   "turns": 3,
+   "tokens_in": 35202,
+   "tokens_out": 310,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "delayed",
+   "run": 0,
+   "passed": true,
+   "claimed": true,
+   "seconds": 6.7,
+   "calls": [
+    "run_actions"
+   ],
+   "turns": 2,
+   "tokens_in": 21635,
+   "tokens_out": 247,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "delayed",
+   "run": 1,
+   "passed": true,
+   "claimed": true,
+   "seconds": 6.3,
+   "calls": [
+    "run_actions"
+   ],
+   "turns": 2,
+   "tokens_in": 21627,
+   "tokens_out": 208,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "delayed",
+   "run": 2,
+   "passed": true,
+   "claimed": true,
+   "seconds": 6.2,
+   "calls": [
+    "run_actions"
+   ],
+   "turns": 2,
+   "tokens_in": 21631,
+   "tokens_out": 166,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "duplicate",
+   "run": 0,
+   "passed": true,
+   "claimed": true,
+   "seconds": 6.4,
+   "calls": [
+    "press",
+    "get_window_state"
+   ],
+   "turns": 3,
+   "tokens_in": 33852,
+   "tokens_out": 361,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "duplicate",
+   "run": 1,
+   "passed": true,
+   "claimed": true,
+   "seconds": 6.9,
+   "calls": [
+    "press",
+    "get_window_state"
+   ],
+   "turns": 3,
+   "tokens_in": 33841,
+   "tokens_out": 389,
+   "came_forward": false,
+   "error": null
+  },
+  {
+   "task": "duplicate",
+   "run": 2,
+   "passed": true,
+   "claimed": true,
+   "seconds": 6.3,
+   "calls": [
+    "press",
+    "get_window_state"
+   ],
+   "turns": 3,
+   "tokens_in": 33859,
+   "tokens_out": 389,
+   "came_forward": false,
+   "error": null
+  }
+ ]
+}
