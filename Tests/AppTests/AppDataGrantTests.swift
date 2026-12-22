@@ -12,10 +12,9 @@ import Testing
     return path
   }
 
-  @Test func sharingTheSettingsPaneDoesNotListTheOtherApp() {
-    let shown = appGrants(forListed: [whatsAppBundleId], everyApp: false)
-    #expect(shown.map(\.id) == ["whatsapp"])
-    #expect(appGrants(forListed: [], everyApp: false).isEmpty)
+  @Test func aGrantIsNamedShortlyWhenItIsTheOnlyOneOfItsApp() {
+    let history = appGrants.filter { $0.id == "messages-history" || $0.id == "messages" }
+    #expect(Set(namedApart(history).map(\.name)).count == history.count)
   }
 
   @Test func fullDiskAccessGrantedForOneAppCountsForAnother() throws {

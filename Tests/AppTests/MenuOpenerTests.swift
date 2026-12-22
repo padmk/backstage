@@ -1,5 +1,5 @@
-// Key combinations and the refused menus: parsing, shortcut matching, the decision from an item's place in the
-// menus, and run_actions naming every step before any runs.
+// Key combinations and the controls that open a menu: parsing, what a press, click or key may act on, and run_actions
+// naming every step before any runs.
 
 @testable import App
 import ApplicationServices
@@ -54,69 +54,6 @@ private func code<Result>(of call: () throws -> Result) -> String? {
   }
 }
 
-@Suite struct RefusedShortcutTests {
-  @Test func refusesTheAppleMenusOwnShortcuts() throws {
-    for text in ["cmd+shift+q", "option+shift+command+q", "ctrl+cmd+q", "cmd+alt+esc", "cmd+alt+shift+escape"] {
-      #expect(refusedMenu(for: try parse(text), among: []) == "the Apple menu", "\(text)")
-    }
-  }
-
-  @Test func refusesAShortcutOfARefusedItemHoweverItIsSpelled() throws {
-    let refused = [(shortcut: "shift+cmd+y", menu: "the Services menu")]
-    #expect(refusedMenu(for: try parse("command+shift+y"), among: refused) == "the Services menu")
-  }
-
-  @Test func allowsOrdinaryShortcuts() throws {
-    let refused = [(shortcut: "shift+cmd+y", menu: "the Services menu")]
-    for text in ["cmd+s", "cmd+q", "cmd+y", "cmd+alt+q", "escape"] {
-      #expect(refusedMenu(for: try parse(text), among: refused) == nil, "\(text)")
-    }
-  }
-}
-
-@Suite struct RefusedMenuPlaceTests {
-  @Test func refusesTheAppleMenuAndLocalizedHandoffs() {
-    #expect(refusedMenu(topIndex: 0, submenuTitles: []) == "the Apple menu")
-    #expect(refusedMenu(topIndex: 0, submenuTitles: ["Recent Items"]) == "the Apple menu")
-    #expect(refusedMenu(topIndex: 1, submenuTitles: ["Services"]) != nil)
-    #expect(refusedMenu(topIndex: 1, submenuTitles: ["Dienste"]) != nil)
-    #expect(refusedMenu(topIndex: 1, submenuTitles: [""]) != nil)
-    #expect(refusedMenu(topIndex: 1, submenuTitles: ["Settings", "Services"]) != nil)
-    #expect(refusedMenu(topIndex: 1, submenuTitles: ["Settings", "Other"]) == nil)
-    #expect(refusedMenu(topIndex: 1, submenuTitles: ["Ustawienia", "Dźwięk"]) == nil)
-    #expect(refusedMenu(topIndex: 1, submenuTitles: ["Usługi"]) != nil)
-    #expect(refusedMenu(topIndex: 1, submenuTitles: ["Preferences", "Teilen"]) != nil)
-    #expect(refusedMenu(topIndex: 0, submenuTitles: ["Settings"]) != nil)
-    #expect(refusedMenu(topIndex: 1, submenuTitles: ["Settings"]) == nil)
-  }
-
-  @Test func refusesShareAndServicesSubmenusAnywhere() {
-    #expect(refusedMenu(topIndex: 2, submenuTitles: ["Share"]) == "the Share menu")
-    #expect(refusedMenu(topIndex: nil, submenuTitles: ["Services"]) != nil)
-    #expect(refusedMenu(topIndex: 3, submenuTitles: ["Export", "Share"]) == "the Share menu")
-  }
-
-  // The search for refused shortcuts reads a top-level menu whole when it is refused, and otherwise enters only
-  // the direct items whose title alone makes them refused.
-  @Test func decidesFromATopLevelMenusDirectItemTitles() {
-    #expect(refusedMenu(topIndex: 0, submenuTitles: []) != nil)
-    #expect(refusedMenu(topIndex: 1, submenuTitles: []) == nil)
-    #expect(refusedMenu(topIndex: 2, submenuTitles: []) == nil)
-    #expect(refusedMenu(topIndex: 1, submenuTitles: ["Services"]) == "a Services or Share menu")
-    #expect(refusedMenu(topIndex: 2, submenuTitles: ["Share"]) == "the Share menu")
-    #expect(refusedMenu(topIndex: 5, submenuTitles: ["Services"]) != nil)
-    for title in ["Open Recent", "Export", "Find", "Transformations"] {
-      #expect(refusedMenu(topIndex: 2, submenuTitles: [title]) == nil, "\(title)")
-    }
-  }
-
-  @Test func allowsOtherItems() {
-    #expect(refusedMenu(topIndex: 1, submenuTitles: []) == nil)
-    #expect(refusedMenu(topIndex: 2, submenuTitles: ["Open Recent"]) == nil)
-    #expect(refusedMenu(topIndex: nil, submenuTitles: []) == nil)
-  }
-}
-
 @Suite struct ScrollStepTests {
   @Test func onePageMovesByTheVisibleShare() throws {
     let step = try #require(scrollBarPageStep(visible: 500, content: 2500))
@@ -165,11 +102,12 @@ private func code<Result>(of call: () throws -> Result) -> String? {
 
 @Suite struct RunActionsTests {
   // A first step that would fail and be reported, so a list checked step by step would answer instead of refusing.
-  @Test func refusesAnUnknownStepBeforeRunningAny() {
-    let app = AppIdentity(pid: 0, bundleId: "app.example.none", name: "None", processStart: nil, path: nil)
+  @Test func refusesAnUnknownStepBeforeRunningAny() throws {
     let steps: [JSON] = [["tool": "press", "element": 999_999], ["tool": "launch_rockets"]]
+    let (connection, close) = try testConnection()
+    defer { close() }
     do {
-      _ = try runActions(app: app, params: ["steps": steps], session: ApprovalSession())
+      _ = try runActions(params: ["app": "app.example.none", "steps": steps], session: AgentSession(), connection: connection)
       Issue.record("The steps ran.")
     } catch let error as HelperError {
       #expect(error.code == "invalid_request")
@@ -271,98 +209,57 @@ final class FakeMenus {
 }
 
 // What the check answers for a key: nil when it lets the key go, otherwise the error's code.
-private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, shortcutSeconds: TimeInterval = refusedSearchSeconds) throws -> String? {
+private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, seconds: TimeInterval = 2) throws -> String? {
   let combination = try parse(text)
-  return code { try requireAllowedKey(combination, application: app.application, appName: "Example", copy: menus.copy, shortcutSeconds: shortcutSeconds) }
+  return code { try requireNoMenuKey(combination, application: app.application, reader: MenuReader(appName: "Example", seconds: seconds, copy: menus.copy)) }
 }
 
 @Suite struct UnreadableMenuTests {
-  @Test func readableMenusRefuseOnlyTheShortcutsOfRefusedItems() throws {
+  // The commands in the menus are for agents too, so their shortcuts pass whatever menu they belong to.
+  @Test func shortcutsPassWithoutReadingTheMenus() throws {
     let menus = FakeMenus()
     let app = menus.app()
-    #expect(try keyCheck("shift+cmd+y", menus, app) == "not_allowed")
-    #expect(try keyCheck("cmd+s", menus, app) == nil)
-    #expect(try keyCheck("return", menus, app) == nil)
+    menus.set(app.application, kAXMenuBarAttribute, .unreadable(.cannotComplete))
+    for text in ["shift+cmd+y", "cmd+s", "ctrl+cmd+q", "return"] { #expect(try keyCheck(text, menus, app) == nil, "\(text)") }
   }
 
-  @Test func anAppWithoutAMenuBarHasNoRefusedShortcuts() throws {
-    let menus = FakeMenus()
-    let app = menus.app()
-    menus.set(app.application, kAXMenuBarAttribute, .absent)
-    #expect(try keyCheck("shift+cmd+y", menus, app) == nil)
-  }
-
-  // A menu bar, a menu or a title the app does not give counts as unread, not as empty: the key is not sent.
-  @Test func aShortcutIsRefusedWhenTheMenusItCouldBelongToCannotBeRead() throws {
-    for unreadable in [AXError.cannotComplete, .failure] {
-      let menus = FakeMenus()
-      let app = menus.app()
-      menus.set(app.application, kAXMenuBarAttribute, .unreadable(unreadable))
-      #expect(try keyCheck("shift+cmd+y", menus, app) != nil, "menu bar, AX error \(unreadable.rawValue)")
-    }
-    let unreadMenu = FakeMenus()
-    let menuApp = unreadMenu.app()
-    unreadMenu.set(menuApp.servicesItem, kAXChildrenAttribute, .unreadable(.cannotComplete))
-    #expect(try keyCheck("shift+cmd+y", unreadMenu, menuApp) == "timeout")
-    let unreadTitle = FakeMenus()
-    let titleApp = unreadTitle.app()
-    unreadTitle.set(titleApp.servicesItem, kAXTitleAttribute, .unreadable(.cannotComplete))
-    #expect(try keyCheck("shift+cmd+y", unreadTitle, titleApp) == "timeout")
-    let unreadShortcut = FakeMenus()
-    let shortcutApp = unreadShortcut.app()
-    unreadShortcut.set(shortcutApp.service, "AXMenuItemCmdChar", .unreadable(.cannotComplete))
-    #expect(try keyCheck("shift+cmd+y", unreadShortcut, shortcutApp) == "timeout")
-  }
-
-  // One slow answer can outlast the deadline although it started in time: here the scan's last read, the title of
-  // the File menu's item, after which nothing else would notice.
+  // One slow answer can outlast the deadline although it started in time.
   @Test func aReadThatEndsPastTheDeadlineRefuses() throws {
     let menus = FakeMenus()
     let app = menus.app()
-    #expect(try keyCheck("cmd+s", menus, app, shortcutSeconds: 0.2) == nil)
-    menus.slowRead = (app.save, kAXTitleAttribute, 0.3)
-    #expect(try keyCheck("cmd+s", menus, app, shortcutSeconds: 0.2) == "timeout")
+    menus.set(app.application, kAXFocusedUIElementAttribute, menus.element([kAXRoleAttribute: kAXButtonRole as NSString]))
+    #expect(try keyCheck("return", menus, app, seconds: 0.2) == nil)
+    menus.slowRead = (app.application, kAXFocusedUIElementAttribute, 0.3)
+    #expect(try keyCheck("return", menus, app, seconds: 0.2) == "timeout")
   }
 
-  @Test func returnIsRefusedWhenAnOpenMenusSelectionCannotBeRead() throws {
+  @Test func textWithASpaceIsRefusedWhileAMenuIsOpenOrMayBe() throws {
     let menus = FakeMenus()
     let app = menus.app()
-    menus.set(app.appTop, kAXSelectedAttribute, kCFBooleanTrue)
-    #expect(try keyCheck("return", menus, app) == nil)
-    menus.set(app.servicesItem, kAXSelectedAttribute, kCFBooleanTrue)
-    #expect(try keyCheck("return", menus, app) == "not_allowed")
-    menus.set(app.servicesItem, kAXSelectedAttribute, .unreadable(.cannotComplete))
-    #expect(try keyCheck("space", menus, app) == "timeout")
-  }
-
-  @Test func textWithASpaceIsRefusedWhenItCannotBeToldWhetherAMenuIsOpen() throws {
-    let menus = FakeMenus()
-    let app = menus.app()
-    let check = { code { try requireNoMenuShown(by: app.application, appName: "Example", copy: menus.copy) } }
+    let check = { code { try requireNoMenuShown(by: app.application, reader: MenuReader(appName: "Example", copy: menus.copy)) } }
     #expect(check() == nil)
-    menus.set(app.application, kAXChildrenAttribute, .unreadable(.cannotComplete))
-    #expect(check() == "timeout")
-    menus.set(app.application, kAXChildrenAttribute, .absent)
+    menus.set(app.appTop, kAXSelectedAttribute, kCFBooleanTrue)
+    #expect(check() == "not_allowed")
     menus.set(app.appTop, kAXSelectedAttribute, .unreadable(.failure))
     #expect(check() == "action_failed")
+    menus.set(app.application, kAXChildrenAttribute, .unreadable(.cannotComplete))
+    #expect(check() == "timeout")
   }
 
-  // An item whose way up to the menu bar breaks off would otherwise pass for one in a context menu.
-  @Test func anItemWhosePlaceCannotBeReadIsRefused() throws {
+  // An app that cannot tell whether a control opens a menu is taken at its role; Logic Pro's controls are such.
+  @Test func whatTheAppCannotTellCountsAsNoMenu() {
     let menus = FakeMenus()
     let app = menus.app()
-    let reader = { MenuReader(appName: "Example", copy: menus.copy) }
-    #expect(code { try requireAllowedMenu(app.save, in: app.application, reader: reader()) } == nil)
-    #expect(code { try requireAllowedMenu(app.service, in: app.application, reader: reader()) } == "not_allowed")
-    let list = try #require(try reader().element(app.service, kAXParentAttribute))
-    menus.set(list, kAXParentAttribute, .unreadable(.cannotComplete))
-    #expect(code { try requireAllowedMenu(app.service, in: app.application, reader: reader()) } == "timeout")
+    let button = menus.element([kAXRoleAttribute: kAXButtonRole as NSString])
+    for name in ["AXHasPopup", "AXPopupValue", kAXEnabledAttribute, kAXChildrenAttribute, kAXParentAttribute] {
+      menus.set(button, name, .unreadable(.failure))
+    }
+    #expect(code { try requireNoMenuOpener(button, reader: MenuReader(appName: "Example", copy: menus.copy)) } == nil)
+    #expect(code { try requireNoMenuOpener(app.service, reader: MenuReader(appName: "Example", copy: menus.copy)) } == nil)
   }
 }
 
-// The way up from an item decides only when it ends at the menu bar, a window or the app; one that cannot be
-// followed there is refused, since the item could be in any menu.
-@Suite struct MenuPlaceTests {
+@Suite struct MenuOpenerTests {
   @Test func ordinaryControlsWorkWithLabelsInDocumentsSheetsAndWindows() throws {
     let menus = FakeMenus()
     let app = menus.app()
@@ -380,12 +277,10 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
         #expect(visibleActions(["AXPress", "AXShowMenu"], element: button, role: kind,
                                reader: MenuReader(appName: "Example", copy: menus.copy)) == ["AXPress"])
         for action in ["AXPress", "Press", nil] {
-          #expect(try backgroundPressAction(button, name: action, available: ["AXPress", "AXShowMenu"],
-                                            in: app.application, reader: MenuReader(appName: "Example", copy: menus.copy)) == "AXPress")
+          #expect(try backgroundPressAction(button, name: action, available: ["AXPress", "AXShowMenu"], reader: MenuReader(appName: "Example", copy: menus.copy)) == "AXPress")
         }
       }
     }
-    #expect(refusedMenu(topIndex: 1, submenuTitles: ["Preferences", "Audio"]) == nil)
   }
 
   @Test func fileChooserWithAGroupedLabelAllowsPressAndClickButStillChecksItsParent() throws {
@@ -409,18 +304,6 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
         #expect(check(target, menus, app) == (blocked ? "menu_requires_user" : nil))
       }
     }
-  }
-
-  @Test func aToolbarHandoffIsStillProtectedThroughItsLabel() {
-    let menus = FakeMenus()
-    let app = menus.app()
-    let toolbar = menus.element([kAXRoleAttribute: kAXToolbarRole as NSString, kAXParentAttribute: app.application])
-    let button = menus.element([kAXRoleAttribute: kAXButtonRole as NSString, kAXParentAttribute: toolbar,
-                                kAXTitleAttribute: "Share" as NSString])
-    let label = menus.element([kAXRoleAttribute: kAXStaticTextRole as NSString, kAXParentAttribute: button])
-    #expect(check(label, menus, app) == "not_allowed")
-    menus.set(button, kAXParentAttribute, app.application)
-    #expect(check(label, menus, app) == nil)
   }
 
   @Test func onlyAConfirmedWindowInteriorCanOverrideASpuriousBarHit() {
@@ -470,13 +353,42 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
       #expect(try actionReport(["verified": true], state: state)["note"] == nil)
     }
     let change = try actionReport(accepted, state: ["changed": true])
-    #expect(change["verified"] as? Bool == false)
+    #expect(change["verified"] == nil)
     #expect(change["note"] == nil)
     let failed = try pressReply(.failure, "pressing", [:])
     #expect(code { try actionReport(failed, state: ["changed": false]) } == "outcome_unknown")
     // Without an earlier read nothing can show that the press worked, so the app's error is not a success either.
     #expect(code { try actionReport(failed, state: ["unknown": true, "reason": "Nothing was read before this action."]) } == "outcome_unknown")
     #expect(try actionReport(failed, state: ["changed": true])[appErrorKey] != nil)
+  }
+
+  @Test func aValueTheAppChangedIsNeverHiddenByOtherChanges() throws {
+    let limited: JSON = ["delivery": "accessibility", "verified": false, "value": "100"]
+    let report = try actionReport(limited, state: ["changed": true])
+    #expect(report["verified"] as? Bool == false)
+    #expect((report["note"] as? String)?.contains("another value") == true)
+  }
+
+  @Test func anEmptyMenuPathNamesNoCommand() {
+    let only = [MenuCommand(path: ["File", "New"], element: AXUIElementCreateSystemWide(), attributes: ElementAttributes(values: [:]))]
+    for path in ["", ">", "File >"] { helperError("invalid_request") { try resolveCommand(only, params: ["menu": path]) } }
+  }
+
+  @Test func aMarkThatCannotBeReadIsNotAMissingOne() {
+    #expect(isChecked(.value("\u{2713}" as NSString)) == true)
+    #expect(isChecked(.absent) == false)
+    #expect(isChecked(.unreadable(.cannotComplete)) == nil)
+  }
+
+  @Test func aUserWhoCameBackIsNotInterruptedByWhatListAppsSaid() throws {
+    let session = AgentSession()
+    try requireScreenStillFree(["foreground": true], session: session) { false }
+    session.wasToldScreenIsFree = true
+    try requireScreenStillFree([:], session: session) { false }
+    try requireScreenStillFree(["foreground": true], session: session) { true }
+    helperError("user_active") { try requireScreenStillFree(["foreground": true], session: session) { false } }
+    // Asked again with the user's consent.
+    try requireScreenStillFree(["foreground": true], session: session) { false }
   }
 
   @Test func anUnconfirmedPointerEventNeedsAVisualCheck() throws {
@@ -501,7 +413,7 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     let button = menus.element([kAXRoleAttribute: kAXButtonRole as NSString, kAXParentAttribute: web,
                                 kAXEnabledAttribute: true as NSNumber, "AXHasPopup": false as NSNumber, kAXExpandedAttribute: false as NSNumber])
     func press(_ actions: [String]) throws -> String? {
-      try backgroundPressAction(button, name: nil, available: actions, in: app.application, reader: reader)
+      try backgroundPressAction(button, name: nil, available: actions, reader: reader)
     }
     #expect(try press(["AXPress", "AXScrollToVisible"]) == "AXPress")
     #expect(try press([]) == nil)
@@ -568,15 +480,13 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     #expect(refused())
   }
 
-  @Test func directSettingsCommandsKeepMenuAndShortcutChecks() throws {
+  @Test func aCommandRunsWhereASubmenuIsRefused() throws {
     let menus = FakeMenus()
     let app = menus.app()
-    let reader = { MenuReader(appName: "Example", copy: menus.copy) }
-    #expect(code { try requireAllowedMenu(app.audio, in: app.application, reader: reader()) } == nil)
-    #expect(code { try requireAllowedMenu(app.settings, in: app.application, reader: reader()) } == "menu_requires_user")
-    #expect(try keyCheck("cmd+,", menus, app) == nil)
-    #expect(try keyCheck("cmd+j", menus, app) == "not_allowed")
-    #expect(try keyCheck("shift+cmd+y", menus, app) == "not_allowed")
+    #expect(check(app.audio, menus, app) == nil)
+    #expect(check(app.settings, menus, app) == "menu_requires_user")
+    #expect(check(app.lockScreen, menus, app) == nil)
+    #expect(check(app.service, menus, app) == nil)
   }
 
   @Test func checksTheResolvedPressBeforeAnyActionOrClickFallback() throws {
@@ -587,7 +497,7 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     let button = menus.element([kAXRoleAttribute: kAXButtonRole as NSString, kAXParentAttribute: window,
                                 kAXEnabledAttribute: false as NSNumber, kAXExpandedAttribute: false as NSNumber])
     func resolve(_ element: AXUIElement, _ name: String?, _ actions: [String]?) throws -> String? {
-      try backgroundPressAction(element, name: name, available: actions, in: app.application,
+      try backgroundPressAction(element, name: name, available: actions,
                                 reader: MenuReader(appName: "Example", copy: menus.copy))
     }
     for action in ["ShowMenu", "AXShowMenu", nil] {
@@ -600,7 +510,9 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     #expect(code { try resolve(button, nil, []) } == "disabled")
     #expect(try resolve(app.save, "Pick", ["AXPick"]) == "AXPick")
     #expect(try resolve(app.fileTop, "Cancel", ["AXCancel"]) == "AXCancel")
-    #expect(code { try resolve(app.appleTop, "Cancel", ["AXCancel"]) } == "not_allowed")
+    let copy = "Name:Copy\nTarget:0x0\nSelector:(null)"
+    #expect(try resolve(app.save, "Copy", ["AXPress", copy]) == copy)
+    #expect(try resolve(app.save, "Press", ["AXPress", copy]) == "AXPress")
     #expect(try resolve(header, nil, ["AXPress", "AXShowMenu"]) == "AXPress")
     #expect(code { try resolve(header, nil, nil) } == "action_failed")
     #expect(try resolve(header, nil, []) == nil)
@@ -639,7 +551,7 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     connection.begin(generation: 0, id: "1", deadline: nil)
     try withCurrentConnection(connection) {
       #expect(code {
-        try backgroundPressAction(app.fileTop, name: nil, available: ["AXPress"], in: app.application,
+        try backgroundPressAction(app.fileTop, name: nil, available: ["AXPress"],
                                   reader: MenuReader(appName: "Example", copy: menus.copy))
       } == "menu_requires_user")
       #expect(!connection.effectBegan)
@@ -670,7 +582,6 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
       #expect(check(control, menus, app) == "menu_requires_user")
       #expect(check(label, menus, app) == "menu_requires_user")
     }
-    #expect(check(app.appleTop, menus, app) == "not_allowed")
     #expect(check(app.fileTop, menus, app) == "menu_requires_user")
     #expect(check(app.save, menus, app) == nil)
     let leaf = nested(under: app.fileTop, first: "Export", levels: 2, menus)
@@ -685,15 +596,10 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     #expect(code { try ClickStyle.parse(button: nil, modifiers: ["control", "shift"]) } == "menu_requires_user")
     #expect(code { try ClickStyle.parse(button: "left", modifiers: ["cmd"]) } == nil)
     #expect(code { try ClickStyle.parse(button: "right", modifiers: [], foreground: true) } == nil)
-    let menus = FakeMenus()
-    let app = menus.app()
-    let reader = MenuReader(appName: "Example", copy: menus.copy)
-    #expect(code { try requireAllowedMenu(app.fileTop, in: app.application, reader: reader, activating: false) } == nil)
-    #expect(code { try requireAllowedMenu(app.service, in: app.application, reader: reader, activating: false) } == "not_allowed")
   }
 
   private func check(_ element: AXUIElement, _ menus: FakeMenus, _ app: FakeMenus.App) -> String? {
-    code { try requireAllowedMenu(element, in: app.application, reader: MenuReader(appName: "Example", copy: menus.copy)) }
+    code { try requireNoMenuOpener(element, reader: MenuReader(appName: "Example", copy: menus.copy)) }
   }
 
   // A chain of `levels` submenus under `top`, each item opening the next; the last item is returned.
@@ -711,11 +617,10 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     return item
   }
 
-  @Test func allowsItemsAndControlsWhosePlaceIsKnown() {
+  @Test func allowsItemsAndControlsWhereverTheyAre() {
     let menus = FakeMenus()
     let app = menus.app()
     #expect(check(app.save, menus, app) == nil)
-    #expect(check(app.lockScreen, menus, app) == "not_allowed")
     // A button deep in a window's content.
     let window = menus.element([kAXRoleAttribute: kAXWindowRole as NSString, kAXParentAttribute: app.application])
     var parent = window
@@ -735,55 +640,19 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     #expect(check(quit, menus, app) == nil)
   }
 
-  @Test func refusesAnItemWithoutAParent() {
+  @Test func anItemWhoseSubmenuCannotBeReadIsNotPressed() {
     let menus = FakeMenus()
     let app = menus.app()
-    let orphan = menus.element([kAXRoleAttribute: kAXMenuItemRole as NSString, kAXTitleAttribute: "Restart…" as NSString])
-    #expect(check(orphan, menus, app) == "not_allowed")
-    // Its menu kept, but the menu's own parent gone.
-    let list = menus.element([kAXRoleAttribute: kAXMenuRole as NSString, kAXChildrenAttribute: [orphan] as NSArray])
-    menus.set(orphan, kAXParentAttribute, list)
-    #expect(check(orphan, menus, app) == "not_allowed")
+    let item = menus.element([kAXRoleAttribute: kAXMenuItemRole as NSString, kAXTitleAttribute: "Export" as NSString])
+    menus.set(item, kAXChildrenAttribute, .unreadable(.failure))
+    #expect(check(item, menus, app) != nil)
   }
 
-  // The Apple menu reached through a menu bar whose items leave it out, or through a menu bar not the app's.
-  @Test func refusesAnAppleMenuItemTheMenuBarDoesNotList() {
+  // Logic Pro gives some of its items no parent.
+  @Test func allowsAnItemWithoutAParent() {
     let menus = FakeMenus()
     let app = menus.app()
-    menus.set(app.bar, kAXChildrenAttribute, [app.appTop, app.fileTop] as NSArray)
-    #expect(check(app.lockScreen, menus, app) == "not_allowed")
-    let other = FakeMenus()
-    let otherApp = other.app()
-    other.set(otherApp.application, kAXMenuBarAttribute, .absent)
-    #expect(check(otherApp.lockScreen, other, otherApp) == "not_allowed")
-  }
-
-  @Test func refusesAnItemUnderAShareMenuBeyondTheDepthBound() {
-    let menus = FakeMenus()
-    let app = menus.app()
-    let near = nested(under: app.fileTop, first: "Share", levels: 3, menus)
-    #expect(check(near, menus, app) == "not_allowed")
-    let far = nested(under: app.fileTop, first: "Share", levels: 140, menus)
-    #expect(check(far, menus, app) == "not_allowed")
-    let ordinary = nested(under: app.fileTop, first: "Export", levels: 3, menus)
-    #expect(check(ordinary, menus, app) == nil)
-  }
-
-  // A key that confirms a selection deeper than the search reads would confirm an item nobody checked.
-  @Test func refusesAConfirmingKeyWhenTheSelectionNestsTooDeep() throws {
-    let menus = FakeMenus()
-    let app = menus.app()
-    var item = app.fileTop
-    menus.set(app.fileTop, kAXSelectedAttribute, kCFBooleanTrue)
-    var parent = app.fileTop
-    for level in 0..<20 {
-      let list = menus.element([kAXRoleAttribute: kAXMenuRole as NSString, kAXParentAttribute: parent])
-      item = menus.element([kAXRoleAttribute: kAXMenuItemRole as NSString, kAXTitleAttribute: "Level \(level)" as NSString,
-                            kAXParentAttribute: list, kAXSelectedAttribute: kCFBooleanTrue])
-      menus.set(list, kAXChildrenAttribute, [item] as NSArray)
-      menus.set(parent, kAXChildrenAttribute, [list] as NSArray)
-      parent = item
-    }
-    #expect(try keyCheck("return", menus, app) == "not_allowed")
+    let orphan = menus.element([kAXRoleAttribute: kAXMenuItemRole as NSString, kAXTitleAttribute: "Bounce…" as NSString])
+    #expect(check(orphan, menus, app) == nil)
   }
 }

@@ -1,5 +1,5 @@
 // Measures the real command and the installed app against the fixture app, with BENCH=1 (and BENCH_ROUNDS, 30 by
-// default). It needs the app installed with Accessibility and the fixture app on the list, as the live test does.
+// default). It needs the app installed with Accessibility, as the live test does.
 
 import Foundation
 import Testing
@@ -14,7 +14,6 @@ struct BenchTests {
     try #require(rounds >= 1, "BENCH_ROUNDS must be a whole number of at least 1")
     let fixture = try Fixture()
     let server = try LiveServer()
-    try requireFixtureOnList(server)
 
     // A refusal answers in milliseconds, so a round that failed stops the run rather than count as a timing.
     func call(_ name: String, _ arguments: Object = [:], app: String? = fixtureBundleId) throws {
@@ -45,6 +44,10 @@ struct BenchTests {
     try measure("press with state report", prepare: {
       press = try number(of: "Press Me", in: textOf(try server.call("get_window_state", ["window": 0, "full": true])))
     }) { try call("press", ["element": press]) }
+    try measure("press by name") { try call("press", ["name": "Press Me"]) }
+    try measure("plan of three presses") {
+      try call("run_actions", ["steps": Array(repeating: ["tool": "press", "name": "Press Me"] as Object, count: 3)])
+    }
     try measure("screenshot") { try call("screenshot", ["window": 0]) }
     withExtendedLifetime(fixture) {}
   }

@@ -7,7 +7,7 @@ import SwiftUI
 private let panelSize = CGSize(width: 340, height: 290)
 private let screenMargin: CGFloat = 24
 private let grantCheckSeconds = 1.0
-// Long enough to find the list and drag; after that the row on the Setup tab still leads here.
+// Long enough to find the list and drag; after that the row on the Settings tab still leads here.
 private let panelLifetimeSeconds = 600.0
 
 private struct DragIntoSettingsView: View {

@@ -363,7 +363,6 @@ private let export = Operation(
 
 let photosKnowledge = AppKnowledge(
   bundleId: "com.apple.Photos", name: "Photos", summary: "Find photos and videos by date, type, album or favorite, and copy them out, without the Photos app",
-  access: "Find and copy your photos and videos, even while Photos is closed",
   hints: [
     "list_media finds by date, type, album and favorite only; PhotoKit has no text, people or place search. For those, use Photos' window.",
   ],

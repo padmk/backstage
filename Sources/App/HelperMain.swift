@@ -1,6 +1,6 @@
 // Background helper that reads and operates Mac apps. It runs as its own app, started through LaunchServices, so
 // that macOS ties Accessibility, Screen Recording and the other grants to it. It serves line-delimited JSON on a
-// Unix socket in a directory only this user can open, and decides every approval itself.
+// Unix socket in a directory only this user can open.
 
 import AppKit
 import ApplicationServices
@@ -12,6 +12,10 @@ enum HelperMain {
     let arguments = CommandLine.arguments
     if arguments.contains(permissionStatesArgument) {
       printPermissionStates()
+      return
+    }
+    if arguments.contains(warmRecognitionArgument) {
+      warmRecognition()
       return
     }
     if let index = arguments.firstIndex(of: Product.renderWindowArgument), arguments.indices.contains(index + 1) {
@@ -27,6 +31,7 @@ enum HelperMain {
 
     // Read before anything can replace the executable, so the app reports the build it runs.
     _ = Configuration.build
+    if OpenAccess.isConfirmed(in: Configuration.directories) { Preferences.confirmEveryApp() }
     startServer()
 
     let application = NSApplication.shared
@@ -45,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     MenuBarItem.shared.update()
     PointerActivity.start()
+    prepareRecognition()
     // Clients start the helper with --background, and a launch at login has to stay unseen too.
     let tab = arguments.firstIndex(of: Product.tabArgument).flatMap { arguments.indices.contains($0 + 1) ? ControlTab(rawValue: arguments[$0 + 1]) : nil }
     if !arguments.contains(Product.backgroundArgument), !LaunchAtLogin.launchedAtLogin() { showControlWindow(tab: tab) }

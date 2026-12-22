@@ -1,5 +1,5 @@
 // Shortcuts through the `shortcuts` command, which runs a shortcut without opening the app. A shortcut can
-// do anything its actions allow, which is why the app list warns that Shortcuts reaches far.
+// do anything its actions allow.
 
 import Foundation
 
@@ -58,6 +58,7 @@ private let run = Operation(
     try Data(input.utf8).write(to: inputFile)
     options += ["--input-path", inputFile.path]
   }
+  try beginEffect()
   let finished = try runProcess(command, options, target: "The shortcut \(shortcut.name)", timeout: runSeconds)
   // The shortcut was found before it ran, so an error means it stopped partway, after its actions may have acted.
   guard finished.status == 0 else {
@@ -76,7 +77,6 @@ private let run = Operation(
 
 let shortcutsKnowledge = AppKnowledge(
   bundleId: "com.apple.shortcuts", name: "Shortcuts", summary: "List and run shortcuts, which also reach Home scenes and other apps without scripting",
-  access: "Run your shortcuts, which may do anything their actions do",
   pitfalls: [
     "A shortcut does whatever its actions do, and Backstage cannot check its effect; read the state it was meant to change.",
     "A shortcut that asks a question or shows a result opens a dialog, which can come to the front.",

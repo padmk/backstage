@@ -219,6 +219,5 @@ private let update = Operation(
 
 let remindersKnowledge = AppKnowledge(
   bundleId: "com.apple.reminders", name: "Reminders", summary: "List, find, read, add, change and complete reminders",
-  access: "Read and change your reminders in every account, even while Reminders is closed",
   pitfalls: ["Operations work on the data directly, so the Reminders window may show a change a moment later."],
   operations: [listLists, list, read, add, update, complete])

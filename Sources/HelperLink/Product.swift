@@ -8,7 +8,7 @@ public enum Product {
   public static let appName = "Backstage"
   public static let commandName = appName.lowercased()
   // The release version, also the app's CFBundleShortVersionString (`make app` reads it from here).
-  public static let version = "0.6.2"
+  public static let version = "0.7.0"
   // Persisted: macOS ties the Accessibility, Screen Recording and other grants to this id. Changing it costs every
   // user those grants once.
   public static let bundleIdentifier = "app.foreverbeta.backstage"
@@ -33,15 +33,19 @@ public enum Product {
   public static let elementNumberBaseKey = "\(bundleIdentifier)/elementNumberBase"
   public static let sessionHandoffRevision = 2
 
+  // macOS 27.3 gives new Accessibility grants under System & App Protection Override, with other steps than before.
+  public static let accessibilityIsAnOverride = ProcessInfo.processInfo.isOperatingSystemAtLeast(.init(majorVersion: 27, minorVersion: 3, patchVersion: 0))
+
   // The pane of Privacy & Security in System Settings for one permission, such as Privacy_Accessibility.
   public static func privacyPaneURL(_ pane: String) -> String {
     "x-apple.systempreferences:com.apple.preference.security?\(pane)"
   }
 }
 
-// The tools run_actions takes as steps, in the order the tool list shows them, and how many it takes at once.
+// The tools that act on a window, the ones run_actions takes as steps, and how many steps it takes at once.
 public let actionToolNames = ["press", "set_value", "type_text", "select_text", "press_key", "scroll", "drag", "click_at"]
-public let maxSteps = 20
+public let planToolNames = actionToolNames + ["wait_for", "get_window_state", "read_text", "run_operation", "launch_app", "set_window", "close", "list_windows"]
+public let maxSteps = 30
 
 // The XDG base directories at their default places. The XDG_* variables are not read: the app also starts from
 // launchd, at login or from the Finder, without the shell's environment, and has to find the same files. A test
@@ -76,3 +80,9 @@ public func ensurePrivateDirectory(_ path: String) throws {
   try manager.createDirectory(atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
   chmod(path, 0o700)
 }
+
+// The apps with ready operations, as the tool list names them, so an agent can go straight to describe_app for one of
+// them. A test compares it with the app's catalog (Sources/App/apps/Catalog.swift).
+public let appsWithOperations = [
+  "Notes", "Reminders", "Calendar", "Contacts", "Mail", "Messages", "WhatsApp", "Finder", "Pages", "Numbers", "Music", "Photos", "Shortcuts", "System Settings",
+]

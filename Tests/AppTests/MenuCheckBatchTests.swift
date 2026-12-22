@@ -41,6 +41,21 @@ import Testing
     #expect(read(save).truncated)
   }
 
+  @Test func commandsEveryAppHasAreReadOnlyWhenAskedFor() {
+    let menus = FakeMenus()
+    let app = menus.app()
+    let reader = MenuReader(appName: "Example", copy: menus.copy)
+    func paths(everything: Bool) -> [String] {
+      menuCommands(bar: app.bar, topMenu: nil, everything: everything, reader: reader) { element in
+        ElementAttributes(values: [kAXTitleAttribute: menus.copy(element, kAXTitleAttribute)].compactMapValues { if case .value(let value) = $0 { value } else { nil } })
+      }.commands.map(\.joinedPath)
+    }
+    let own = paths(everything: false), all = paths(everything: true)
+    #expect(own.contains("Example > Settings > Share > Share Settings"))
+    #expect(!own.contains { $0.hasPrefix("Apple") || $0.contains("Services") })
+    #expect(all.contains("Apple > Lock Screen") && all.contains("Example > Services > Make Sticky"))
+  }
+
   @Test func unreadableShortcutMayHideAnotherMatch() throws {
     let menus = FakeMenus()
     let save = ElementAttributes(values: ["AXMenuItemCmdChar": "s" as NSString])
@@ -58,6 +73,6 @@ import Testing
     let noKey = ElementAttributes(values: [:], unreadable: ["AXMenuItemCmdModifiers": .failure])
     let other = MenuCommand(path: ["Other"], element: menus.element(), attributes: noKey)
     #expect(try resolveCommand([commands[0], other], params: ["shortcut": "cmd+s"]).joinedPath == "File > Save")
-    #expect(try resolveCommand(commands, params: ["command": "File > Save"]).joinedPath == "File > Save")
+    #expect(try resolveCommand(commands, params: ["menu": "File > Save"]).joinedPath == "File > Save")
   }
 }

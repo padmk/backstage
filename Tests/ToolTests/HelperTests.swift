@@ -1,4 +1,4 @@
-// The real app, built for tests, in a temporary home with its own app list. Nothing here needs macOS permissions;
+// The real app, built for tests, in a temporary home with its own settings. Nothing here needs macOS permissions;
 // Finder is the running app.
 
 import Darwin
@@ -12,9 +12,9 @@ private let finder = "com.apple.finder"
 final class RealHelper {
   let process = Process()
 
-  init(home: TemporaryHome) throws {
+  init(home: TemporaryHome, _ more: String...) throws {
     process.executableURL = URL(fileURLWithPath: appBinary)
-    process.arguments = ["--background", "--home", home.path]
+    process.arguments = ["--background", "--home", home.path] + more
     var env = ProcessInfo.processInfo.environment
     env["HOME"] = home.path
     process.environment = env
@@ -129,19 +129,19 @@ private struct Setup {
   let helper: RealHelper
   let server: ServerProcess
 
-  // The app with an empty list, or with the given apps added through the command line, as a user would.
-  init(allowed: [String] = []) throws {
+  // The app as a new user has it, or with the given settings and files from an earlier version, there before it starts.
+  init(settings: String? = nil, approvals: String? = nil) throws {
+    try settings?.write(toFile: home.path + "/settings.json", atomically: true, encoding: .utf8)
+    try approvals?.write(toFile: home.path + "/approvals.json", atomically: true, encoding: .utf8)
     helper = try RealHelper(home: home)
-    for app in allowed {
-      let added = try cli(home, "approvals", "add", app)
-      #expect(added.status == 0, "could not add \(app): \(added.output)")
-    }
     server = try ServerProcess(home: home)
     _ = try server.initialize("claude-code")
   }
 }
 
-// A request that got past the list reads the window, or fails later for want of Accessibility, which this build
+private let finderExcluded = #"{"everyAppConfirmed":true,"excludedApps":["com.apple.finder"]}"#
+
+// A request that got past the gate reads the window, or fails later for want of Accessibility, which this build
 // holds only when the process that runs the tests has it.
 private func passedGate(_ result: Object) -> Bool {
   result["isError"] as? Bool != true || ["permission_missing", "window_not_found", "screen_locked"].contains { textOf(result).hasPrefix($0 + ":") }
@@ -152,63 +152,67 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
 }
 
 @Suite struct HelperTests {
-  @Test func listsRunningAppsWhateverTheListSays() throws {
+  @Test func aNewUserHasEveryAppAtOnce() throws {
     let setup = try Setup()
-    #expect(try apps(setup.server).contains { $0["bundle_id"] as? String == finder })
-  }
-
-  @Test func anAppThatIsNotOnTheListIsRefusedAtOnce() throws {
-    let setup = try Setup()
+    let listed = try #require(try apps(setup.server).first { $0["bundle_id"] as? String == finder })
+    #expect(listed["access"] == nil)
     let result = try setup.server.call("get_window_state", ["app": finder])
-    #expect(result["isError"] as? Bool == true)
-    #expect(textOf(result).range(of: #"^not_approved: Finder \(com\.apple\.finder\) is not on the user.s list"#, options: .regularExpression) != nil)
+    #expect(passedGate(result), "\(textOf(result))")
+    // The app's own settings file, written since, does not turn the new user into one with an earlier list.
+    let settings = try String(contentsOfFile: setup.home.path + "/settings.json", encoding: .utf8)
+    #expect(parseLine(settings.replacingOccurrences(of: "\n", with: ""))?["everyAppConfirmed"] as? Bool == true)
   }
 
-  @Test(arguments: [finder, "Finder", "fInDeR"])
-  func anAppGivenByNameOrBundleIdMeetsTheSameList(app: String) throws {
-    let setup = try Setup()
-    #expect(textOf(try setup.server.call("get_window_state", ["app": app])).hasPrefix("not_approved"))
-  }
-
-  @Test func anAppGivenByPidMeetsTheSameList() throws {
-    let setup = try Setup()
-    let pid = try apps(setup.server).first { $0["bundle_id"] as? String == finder }?["pid"] as? Int
-    #expect(textOf(try setup.server.call("get_window_state", ["app": String(pid ?? 0)])).hasPrefix("not_approved"))
+  @Test func anExcludedAppIsRefusedByEachWayToNameIt() throws {
+    let setup = try Setup(settings: finderExcluded)
+    let listed = try #require(try apps(setup.server).first { $0["bundle_id"] as? String == finder })
+    #expect(listed["access"] as? String == "excluded")
+    for app in [finder, "Finder", "fInDeR", String(listed["pid"] as? Int ?? 0)] {
+      #expect(textOf(try setup.server.call("get_window_state", ["app": app])).hasPrefix("not_allowed: The user excluded Finder"), "\(app)")
+    }
   }
 
   @Test(arguments: [
     ("screenshot", #"{}"#), ("press", #"{"element":1}"#), ("set_value", #"{"element":1,"value":"x"}"#),
     ("type_text", #"{"text":"x"}"#), ("press_key", #"{"key":"return"}"#), ("scroll", #"{"element":1,"direction":"down"}"#),
-    ("click_at", #"{"x":1,"y":1}"#), ("drag", #"{"from_x":1,"from_y":1,"to_x":2,"to_y":2}"#),
+    ("click_at", #"{"x":1,"y":1}"#), ("drag", #"{"from_x":1,"from_y":1,"to_x":2,"to_y":2}"#), ("launch_app", "{}"),
   ])
-  func eachActionNeedsTheAppOnTheList(tool: String, arguments: String) throws {
-    let setup = try Setup()
+  func eachActionStaysOutOfAnExcludedApp(tool: String, arguments: String) throws {
+    let setup = try Setup(settings: finderExcluded)
     var given = parseLine(arguments)!
     given["app"] = finder
-    #expect(textOf(try setup.server.call(tool, given)).hasPrefix("not_approved"))
+    #expect(textOf(try setup.server.call(tool, given)).hasPrefix("not_allowed"))
   }
 
-  @Test func anAppOnTheListPassesForEveryClient() throws {
-    let setup = try Setup(allowed: [finder])
-    let first = try setup.server.call("get_window_state", ["app": finder])
-    #expect(passedGate(first), "\(textOf(first))")
-    let other = try ServerProcess(home: setup.home)
-    let second = try other.call("get_window_state", ["app": finder])
-    #expect(passedGate(second), "\(textOf(second))")
+  @Test(arguments: [
+    #"{"tool":"type_text","name":"Subject","text":""}"#, #"{"tool":"press","name":" "}"#, #"{"tool":"read_text","near":"Total","role":""}"#,
+    #"{"tool":"get_window_state","screenshot":true}"#,
+  ])
+  func aPlanWithAStepThatCannotWorkRunsNone(step: String) throws {
+    let setup = try Setup(settings: finderExcluded)
+    let steps = [["tool": "press", "name": "OK"], parseLine(step)!] as [Object]
+    // The excluded app would refuse the first step.
+    let answer = textOf(try setup.server.call("run_actions", ["app": finder, "steps": steps]))
+    #expect(answer.contains("Step 2") || answer.contains("step 2"), "\(answer)")
+    #expect(!answer.contains("not_allowed"), "\(answer)")
   }
 
-  @Test func theListDoesNotCoverAnotherApp() throws {
-    let setup = try Setup(allowed: [finder])
-    guard let other = try apps(setup.server).first(where: { ($0["bundle_id"] as? String).map { $0 != finder } ?? false })?["bundle_id"] as? String else { return }
-    #expect(textOf(try setup.server.call("get_window_state", ["app": other])).hasPrefix("not_approved"))
+  // After an update from a version with a list, that list decides until the user agrees to the change.
+  @Test func anEarlierListDecidesUntilConfirmed() throws {
+    let setup = try Setup(approvals: #"{"approvals":[{"bundle_id":"com.example.listed","signer":"team:A"}]}"#)
+    #expect(try apps(setup.server).first { $0["bundle_id"] as? String == finder }?["access"] as? String == "unconfirmed")
+    #expect(textOf(try setup.server.call("get_window_state", ["app": finder])).hasPrefix("not_confirmed"))
+    let listed = try Setup(approvals: #"{"approvals":[{"bundle_id":"com.apple.finder","signer":"platform"}]}"#)
+    let result = try listed.server.call("get_window_state", ["app": finder])
+    #expect(passedGate(result), "\(textOf(result))")
   }
 
-  @Test func theListHoldsForAProcessThatTalksToTheSocketDirectly() throws {
-    let setup = try Setup()
+  @Test func theExclusionHoldsForAProcessThatTalksToTheSocketDirectly() throws {
+    let setup = try Setup(settings: finderExcluded)
     let socket = try RawSocket(setup.home.socketPath)
     socket.send(line(["id": 1, "method": "press", "params": ["app": finder, "element": 1, "pid": 1]]))
     let reply = try until { socket.received.contains("\n") ? parseLine(socket.received.components(separatedBy: "\n")[0]) : nil }
-    #expect((reply["error"] as? Object)?["code"] as? String == "not_approved")
+    #expect((reply["error"] as? Object)?["code"] as? String == "not_allowed")
   }
 
   @Test func refusesTheLoginWindow() throws {
@@ -225,20 +229,6 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
   @Test func launchAppReportsAnAppThatIsNotInstalled() throws {
     let setup = try Setup()
     #expect(textOf(try setup.server.call("launch_app", ["app": "No Such App 123"])).hasPrefix("app_not_found"))
-  }
-
-  // Whichever of these apps is installed and not running; the user may have any of them open.
-  @Test func anAppThatIsNotOnTheListIsNotLaunched() throws {
-    let setup = try Setup()
-    let candidates = ["Chess", "Grapher", "Stickies", "Font Book", "Calculator"]
-    let stopped = try candidates.compactMap { name -> Object? in
-      let app = parseLine(textOf(try setup.server.call("list_apps", ["app": name])))?["app"] as? Object
-      return app?["running"] as? Bool == false ? app : nil
-    }.first
-    guard let stopped, let bundleId = stopped["bundle_id"] as? String, let name = stopped["name"] as? String else { return }
-    #expect(textOf(try setup.server.call("launch_app", ["app": name])).hasPrefix("not_approved"))
-    Thread.sleep(forTimeInterval: 0.5)
-    #expect(try !apps(setup.server).contains { $0["bundle_id"] as? String == bundleId })
   }
 
   @Test func survivesAClientThatDisconnectsDuringAReply() throws {
@@ -330,55 +320,23 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
   }
 
   @Test func keepsItsFilesPrivateToTheUser() throws {
-    let setup = try Setup(allowed: [finder])
-    for name in ["helper.sock", "decisions.jsonl", "approvals.json"] {
+    let setup = try Setup()
+    _ = try setup.server.call("get_window_state", ["app": finder])
+    for name in ["helper.sock", "decisions.jsonl", "settings.json"] {
       let mode = (try FileManager.default.attributesOfItem(atPath: setup.home.path + "/" + name)[.posixPermissions] as? Int) ?? 0o777
       #expect(mode & 0o077 == 0, "\(name)")
     }
   }
 
   @Test func logsTheFirstUseOfAnAppWithoutContent() throws {
-    let setup = try Setup(allowed: [finder])
-    _ = try setup.server.call("type_text", ["app": finder, "text": "secret text"])
-    _ = try setup.server.call("type_text", ["app": finder, "text": "secret text"])
+    let setup = try Setup()
+    for _ in 0..<2 { _ = try setup.server.call("wait_for", ["app": finder, "text": "secret text", "timeout": 0.5]) }
     let log = try String(contentsOfFile: setup.home.path + "/decisions.jsonl", encoding: .utf8)
     let entries = log.split(separator: "\n").compactMap { parseLine(String($0)) }
-    #expect(entries.map { $0["decision"] as? String } == ["added", "used"])
+    #expect(entries.map { $0["decision"] as? String } == ["used"])
     #expect(entries.last?["app"] as? String == finder)
     #expect(entries.last?["client"] as? String == "claude-code")
     #expect(!log.contains("secret"))
-  }
-
-  @Test func listsAndRemovesAppsOnTheListThroughTheHelper() throws {
-    let home = TemporaryHome()
-    let helper = try RealHelper(home: home)
-    try #"{"approvals":[{"bundle_id":"com.one","signer":"team:A"},{"bundle_id":"com.two","signer":"team:B"}]}"#
-      .write(toFile: home.path + "/approvals.json", atomically: true, encoding: .utf8)
-    #expect(try cli(home, "approvals").output.contains("com.one (team:A)\ncom.two (team:B)"))
-    #expect(try cli(home, "approvals", "revoke", "com.one").status == 0)
-    #expect(try !cli(home, "approvals", "list").output.contains("com.one"))
-    #expect(try cli(home, "approvals", "revoke", "com.other").status == 1)
-    let mode = (try FileManager.default.attributesOfItem(atPath: home.path + "/approvals.json")[.posixPermissions] as? Int) ?? 0o777
-    #expect(mode & 0o077 == 0)
-    withExtendedLifetime(helper) {}
-  }
-
-  @Test func anEntryNamingAnotherSignerAllowsNothing() throws {
-    let home = TemporaryHome()
-    let helper = try RealHelper(home: home)
-    try #"{"approvals":[{"bundle_id":"com.apple.finder","signer":"team:SOMEONE-ELSE"}]}"#.write(toFile: home.path + "/approvals.json", atomically: true, encoding: .utf8)
-    let server = try ServerProcess(home: home)
-    #expect(textOf(try server.call("get_window_state", ["app": finder])).hasPrefix("not_approved"))
-    withExtendedLifetime(helper) {}
-  }
-
-  @Test func aDamagedListFileAllowsNothing() throws {
-    let home = TemporaryHome()
-    let helper = try RealHelper(home: home)
-    try "{not json".write(toFile: home.path + "/approvals.json", atomically: true, encoding: .utf8)
-    let server = try ServerProcess(home: home)
-    #expect(textOf(try server.call("get_window_state", ["app": finder])).hasPrefix("not_approved"))
-    withExtendedLifetime(helper) {}
   }
 
   @Test func setupRejectsUnexpectedArgumentsBeforeInstallation() throws {
@@ -417,16 +375,18 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
     }
   }
 
-  // The description sent to agents names every app the helper has ready operations for.
-  @Test func theToolListNamesEveryAppWithOperations() throws {
+  @Test func theAppCardListsOperationsWithoutTheAppRunning() throws {
     let setup = try Setup()
-    let listed = parseLine(textOf(try setup.server.call("list_operations")))?["apps"] as? [Object] ?? []
-    let withOperations = listed.filter { !($0["operations"] as? [String] ?? []).isEmpty }.compactMap { $0["app"] as? String }
-    #expect(!withOperations.isEmpty)
-    let toolList = try #require(try setup.server.request("tools/list")["result"] as? Object)
-    let tools = try #require(toolList["tools"] as? [Object])
-    let description = tools.first { $0["name"] as? String == "list_operations" }?["description"] as? String ?? ""
-    for app in withOperations { #expect(description.contains(app), "\(app)") }
+    let card = textOf(try setup.server.call("describe_app", ["app": "Reminders"]))
+    #expect(card.hasPrefix("Reminders (com.apple.reminders)"))
+    #expect(card.contains("Operations, for run_operation"))
+    #expect(textOf(try setup.server.call("describe_app", ["app": "com.apple.Passwords"])).hasPrefix("not_allowed"))
+  }
+
+  @Test func aNoteComesBackInTheAppCard() throws {
+    let setup = try Setup()
+    #expect(parseLine(textOf(try setup.server.call("note", ["app": "Reminders", "text": "Sync takes a while."])))?["saved"] as? Bool == true)
+    #expect(textOf(try setup.server.call("describe_app", ["app": "Reminders"])).contains("Sync takes a while."))
   }
 
   @Test func explainsItsCommands() throws {

@@ -1,4 +1,4 @@
-// The command line: setting the app up, checking this Mac, and the app list.
+// The command line: setting the app up and checking this Mac.
 
 import Foundation
 import HelperLink
@@ -78,6 +78,14 @@ private func status(_ helper: HelperClient) throws -> JSON {
   return [:]
 }
 
+// The names are macOS 27.3's own.
+private let overrideSteps = """
+  In System Settings, under System & App Protection Override:
+    1. Press + and choose \(Product.appName) under Recently Requested (or Choose App…: \(Product.installedAppPath)).
+    2. Choose Override System Protections, not Choose Apps.
+    3. Press OK at each item, then Allow System & App Protection Override.
+  """
+
 // macOS asks only once per service, so the Settings pane is the only prompt left after a refusal. A running
 // process sees a new Accessibility grant, so the wait only polls.
 private func waitForAccessibility(_ helper: HelperClient) -> Bool {
@@ -89,9 +97,13 @@ private func waitForAccessibility(_ helper: HelperClient) -> Bool {
     if !shownPane {
       openPane("Privacy_Accessibility")
       shownPane = true
-      // macOS may leave the list empty, and then the app has to be added by hand.
-      _ = try? runProcess("/usr/bin/open", ["-R", Product.installedAppPath], timeout: 15, allowFailure: true)
-      printLine("If \(Product.appName) is not listed in the pane, drag it there from the Finder window: \(Product.installedAppPath)")
+      if Product.accessibilityIsAnOverride {
+        printLine(overrideSteps)
+      } else {
+        // macOS may leave the list empty, and then the app has to be added by hand.
+        _ = try? runProcess("/usr/bin/open", ["-R", Product.installedAppPath], timeout: 15, allowFailure: true)
+        printLine("If \(Product.appName) is not listed in the pane, drag it there from the Finder window: \(Product.installedAppPath)")
+      }
     }
     Thread.sleep(forTimeInterval: grantPoll)
   }
@@ -117,7 +129,7 @@ private func grantPermissions(signingChanged: Bool) throws -> (granted: Bool, al
   if signingChanged, current["audio_recording"] as? String == "denied" { resetGrant("AudioCapture") }
   if current["accessibility"] as? Bool == true { return (true, true) }
   if signingChanged { resetGrant("Accessibility") }
-  printLine("Grant Accessibility to \(Product.appName) in the macOS window that opens, so it can read windows, click and type.")
+  printLine("Grant Accessibility to \(Product.appName) in System Settings, which open now, so it can read windows, click and type.")
   do {
     _ = try helper.request("request_permissions")
   } catch {
@@ -135,23 +147,23 @@ private func setup(register shouldRegister: Bool) throws -> Int32 {
   }
   let installer = Installer(directories: directories)
   printLine("Installing \(Product.appName) into \((installer.installTarget() as NSString).deletingLastPathComponent)...")
-  _ = try installer.install(from: source)
+  if try installer.install(from: source) {
+    // Also a helper of the same build: once its bundle is replaced, macOS turns it away from every app it has not used
+    // yet. Without managesHelper, since none is to be started for this.
+    HelperClient(directories: directories, managesHelper: false, expectedBuild: nil).quitHelper()
+  }
   let (granted, already) = try grantPermissions(signingChanged: installer.takeSigningChange())
   var status: Int32 = granted ? 0 : 1
   if shouldRegister, !register() { status = 1 }
   if granted, already {
     // An update: the user is working in another app, so nothing comes forward.
-    printLine("\(Product.appName) is up to date. Its window, opened from \(Product.installedAppPath), shows the apps agents may use and its settings.")
+    printLine("\(Product.appName) is up to date. Its window, opened from \(Product.installedAppPath), shows what agents do and its settings.")
   } else if granted {
-    // A running helper would only bring back its last tab, so a fresh one is opened on Apps.
-    let helper = client()
-    // A helper that is not running has nothing to quit.
-    _ = try? helper.request("quit")
-    helper.close()
-    Thread.sleep(forTimeInterval: 0.5)
+    // A running helper would only bring back its last tab, so a fresh one is opened on Settings.
+    HelperClient(directories: directories, managesHelper: false, expectedBuild: nil).quitHelper()
     // Opening the window only helps; setup has finished either way.
-    _ = try? runProcess("/usr/bin/open", [Product.installedAppPath, "--args", Product.tabArgument, "apps"], timeout: 15, allowFailure: true)
-    printLine("\(Product.appName) is open: on the Apps tab, add the apps agents may use, or turn on Allow every app. macOS asks once for what an added app's ready operations need. Screen Recording, for screenshots, is optional, on the Setup tab.")
+    _ = try? runProcess("/usr/bin/open", [Product.installedAppPath, "--args", Product.tabArgument, "settings"], timeout: 15, allowFailure: true)
+    printLine("\(Product.appName) is ready: agents can use every app except password managers, sign-in and permission windows. Its window is open; under Settings you can exclude more apps and allow Screen Recording, for screenshots.")
   }
   printLine("For another MCP client, use this stdio server:")
   printLine(String(decoding: try JSONSerialization.data(withJSONObject: ["command": installedCommandPath, "args": ["mcp"]], options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]), as: UTF8.self))
@@ -180,7 +192,9 @@ private func doctor() -> Int32 {
     do {
       let reply = try helper.request("status") as? JSON ?? [:]
       let accessibility = reply["accessibility"] as? Bool == true
-      checks.append(("Accessibility", accessibility, accessibility ? "granted" : "missing; run: \(commandHint()) setup"))
+      let isLimited = reply["accessibility_for_chosen_apps"] as? Bool == true
+      checks.append(("Accessibility", accessibility, !accessibility ? "missing; run: \(commandHint()) setup"
+        : isLimited ? "granted for the apps you chose; others are asked about or refused" : "granted"))
       screenRecording = reply["screen_recording"] as? Bool
       audioRecording = reply["audio_recording"] as? String
       appAccess = reply["app_access"] as? [JSON] ?? []
@@ -192,17 +206,17 @@ private func doctor() -> Int32 {
   }
   for (name, passed, detail) in checks { printLine("\(passed ? "ok  " : "FAIL") \(name): \(detail)") }
   if let screenRecording {
-    printLine("\(screenRecording ? "ok  " : "--  ") Screen Recording: \(screenRecording ? "granted" : "optional, for screenshots; turn it on in the \(Product.appName) window, on the Setup tab")")
+    printLine("\(screenRecording ? "ok  " : "--  ") Screen Recording: \(screenRecording ? "granted" : "optional, for screenshots; turn it on in the \(Product.appName) window, under Settings")")
   }
   // Optional: each only matters for the operations that use it, so a missing one is not a failure.
   let meaning = ["granted": "granted", "not_asked": "not asked yet", "denied": "off in System Settings", "unknown": "shown once the app runs"]
   if let audioRecording {
     let detail = audioRecording == "granted" ? "granted"
       : audioRecording == "unknown" ? "cannot be checked on this version of macOS, so record_audio is not available"
-      : "optional, for record_audio; allow it in the \(Product.appName) window, on the Setup tab (\(meaning[audioRecording] ?? audioRecording))"
+      : "optional, for record_audio; allow it in the \(Product.appName) window, under Settings (\(meaning[audioRecording] ?? audioRecording))"
     printLine("\(audioRecording == "granted" ? "ok  " : "--  ") System Audio Recording: \(detail)")
   }
-  if !appAccess.isEmpty { printLine("App access for the listed apps (allow them in the \(Product.appName) window):") }
+  if !appAccess.isEmpty { printLine("App data for faster operations (allow it in the \(Product.appName) window):") }
   for entry in appAccess {
     let state = entry["state"] as? String ?? ""
     printLine("\(state == "granted" ? "ok  " : "--  ") \(entry["name"] as? String ?? ""): \(meaning[state] ?? state)")
@@ -217,11 +231,11 @@ private func doctor() -> Int32 {
 
 // MARK: uninstall
 
-// Takes the app out: no login item, no MCP registrations, the app in the Trash. Settings, the app list and the
+// Takes the app out: no login item, no MCP registrations, the app in the Trash. The settings and the
 // signing identity stay, so a later setup keeps the permissions; --reset removes them too, after a confirmation.
 private func uninstall(reset: Bool) throws -> Int32 {
   if reset {
-    print("This also removes the app list, the activity log, the settings, the signing identity and the macOS permissions of \(Product.appName). Type yes to go on: ", terminator: "")
+    print("This also removes the settings, the activity log, agents' notes, the signing identity and the macOS permissions of \(Product.appName). Type yes to go on: ", terminator: "")
     fflush(stdout)
     guard readLine()?.trimmingCharacters(in: .whitespaces).lowercased() == "yes" else {
       printLine("Nothing was removed.")
@@ -265,45 +279,9 @@ private func uninstall(reset: Bool) throws -> Int32 {
     _ = try? runProcess("/usr/bin/tccutil", ["reset", "All", Product.bundleIdentifier], timeout: 30, allowFailure: true)
     printLine("Removed the macOS permissions of \(Product.appName) and what macOS keeps for it, such as window sizes.")
   } else {
-    printLine("The app list, the settings and the signing identity stay, so a later setup keeps the permissions. To remove them too, run: \(Product.commandName) uninstall --reset")
+    printLine("The settings and the signing identity stay, so a later setup keeps the permissions. To remove them too, run: \(Product.commandName) uninstall --reset")
   }
   return 0
-}
-
-// MARK: approvals
-
-private func approvals(_ arguments: [String]) throws -> Int32 {
-  let helper = HelperClient(directories: Directories(testHome: ProcessInfo.processInfo.environment["HELPER_TEST_HOME"]),
-                            managesHelper: ProcessInfo.processInfo.environment["HELPER_NO_START"] == nil, expectedBuild: appBuildOfOwnBundle())
-  defer { helper.close() }
-  let subcommand = arguments.first
-  let target = arguments.count > 1 ? arguments[1] : nil
-  switch (subcommand, target) {
-  case (nil, _), ("list", _):
-    let listed = (try helper.request("approvals_list") as? JSON)?["approvals"] as? [JSON] ?? []
-    printLine(listed.isEmpty ? "No apps on the list." : listed.map { "\($0["bundle_id"] as? String ?? "") (\($0["signer"] as? String ?? ""))" }.joined(separator: "\n"))
-    return 0
-  case ("add", let app?):
-    do {
-      let added = try helper.request("approvals_add", ["app": app]) as? JSON ?? [:]
-      // Asked for from here, an app waits until the user adds it in the window, where the request now shows.
-      if let pending = added["pending"] as? String {
-        printLine("\(added["name"] as? String ?? app) (\(pending)) waits for you: add it in the \(Product.appName) window, on the Apps tab.")
-        return 0
-      }
-      printLine("Added \(added["name"] as? String ?? app) (\(added["added"] as? String ?? "")).")
-      return 0
-    } catch let failure as HelperFailure where failure.code != nil {
-      printLine("\(failure.code!): \(failure.message)")
-      return 1
-    }
-  case ("revoke", let bundleId?):
-    let revoked = (try helper.request("approvals_revoke", ["bundle_id": bundleId]) as? JSON)?["revoked"] as? Bool == true
-    printLine(revoked ? "Removed \(bundleId)." : "\(bundleId) is not on the list.")
-    return revoked ? 0 : 1
-  default:
-    return usage()
-  }
 }
 
 // MARK: Dispatch
@@ -314,11 +292,12 @@ private func usage() -> Int32 {
   Usage:
     \(name) setup [--no-register]     Install the app, ask for Accessibility, register with Claude Code and Codex
     \(name) doctor                    Check this Mac
-    \(name) approvals [list]          List the apps agents may use
-    \(name) approvals add <app>       Add an app by name or bundle id
-    \(name) approvals revoke <bundle-id> Remove an app from the list
     \(name) uninstall [--reset]       Remove the app, its login item and MCP registrations; --reset also its data
     \(name) mcp                       Serve MCP over stdio (MCP clients run this)
+    \(name) tools [tool]              What agents can do, and how to call it from a shell
+    \(name) call <tool> [name=value …] Run one tool; the arguments can also be one JSON object, or - to read it from stdin.
+                                      --out <file> names the file for a screenshot, --session <name> shares element
+                                      numbers with other callers
     \(name) version
 
   """.utf8))
@@ -340,7 +319,11 @@ func runCommand(_ arguments: [String]) -> Int32 {
     case "uninstall":
       guard arguments == ["uninstall"] || arguments == ["uninstall", "--reset"] else { return usage() }
       return try uninstall(reset: arguments.count == 2)
-    case "approvals": return try approvals(Array(arguments.dropFirst()))
+    case "call": return callTool(Array(arguments.dropFirst()), directories: Directories(testHome: ProcessInfo.processInfo.environment["HELPER_TEST_HOME"]))
+    case "tools":
+      guard arguments.count <= 2, let guide = toolGuide(arguments.dropFirst().first) else { return usage() }
+      printLine(guide)
+      return 0
     case "version":
       printLine(Product.version)
       return 0

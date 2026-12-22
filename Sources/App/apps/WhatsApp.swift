@@ -1,5 +1,5 @@
 // WhatsApp through its own database on this Mac, read-only, so reading a chat needs no window, no scrolling
-// and no running app. macOS guards the files as another app's data: the WhatsApp grant on the Setup tab.
+// and no running app. macOS guards the files as another app's data: the WhatsApp grant under Settings.
 // The database format is WhatsApp's own and not documented; a format this code does not know fails with
 // unsupported_format instead of guessing, and the window still works then.
 
@@ -235,7 +235,6 @@ private let saveMedia = Operation(
 
 let whatsAppKnowledge = AppKnowledge(
   bundleId: whatsAppBundleId, name: "WhatsApp", summary: "Read chats and messages from WhatsApp's data on this Mac, without its window",
-  access: "Read your chats",
   hints: [
     "In the window, each message is a static text whose label holds its text, time and sender; read_text gives a long one whole.",
   ],

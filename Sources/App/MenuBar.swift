@@ -1,10 +1,7 @@
-// The menu bar item, off by default: Backstage's state, the agents connected now, the approved apps, and a way
-// to open the window. Opening the menu never brings the app forward; only Open Backstage does.
+// The menu bar item, off by default: what agents are doing now, or that Backstage is ready, and a way to open the window. Opening the menu never brings the app forward; only Open Backstage does.
 
 import AppKit
-
-private let menuAppLimit = 10
-private let menuIconSize: CGFloat = 16
+import HelperLink
 
 @MainActor final class MenuBarItem: NSObject, NSMenuDelegate {
   static let shared = MenuBarItem()
@@ -42,38 +39,13 @@ private let menuIconSize: CGFloat = 16
 
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
-    var missing: [String] = []
-    if !AXIsProcessTrusted() { missing.append(ControlTexts.accessibility) }
-    let status = missing.isEmpty ? ControlTexts.ready : ControlTexts.needs(missing.joined(separator: " and "))
-    menu.addItem(entry(status, symbol: missing.isEmpty ? "checkmark.circle" : "exclamationmark.triangle",
-                       action: missing.isEmpty ? nil : #selector(openSetup)))
-    let clients = connectedClients()
-    menu.addItem(entry(clients.isEmpty ? ControlTexts.noAgents : ControlTexts.connected(clients), symbol: "person.2", action: nil))
-
-    menu.addItem(.separator())
-    if Preferences.allowsEveryApp {
-      menu.addItem(entry(ControlTexts.everything, symbol: "square.grid.2x2", action: #selector(openApps)))
-    } else {
-      addSelectedApps(to: menu)
-    }
+    let now = Headline(accessibility: AXIsProcessTrusted(), needsConfirmation: !OpenAccess.isConfirmed(in: Configuration.directories),
+                       use: LiveActivity.current, clients: connectedClients())
+    menu.addItem(entry(now.title, symbol: now.needsAccessibility ? "exclamationmark.triangle" : now.working ? "cursorarrow.motionlines" : "checkmark.circle",
+                       action: now.needsAccessibility ? #selector(openSettings) : nil))
+    if let detail = now.detail { menu.addItem(entry(detail, symbol: nil, action: nil)) }
     menu.addItem(.separator())
     menu.addItem(entry(ControlTexts.openBackstage, symbol: nil, action: #selector(openWindow)))
-  }
-
-  private func addSelectedApps(to menu: NSMenu) {
-    menu.addItem(.sectionHeader(title: ControlTexts.appsHeading))
-    let apps = approvedApps()
-    for row in apps.prefix(menuAppLimit) {
-      let app = entry(row.name, symbol: nil, action: #selector(openApps))
-      if let icon = appIcon(path: nil, bundleIdentifier: row.bundleId)?.copy() as? NSImage {
-        icon.size = NSSize(width: menuIconSize, height: menuIconSize)
-        app.image = icon
-      }
-      menu.addItem(app)
-    }
-    if apps.isEmpty { menu.addItem(entry(ControlTexts.noApps, symbol: nil, action: nil)) }
-    if apps.count > menuAppLimit { menu.addItem(entry(ControlTexts.andMore(apps.count - menuAppLimit), symbol: nil, action: #selector(openApps))) }
-
   }
 
   private func entry(_ title: String, symbol: String?, action: Selector?) -> NSMenuItem {
@@ -84,7 +56,6 @@ private let menuIconSize: CGFloat = 16
     return item
   }
 
-  @objc private func openSetup() { showControlWindow(tab: .setup) }
-  @objc private func openApps() { showControlWindow(tab: .apps) }
+  @objc private func openSettings() { showControlWindow(tab: .settings) }
   @objc private func openWindow() { showControlWindow() }
 }

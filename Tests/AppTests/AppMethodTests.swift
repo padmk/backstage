@@ -17,6 +17,12 @@ import Testing
 
   @Test func readsDoNotWaitForTheUser() {
     let reads = AppMethod.allCases.filter { !$0.waitsForUser }.map(\.rawValue)
-    #expect(Set(reads) == ["get_window_state", "screenshot", "read_text", "list_menu_commands"])
+    #expect(Set(reads) == ["get_window_state", "screenshot", "read_text"])
+  }
+}
+
+@Suite struct CatalogTests {
+  @Test func theToolListNamesEveryAppWithOperations() {
+    #expect(Set(appsWithOperations) == Set(appCatalog.filter { !$0.operations.isEmpty }.map(\.name)))
   }
 }

@@ -17,11 +17,11 @@ make bench     # BENCH=1: latency against the installed app
 make clean     # remove build/ and .build/
 ```
 
-`swift test` runs two test targets: `Tests/ToolTests`, the protocol tests against a fake helper and the app tests against a bare build of the app in a temporary home, and `Tests/AppTests`, which tests the app's pure functions through `@testable import App`. It needs Xcode, but no macOS permission. The live test and the benchmark need the app installed with Accessibility (`make install`) and the fixture app on the app list. The fixture is `Tests/Fixtures/target`, a small app named "Test Fixture" (bundle id `app.foreverbeta.backstage.fixture`) that logs what happened to it as JSON lines, so the live test checks the effect instead of the reply. It is signed with this Mac's Backstage certificate, so the list keeps it across builds; the first live run asks you to add it in the Backstage window. Benchmark results are in [bench/README.md](../bench/README.md).
+`swift test` runs two test targets: `Tests/ToolTests`, the protocol tests against a fake helper and the app tests against a bare build of the app in a temporary home, and `Tests/AppTests`, which tests the app's pure functions through `@testable import App`. It needs Xcode, but no macOS permission. The live test and the benchmark need the app installed with Accessibility (`make install`). The fixture is `Tests/Fixtures/target`, a small app named "Test Fixture" (bundle id `app.foreverbeta.backstage.fixture`) that logs what happened to it as JSON lines, so the live test checks the effect instead of the reply. Benchmark results are in [bench/README.md](../bench/README.md).
 
 Clients run the command inside the installed app, so changes in the checkout reach them only after `make install`. Running sessions then move to the new command on their next request ([Builds and updates](architecture.md#builds-and-updates)).
 
-The window renderer writes all three views at 2x offscreen. To reproduce the documentation with sample apps and activity, create an output directory, run `swift build`, then run `"$(swift build --show-bin-path)/Backstage" --render-window <output-folder> --sample light`. Use `--sample dark` for the dark appearance. Both use a fixed model, so they read no personal list or activity. The output files are `window-apps.png`, `window-setup.png` and `window-activity.png`. For a private diagnostic picture with live settings, omit `--sample`. A bare build accepts `--home <folder>` for isolated files.
+The window renderer writes both tabs at 2x offscreen. To reproduce the documentation with sample apps and activity, create an output directory, run `swift build`, then run `"$(swift build --show-bin-path)/Backstage" --render-window <output-folder> --sample light`. Use `--sample dark` for the dark appearance. Both use a fixed model, so they read no personal activity. The output files are `window-activity.png` and `window-settings.png`. For a private diagnostic picture with live settings, omit `--sample`. A bare build accepts `--home <folder>` for isolated files.
 
 `backstage version` prints `Product.version` from `Sources/HelperLink/Product.swift`, which `make app` also writes into the bundle's `Info.plist`; the Homebrew formula's test checks it.
 
@@ -46,8 +46,8 @@ The app writes failures no request hears about, such as a write to the activity 
 
 | Variable | Read by | Effect |
 |---|---|---|
-| `HELPER_TEST_HOME` | `backstage mcp`, `backstage approvals`, `backstage uninstall` | Use this folder for the socket, the app list, the settings and the log instead of the XDG directories; `uninstall` then removes nothing. Tests only; a bare app build is started with `--home` to match |
-| `HELPER_NO_START` | `backstage mcp`, `backstage approvals` | Never start the helper; fail when nothing listens on the socket. Tests only |
+| `HELPER_TEST_HOME` | `backstage mcp`, `backstage call`, `backstage uninstall` | Use this folder for the socket, the settings and the log instead of the XDG directories; `uninstall` then removes nothing. Tests only; a bare app build is started with `--home` to match |
+| `HELPER_NO_START` | `backstage mcp`, `backstage call` | Never start the helper; fail when nothing listens on the socket. Tests only |
 | `HELPER_TEST_INSTALLED_APP` | the command, only with `HELPER_TEST_HOME` | The bundle the command treats as the installed app, for tests of builds and handoffs |
 | `HELPER_TEST_SSH` | the command, only with `HELPER_TEST_HOME` | The program run in place of `/usr/bin/ssh` for `computer`, for tests of calls to another Mac |
 | `HELPER_TEST_EXEC_DELAY` | the command, only with `HELPER_TEST_HOME` | Seconds a handoff waits at most right before its exec, holding the lock a stop takes, after writing `exec-hold` in the test home, for tests of a stop at that moment; removing `exec-hold` ends the wait |
@@ -90,8 +90,10 @@ The tag starts `.github/workflows/release.yml`. It builds the app and runs the t
 | `Sources/HelperLink/Product.swift` | The product's name, version, bundle id, install locations, handoff revision and directories; the steps `run_actions` takes |
 | `Sources/HelperLink/BuildIdentity.swift`, `Framing.swift` | The build identity (the linker's UUID); line-delimited JSON for the socket and stdio |
 | `Sources/HelperLink/PipeReader.swift`, `SharedJSON.swift` | Reading a child's output to its end; JSON handed to another thread |
-| `Sources/HelperLink/ComputerName.swift` | Which names `computer` takes, checked by the command and the app alike |
-| `Sources/Tool/ToolMain.swift`, `Commands.swift` | The command's entry; `setup`, `doctor`, `approvals`, `uninstall`, `version` |
+| `Sources/HelperLink/OpenAccess.swift` | Whether someone who kept an app list has agreed that agents may use every app |
+| `Sources/HelperLink/ComputerName.swift` | Which names `computer` takes, checked before ssh runs |
+| `Sources/Tool/ToolMain.swift`, `Commands.swift` | The command's entry; `setup`, `doctor`, `uninstall`, `version` |
+| `Sources/Tool/CallCommand.swift` | `call` and `tools`: one tool from a shell, and the session its callers share |
 | `Sources/Tool/Install.swift` | Installing and signing the app for this Mac |
 | `Sources/Tool/MCPServer.swift`, `Tools.swift` | MCP over stdio, the tool definitions and their argument checks |
 | `Sources/Tool/ServerLifecycle.swift` | The phase of the `backstage mcp` process (starting, serving, handing off, stopping) and its one transition function |
@@ -102,30 +104,32 @@ The tag starts `.github/workflows/release.yml`. It builds the app and runs the t
 | `Sources/App/HelperMain.swift`, `Server.swift` | The app's start, the Unix socket, connections and sessions |
 | `Sources/App/Requests.swift` | The request router |
 | `Sources/App/Common.swift` | Types and small helpers the app's modules share |
-| `Sources/App/Approvals.swift`, `ApprovalRequests.swift` | The app list and the check every request passes; apps asked for over the socket, waiting for the user |
-| `Sources/App/Computers.swift` | The other Macs agents may reach with `computer`, and those asked for, waiting for the user |
+| `Sources/App/Access.swift` | Which apps agents may use, checked by every request |
+| `Sources/App/AgentSession.swift`, `ActivityLog.swift`, `AppNotes.swift` | What the app keeps for a session; the activity log and who is working where now; the notes agents leave |
 | `Sources/App/SystemPermissions.swift` | Screen Recording and System Audio Recording, asked for only from the window |
 | `Sources/App/Apps.swift` | Finding apps, starting them in the background and handing them files |
 | `Sources/App/ProcessIdentity.swift` | Kernel process start times and checking that a resolved process is still the same one |
 | `Sources/App/Accessibility.swift`, `Tree.swift` | Reading apps and numbering elements; rendering windows as lines |
+| `Sources/App/Targets.swift` | Finding a control by what it says, and waiting for it |
+| `Sources/App/AppCard.swift` | `describe_app` and `note` |
 | `Sources/App/Actions.swift`, `TextSelection.swift` | Acting on windows; reading and selecting text by what it says |
 | `Sources/App/Observation.swift`, `Sequences.swift` | Change reports after actions, the per-app lock, and `run_actions` |
 | `Sources/App/Input.swift`, `BackgroundEvents.swift`, `Capture.swift` | Key and pointer events, background delivery through private calls, screenshots |
 | `Sources/App/Effects.swift` | The gate every effect of a request passes: its cancel and deadline checked right before the effect, and `outcome_unknown` for a stop after one began |
-| `Sources/App/Presence.swift`, `PointerActivity.swift`, `LockedWindows.swift` | The user working in the target app, from the system's input times and the app each click, scroll and drag went to; the locked screen and Windows while locked |
-| `Sources/App/WindowManagement.swift` | `list_windows`, `set_window`, `set_app_state`, `close`: displays, frames, layouts |
+| `Sources/App/Presence.swift`, `PointerActivity.swift`, `UsersView.swift`, `LockedWindows.swift`, `LockedText.swift` | The user working in the target app, from the system's input times and the app each click, scroll and drag went to; keeping their windows on top; the locked screen, and working in windows from their pictures while it is |
+| `Sources/App/WindowManagement.swift` | `list_windows`, `set_window`, `close`: displays, frames, layouts |
 | `Sources/App/TextRecognition.swift` | The text recognized in a screenshot with Vision, in reading order |
-| `Sources/App/MenuCommands.swift`, `MenuSafety.swift` | Menu commands with their shortcuts; the Apple, Services and Share menus refused, with the points and keys checked against them |
+| `Sources/App/MenuCommands.swift`, `MenuOpeners.swift` | Menu commands with their shortcuts; the actions refused because they would open a menu over the user's work |
 | `Sources/App/WaitFor.swift` | `wait_for` |
 | `Sources/App/AudioRecording.swift` | `record_audio`: a muted Core Audio tap of an app and its helper processes |
 | `Sources/App/MenuBar.swift`, `LaunchAtLogin.swift`, `Preferences.swift` | The menu bar item, starting at login, and the settings in `settings.json` |
 | `Sources/App/window/`, `Theme.swift` | The Backstage window: one file per tab, the waiting section, the drag panel for Full Disk Access, its model, texts and look, and drawing the tabs into the pictures of the documentation (`WindowRendering.swift`) |
-| `Sources/App/apps/Catalog.swift` | The catalog of app knowledge, `list_operations` and `run_operation` |
-| `Sources/App/apps/AppAccess.swift` | The macOS grants ready operations need, as the Setup tab shows them |
+| `Sources/App/apps/Catalog.swift` | The catalog of app knowledge and `run_operation` |
+| `Sources/App/apps/AppAccess.swift` | The macOS grants ready operations need, as the window shows them |
 | `Sources/App/apps/Scripting.swift`, `EventStore.swift`, `ReadOnlyDatabase.swift`, `Typedstream.swift`, `UserPaths.swift` | The routes operations share: the `osascript` runner, EventKit, read-only SQLite, the reader for Messages' archived text, and the rule for which files operations may touch |
 | `Sources/App/apps/` (the other files) | One file per app: Notes, Reminders, Calendar (`CalendarApp.swift`), Contacts, Mail, Messages and its history (`MessagesHistory.swift`), Music, Finder, Pages and Numbers (`IWork.swift`), Shortcuts, System Settings (`Settings.swift`), WhatsApp, Photos, Home, and the hint-only apps (`HintsOnly.swift`) |
-| `Tests/ToolTests/` | Protocol tests against a fake helper (`ServerTests`), app tests against a bare build (`HelperTests`), the app list as socket clients meet it (`AppListTests`), calls to another Mac through a stand-in for ssh (`RemoteComputerTests`), the command's socket, cancels and setup lock called directly (`ClientTests`), the live test and the benchmark |
-| `Tests/AppTests/` | The app's pure functions through `@testable import App`: ready operations' paths, values, scripts and databases, the app list's rules, menu safety and key combinations, change reports, recording and window rules, and text recognition (`TextRecognitionTests`) |
+| `Tests/ToolTests/` | Protocol tests against a fake helper (`ServerTests`), app tests against a bare build (`HelperTests`), access as clients meet it (`AccessTests`), the shell commands (`CallTests`), calls to another Mac through a stand-in for ssh (`RemoteComputerTests`), the command's socket, cancels and setup lock called directly (`ClientTests`), the live test and the benchmark |
+| `Tests/AppTests/` | The app's pure functions through `@testable import App`: ready operations' paths, values, scripts and databases, access rules, finding controls by name, menu openers and key combinations, change reports, recording and window rules, and text recognition (`TextRecognitionTests`) |
 | `Tests/Fixtures/target/` | The fixture app the live test and the benchmark operate |
 
 ## Icon artwork

@@ -45,9 +45,12 @@ final class Connections: Sendable {
 
 let connections = Connections()
 
-// A session id outlives a connection, so a reconnecting server keeps its approvals. Held also while a session's
+// The connections to stop before the app quits.
+private let openConnections = Mutex<[ObjectIdentifier: Connection]>([:])
+
+// A session id outlives a connection, so a reconnecting server keeps its element numbers. Held also while a session's
 // count of connections changes.
-private let sessions = Mutex<[String: ApprovalSession]>([:])
+private let sessions = Mutex<[String: AgentSession]>([:])
 
 // The agents with a connection open now, by the names their clients give.
 func connectedClients() -> [String] {
@@ -56,21 +59,21 @@ func connectedClients() -> [String] {
   return Array(Set(names)).sorted()
 }
 
-private func attachSession(id: String) -> ApprovalSession {
+private func attachSession(id: String) -> AgentSession {
   sessions.withLock { sessions in
     // Past the limit, the sessions detached longest go first; attached ones stay.
     if sessions[id] == nil, sessions.count >= maxSessions {
       let detached = sessions.filter { $0.value.attachedConnections == 0 }.sorted { $0.value.detachedAt < $1.value.detachedAt }
       for (key, _) in detached.prefix(sessions.count - maxSessions + 1) { sessions.removeValue(forKey: key) }
     }
-    let session = sessions[id] ?? ApprovalSession()
+    let session = sessions[id] ?? AgentSession()
     sessions[id] = session
     session.attachedConnections += 1
     return session
   }
 }
 
-private func detach(_ session: ApprovalSession) {
+private func detach(_ session: AgentSession) {
   sessions.withLock { _ in
     session.attachedConnections -= 1
     session.detachedAt = Date()
@@ -93,6 +96,8 @@ final class Connection: Sendable {
   private struct State {
     var generation = 0
     var isClosed = false
+    // The app is about to quit.
+    var isQuitting = false
     var cancelHandlers: [UUID: @Sendable () -> Void] = [:]
     // Requests from the moment they are queued until they finish, those of them cancelled, and the one running now.
     var outstandingIds = Set<String>()
@@ -102,8 +107,8 @@ final class Connection: Sendable {
     // Set by the running request's first effect: from then on a stop leaves its outcome unknown.
     var effectBegan = false
     var queued = 0
-    var currentSession: ApprovalSession
-    var adoptedSession: ApprovalSession?
+    var currentSession: AgentSession
+    var adoptedSession: AgentSession?
     var requestGeneration = 0
     // When the running request first brought each app forward while another app was in front.
     var activations: [pid_t: TimeInterval] = [:]
@@ -112,8 +117,9 @@ final class Connection: Sendable {
     // was cancelled by its id.
     var isCancelled: Bool { isClosed || requestGeneration != generation || runningId.map(cancelledIds.contains) == true }
 
-    // Why the running request must stop: it was cancelled, or the deadline its client gave has passed.
+    // Why the running request must stop: the app quits, it was cancelled, or the deadline its client gave has passed.
     func stopCause(at now: Date) -> HelperError? {
+      if isQuitting { return restartingError }
       if isCancelled { return HelperError(code: "cancelled", message: "The request was cancelled.") }
       if let runningDeadline, now >= runningDeadline { return expiredError }
       return nil
@@ -135,9 +141,9 @@ final class Connection: Sendable {
 
   private let state: Mutex<State>
 
-  var session: ApprovalSession { state.withLock { $0.currentSession } }
+  var session: AgentSession { state.withLock { $0.currentSession } }
 
-  // Registered from the start, so approvals given to a client that never says hello are listed and revocable too.
+  // Registered from the start, so a client that never says hello counts as connected too.
   // The descriptor is nonblocking, so a reply's write can give up at its deadline; the reader waits with poll.
   init(descriptor: Int32) {
     self.descriptor = descriptor
@@ -148,7 +154,7 @@ final class Connection: Sendable {
 
   func adopt(sessionId: String) {
     let adopted = attachSession(id: sessionId)
-    let released = state.withLock { state -> ApprovalSession? in
+    let released = state.withLock { state -> AgentSession? in
       state.currentSession = adopted
       // Closed meanwhile, the connection has given up the session it held, and gives up this one at once too.
       if state.isClosed { return adopted }
@@ -241,7 +247,7 @@ final class Connection: Sendable {
   func onCancel(_ handler: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
     let id = UUID()
     let cancelledAlready = state.withLock { state -> Bool in
-      if state.isCancelled { return true }
+      if state.isCancelled || state.isQuitting { return true }
       state.cancelHandlers[id] = handler
       return false
     }
@@ -254,6 +260,15 @@ final class Connection: Sendable {
   func cancelRequests() {
     let handlers = state.withLock { state in
       state.generation += 1
+      return state.takeCancelHandlers()
+    }
+    handlers.forEach { $0() }
+  }
+
+  // Ends the running request before the app quits, so that it puts back what it changed for a while.
+  func stopForQuit() {
+    let handlers = state.withLock { state in
+      state.isQuitting = true
       return state.takeCancelHandlers()
     }
     handlers.forEach { $0() }
@@ -369,9 +384,28 @@ enum RequestActivity {
     }
   }
 
+  // Turns new requests away, stops those running and quits once they have ended. One that does not end in time is left
+  // behind, before a client that waits for the app to be gone gives up.
+  static func quitWhenEnded() {
+    state.withLock { $0.restartPlanned = true }
+    let running = openConnections.withLock { Array($0.values) }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) {
+      running.forEach { $0.stopForQuit() }
+      let end = Date().addingTimeInterval(quitWaitSeconds)
+      while !isIdle, Date() < end { Thread.sleep(forTimeInterval: 0.02) }
+      DispatchQueue.main.async {
+        unlink(Configuration.socketPath)
+        exit(0)
+      }
+    }
+  }
+
   static var isIdle: Bool { state.withLock { $0.operations == 0 && $0.replies == 0 } }
 }
 
+// Less than the 10 s the command waits for the app to quit. An app that answers slowly takes seconds to get a window back.
+private let quitWaitSeconds: TimeInterval = 8
+let restartingError = HelperError(code: "restarting", message: "Backstage is restarting. Try again in a few seconds.")
 let expiredError = HelperError(code: "expired", message: "The request waited too long and was not run.")
 // Kept from a request's deadline for writing its reply.
 let replyReserveSeconds: TimeInterval = 0.5
@@ -399,9 +433,7 @@ private func perform(_ request: JSON, generation: Int, connection: Connection) {
   let admitted = RequestActivity.started()
   let reply: JSON = withCurrentConnection(connection) {
     do {
-      guard admitted else {
-        throw HelperError(code: "restarting", message: "Backstage is restarting to pick up a permission the user just allowed. Try again in a few seconds.")
-      }
+      guard admitted else { throw restartingError }
       try connection.throwIfStopped()
       let params = request["params"] as? JSON ?? [:]
       let method = request["method"] as? String ?? ""
@@ -421,6 +453,8 @@ private func perform(_ request: JSON, generation: Int, connection: Connection) {
 
 private func serve(_ descriptor: Int32) {
   let connection = Connection(descriptor: descriptor)
+  openConnections.withLock { $0[ObjectIdentifier(connection)] = connection }
+  defer { openConnections.withLock { $0[ObjectIdentifier(connection)] = nil } }
   let worker = DispatchQueue(label: "connection-\(descriptor)")
   var pending = Data()
   var chunk = [UInt8](repeating: 0, count: 65536)

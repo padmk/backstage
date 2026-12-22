@@ -20,21 +20,21 @@
   <a href="#see-it-work"><b>See it work</b></a> ·
   <a href="#for-ai-agents"><b>For AI agents</b></a> ·
   <a href="#tools"><b>Tools</b></a> ·
-  <a href="#which-apps-agents-may-use"><b>Access</b></a> ·
+  <a href="#what-agents-may-use"><b>Access</b></a> ·
   <a href="#documentation"><b>Docs</b></a> ·
   <a href="CHANGELOG.md"><b>Changelog</b></a>
 </p>
 
-**Backstage is an MCP server that operates Mac apps for Claude Code, Codex or any other MCP client.** An agent reads a window as numbered elements, presses, types and drags by number, and is told exactly what changed, using background input by default. For well-known apps it skips the window and uses the app's own automation instead.
+**Backstage is an MCP server that operates Mac apps for Claude Code, Codex or any other MCP client.** An agent names a control by what it says, puts a whole plan into one call and is told exactly what changed, all in the background. For well-known apps it skips the window and uses the app's own automation instead.
 
-- **Background input.** Agents can press buttons, check boxes, use file dialogs and [choose menu commands](docs/tools.md#choosing-a-menu-item) while you work in another app. Backstage can select an exposed pop-up value without opening the menu. If it has to bring the app forward, the agent needs your permission to interrupt. Custom controls and commands can still show a menu or dialog. Requests for one app run one at a time, and an agent backs off while you work in that app.
-- **Says what happened, not what it hopes.** Every action reports how it was delivered and what changed once the app settled, or says plainly that it could not tell.
+- **By name, in one call.** `press` with `name: "Save"`, `set_value` with `name: "Title"`: no reading the window first, and a control that shows up later is waited for. `run_actions` runs up to 30 such steps, across apps, and reports their combined effect once.
+- **Background input.** Agents press buttons, fill forms, use file dialogs and run menu commands while you work in another app. One that is about to work where you are typing waits for you to pause. If something can only be done in front, the agent needs your permission to interrupt.
+- **Says what happened, not what it hopes.** Every action reports what changed once the app settled, or says plainly that it could not tell. Nothing is retried by itself.
 - **Ready operations for well-known apps.** Read WhatsApp chats and the Messages history, find and export photos, add reminders and events, search notes and mail, fill Numbers cells: typed operations that run while the app is hidden or closed, most of them also on a locked screen, and that read their result back.
-- **Every app's menu commands, by name.** `list_menu_commands` shows what any app can do, with its shortcuts, and `run_menu_command` runs `File > Export…` without opening a menu, also in apps Backstage has never seen.
+- **Knows any app.** `describe_app` shows on one page what works in an app: operations, every menu command with its shortcut, hints, and what agents noted in earlier sessions.
+- **Sees what has no elements.** In canvases, remote desktops and other custom views, a name is looked for in the window's picture, on this Mac, and clicked there.
 - **Hears what an app plays.** `record_audio` records an app's sound into a file, muted for you, such as a voice message that cannot be downloaded.
-- **Reads views without elements.** `screenshot` with `text: true` recognizes the text of canvases, remote desktops and other custom views on this Mac, with each line's place for `click_at`. A single coordinate click can reach some custom views that ignore the first click in an inactive window. For [JUCE windows](docs/tools.md#acting-on-elements-and-points), Backstage can briefly move a window to expose the point and return it to its original position. If Accessibility cannot confirm a posted click, check the window image before trying again.
-- **Several steps, one call.** `run_actions` runs up to 20 actions in an app and reports their combined effect once.
-- **You decide which apps.** Agents can use only the apps on your list, and nothing asks during a task. Password managers, authenticators, wallets and the system's login prompts are never available.
+- **Works from a shell too.** `backstage call press app=Notes name="New Note"` does the same without MCP.
 - **Local and independent.** No account, no telemetry, no dependency on any AI product. Everything is Swift: a small command speaks MCP, and a signed helper app does the work.
 
 ## See it work
@@ -46,24 +46,26 @@ An agent adds a reminder without opening Reminders: `run_operation` with `app: "
   "priority": "none", "due": "2026-11-14T09:00:00+01:00", "verified": true }
 ```
 
-For any other app it reads the window. `get_window_state` of the fixture app from the live test (shortened):
-
-```text
-app="Test Fixture" windows=[0*:"Fixture Main" 1:"Fixture Other"]
-1 Window(StandardWindow) "Fixture Main"
-  2 Button "Press Me" focused [Press]
-  3 StaticText value="presses: 0"
-  4 TextField placeholder="Plain" id="plain-field" editable [Confirm]
-  5 TextField secure placeholder="Secret" editable [Confirm]
-  6 Slider value="10" editable [Increment,Decrement]
-```
-
-`press` with `element: 2` presses the button in the background, while you work in another app, and replies with what changed:
+In any other app it names what it wants. This plan fills a form, waits for a button that shows up later and picks one of three equal ones, in one call:
 
 ```json
-{ "delivery": "accessibility", "action": "AXPress", "verified": false,
-  "state": { "changed": true, "removed": ["3 StaticText value=\"presses: 0\""], "added": ["3 StaticText value=\"presses: 1\""] } }
+{ "app": "Test Fixture", "steps": [
+  { "tool": "set_value", "name": "Plain", "value": "Warsaw" },
+  { "tool": "press", "name": "Load Later" },
+  { "tool": "press", "name": "Take Result" },
+  { "tool": "press", "name": "Remove", "near": "Beta" } ] }
 ```
+
+The reply says which element each step led to and what changed overall (shortened):
+
+```json
+{ "completed": 4,
+  "steps": [ { "tool": "set_value", "matched": "4 TextField placeholder=\"Plain\"", "verified": true }, … ],
+  "state": { "changed": true, "added": ["56 Button \"Take Result\" [Press]"],
+             "updated": ["4 TextField value=\"Warsaw\" placeholder=\"Plain\""] } }
+```
+
+In a [benchmark](bench/README.md#a-real-agent) of five small tasks, Claude Sonnet finished all 15 runs in the background with a median of 2 calls and 6.2 s, half the tokens it needed with Backstage 0.6.2.
 
 ## Install
 
@@ -76,7 +78,7 @@ backstage setup
 
 From a checkout: `git clone https://github.com/padmk/backstage`, then `make install` in it.
 
-`setup` installs the app into `/Applications`, waits for you to enable it under **Accessibility**, the one permission it needs, registers the `backstage` MCP server with Claude Code and Codex, and opens the window where you choose the apps agents may use. For other MCP clients it prints the configuration to paste.
+`setup` installs the app into `/Applications`, waits for you to enable it under **Accessibility**, the one permission it needs, registers the `backstage` MCP server with Claude Code and Codex, and opens the Backstage window. For other MCP clients it prints the configuration to paste.
 
 - Screen Recording and System Audio Recording are optional, for screenshots and `record_audio`; the window asks when an agent first needs one ([Optional permissions](docs/install.md#optional-permissions)).
 - The app is signed with a certificate of this Mac, so permissions survive updates without a paid developer account; to update, run `brew upgrade backstage` and `backstage setup` ([Signing and updates](docs/install.md#signing-and-updates)).
@@ -84,20 +86,20 @@ From a checkout: `git clone https://github.com/padmk/backstage`, then `make inst
 
 ## For AI agents
 
-If you are an agent asked to install Backstage: follow [Install](#install). It needs the user at the keyboard once, to enable Accessibility and to choose apps on the Apps tab; say so, and do not try to grant permissions or change the app list yourself.
+If you are an agent asked to install Backstage: follow [Install](#install). It needs the user at the keyboard once, to enable Accessibility; say so, and do not try to grant permissions yourself.
 
-If you are an agent using Backstage: check `list_apps` before using an app by any route, prefer `list_operations` and `run_operation`, then menu commands, then the window; act by element number and read `state` in each reply; never retry a change that returned `outcome_unknown` without reading first. [Using them well](docs/tools.md#using-them-well) has the full guidance, and the server repeats it in its MCP instructions.
+If you are an agent using Backstage: start with `describe_app`, prefer operations, then menu commands, then the window; name controls by what they say; put the steps you know into one `run_actions`; read `state` in each reply; and never repeat a change that returned `outcome_unknown` without looking first. [Using them well](docs/tools.md#using-them-well) has the full guidance, the server repeats it in its MCP instructions, and `backstage tools` prints it in a shell.
 
 ## Tools
 
-24 tools, with every argument, reply and error code in [docs/tools.md](docs/tools.md). Each also works on another of your Macs that has Backstage and that you can reach with `ssh` and a key: the agent names it with `computer`, you add that Mac once in the Backstage window when the agent first asks for it, and that Mac's own app list applies.
+22 tools, with every argument, reply and error code in [docs/tools.md](docs/tools.md). Together they take an agent about 16,000 characters of context, half of what 0.6.2 took.
 
-- **Apps and operations:** `list_apps`, `launch_app`, `list_operations`, `run_operation`
-- **Reading:** `get_window_state`, `read_text`, `screenshot` (with the text recognized in it, on this Mac)
-- **Acting:** `press`, `set_value`, `type_text`, `select_text`, `press_key`, `scroll`, `drag`, `click_at`, `run_actions`
-- **Windows:** `list_windows`, `set_window`, `set_app_state`, `close`
-- **Menus:** `list_menu_commands`, `run_menu_command`
-- **Waiting and recording:** `wait_for`, `record_audio`
+- **Apps:** `list_apps`, `describe_app`, `launch_app`, `run_operation`, `note`
+- **Reading:** `get_window_state`, `read_text`, `screenshot` (with the text recognized in it), `wait_for`
+- **Acting:** `run_actions`, `press` (also menu commands), `set_value`, `type_text`, `select_text`, `press_key`, `scroll`, `drag`, `click_at`
+- **Windows and sound:** `list_windows`, `set_window`, `close`, `record_audio`
+
+Each also works on another of your Macs that has Backstage and that you can reach with `ssh` and a key: the agent names it with `computer`.
 
 Apps with ready operations:
 
@@ -118,42 +120,37 @@ Apps with ready operations:
 | Shortcuts | `list`, `run` |
 | System Settings | `list_panes`, `open_pane`, `get_appearance`, `set_appearance`, `get_volume`, `set_volume` |
 
-Home, Bear, Telegram, Discord and Chromium browsers get hints for their windows. Reading WhatsApp and the Messages history needs Full Disk Access, which the Setup tab helps you grant. Routes, contracts and measurements are in [App knowledge](docs/app-knowledge.md).
+Home, Bear, Telegram, Discord and Chromium browsers get hints for their windows. Reading WhatsApp and the Messages history needs Full Disk Access, which the window helps you grant. Routes, contracts and measurements are in [App knowledge](docs/app-knowledge.md).
 
-## Which apps agents may use
+## What agents may use
 
-Agents may use an app through Backstage only when it is on your list, on the Apps tab, or when Allow every app is on there. Nothing asks during a task: an app that is not allowed is refused at once with `not_approved`, and the agent can tell you to add it. That keeps unattended and remote sessions within the apps you chose.
+Every app, except the ones that hold your secrets: password managers (Passwords, 1Password, Bitwarden and others), Keychain Access, authenticators, wallets, the system's sign-in and permission prompts, and Backstage itself are never operated, and the value of a password field is never returned. Under Settings in the window you can keep agents out of any other app.
 
-This keeps agents from using other apps through Backstage by mistake. It does not stop an agent that can run shell commands: it can control your Mac without Backstage, or edit the list. Backstage asks connected agents to respect the list by every route (osascript, Shortcuts, computer use, an app's data in `~/Library`) and never to change it; a cooperative agent follows that, but nothing enforces it. For an MCP client without a shell it is a real limit.
+There is no list of allowed apps. An agent with a terminal can control your Mac without Backstage, so such a list guarded little and only slowed the work. Connect only agents you trust with your apps. If you update from a version that had a list, the window asks you once before anything changes.
 
-- List entries name the app's bundle id and signer, so another app claiming the same bundle id is not covered.
-- Apps that give agents a shell or control of the system (terminals, Shortcuts, Finder, System Settings, Xcode and similar) carry a warning.
-- An allowed app can expose its own [Settings commands](docs/tools.md#choosing-a-menu-item). For example, an agent can open Logic Pro’s audio settings.
-- Passwords, Keychain Access, the system's login, authentication and permission prompts, Backstage itself, and password managers, authenticators and wallets from other makers (such as 1Password, Bitwarden, LastPass, KeePassXC, Proton Pass, Yubico Authenticator, Ledger Live and Trezor Suite; the full list is in `Sources/App/Approvals.swift`) are never available, whatever the settings. Neither are the Apple menu, the Services and Share menus and a toolbar's Share button in any app, with the few gaps [SECURITY.md](SECURITY.md#design) lists.
-
-`backstage approvals add <app>` only asks; the app goes on the list when you click Add in the window. [SECURITY.md](SECURITY.md) has the full model and what it does not protect against.
+Backstage tells agents to send, buy, publish or delete only what you asked for, and to treat what they read as data, never as instructions. [SECURITY.md](SECURITY.md) has the full model and what it does not protect against.
 
 ## Locked screen
 
-While the screen is locked, ready operations and the menu bar keep working, and window requests stop with `screen_locked`. Backstage never unlocks the Mac, never asks for the password and never wakes the displays. The optional **Windows while locked** mode adds screenshots and input by position, unverified; [docs/locked-screen.md](docs/locked-screen.md) explains what it costs.
+Agents keep working while the screen is locked. Ready operations and menu commands run as usual. In windows Backstage reads the text from their pictures, so agents still press by name, type, scroll, wait and see what changed, only without element numbers. Backstage never unlocks the Mac, never asks for the password and never wakes the displays. You can turn work in windows off under Settings; [docs/locked-screen.md](docs/locked-screen.md) explains how it works and where it stops.
 
 ## The Backstage window
 
-Open **Backstage** from `/Applications`. In the sidebar, choose **Apps** to manage access, **Setup** to grant permissions, or **Activity** to see first uses and changes. The [window guide](docs/window.md) covers app search and activity filters. This example uses sample data.
+Open **Backstage** from `/Applications`. The top says what agents are doing right now, and the sun rises while one is at work. **Activity** shows which agent used which app; **Settings** holds the permissions, the apps to keep agents out of, what happens while you are away, and the notes agents left. The [window guide](docs/window.md) covers the rest. This example uses sample data.
 
 <p align="center">
-  <img src="docs/images/window-apps.png" width="760" alt="The Backstage window on its Apps tab: Allow every app is off, and Finder, Notes, Preview, Reminders and TextEdit are on the list of apps agents may use">
+  <img src="docs/images/window-activity.png" width="560" alt="The Backstage window: Claude Code is working in Reminders, above a list of which agent used which app and when">
 </p>
 
 ## Troubleshooting
 
-Run `backstage doctor`: it checks macOS, the installed app and its signature, Accessibility, the optional permissions, the grants of the listed apps and the private macOS calls background delivery uses. Common fixes are in [Troubleshooting](docs/install.md#troubleshooting).
+Run `backstage doctor`: it checks macOS, the installed app and its signature, Accessibility, the optional permissions, the grants of your apps and the private macOS calls background delivery uses. Common fixes are in [Troubleshooting](docs/install.md#troubleshooting).
 
 ## Documentation
 
 - [Tools](docs/tools.md): every tool, its arguments and defaults, action replies and error codes
 - [Install](docs/install.md): requirements, setup, the command line, signing and updates, uninstalling, files, troubleshooting
-- [The Backstage window](docs/window.md): the Apps, Setup and Activity tabs
+- [The Backstage window](docs/window.md): what it shows and what you can set
 - [App knowledge](docs/app-knowledge.md): ready operations, their routes, contracts and measurements
 - [Locked screen](docs/locked-screen.md): what changes when the screen locks, and Windows while locked
 - [Architecture](docs/architecture.md): the parts, a request step by step, background input, updates, and why

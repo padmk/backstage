@@ -1,26 +1,22 @@
 @testable import App
+import Foundation
 import Testing
 
 @Suite struct WorkspaceTests {
-  @Test func searchMatchesTheAppOrItsIdentifier() {
-    let app = AppRow(bundleId: "com.apple.finder")
-    #expect(app.matches(""))
-    #expect(app.matches(app.name.uppercased()))
-    #expect(app.matches("Apple.FIND"))
-    #expect(!app.matches("TextEdit"))
-  }
-
-  @Test func eventsKeepTheActorAndTheAccessDecision() {
-    #expect(ControlTexts.event("decline", by: ControlTexts.you, target: "Mail") == "You declined access to Mail")
+  @Test func eventsNameWhoDidWhat() {
     #expect(ControlTexts.event("used", by: "Codex", target: "Notes") == "Codex used Notes")
+    #expect(ControlTexts.event("excluded", by: ControlTexts.you, target: "Photos") == "You excluded Photos")
+    // From the log of a version that kept a list.
     #expect(ControlTexts.event("computer_removed", by: "You", target: "studio") == "You removed studio")
   }
 
-  @Test func activityFiltersKeepChronologyAndCoverTheWholeLog() {
-    let events = ["used", "computer_added", "added", "used", "every_app_on", "locked_windows_off", "decline", "once"]
-      .enumerated().map { DecisionRecord(id: $0.offset, time: nil, bundleId: "*", decision: $0.element, client: nil) }
-    #expect(events.filter(ActivityFilter.all.includes) == events)
-    #expect(events.filter(ActivityFilter.usage.includes).map(\.id) == [0, 3])
-    #expect(events.filter(ActivityFilter.changes.includes).map(\.id) == [1, 2, 4, 5, 6, 7])
+  @Test func theHeadlineSaysWhatMattersFirst() {
+    let use = AgentUse(client: "claude-code", bundleId: "com.apple.Notes", appName: "Notes", time: Date())
+    #expect(Headline(accessibility: false, needsConfirmation: true, use: use, clients: []).needsAccessibility)
+    let working = Headline(accessibility: true, needsConfirmation: true, use: use, clients: ["Codex"])
+    #expect(working.title == "Claude Code is working in Notes" && working.working)
+    #expect(Headline(accessibility: true, needsConfirmation: true, use: nil, clients: []).title == ControlTexts.waitingForAnswer)
+    let ready = Headline(accessibility: true, needsConfirmation: false, use: nil, clients: ["Codex", "Zed"])
+    #expect(ready.title == ControlTexts.ready && ready.detail == "Codex and Zed are connected.")
   }
 }

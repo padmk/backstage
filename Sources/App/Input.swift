@@ -126,9 +126,15 @@ func postKey(_ combination: KeyCombination, app: AppIdentity) throws {
   }
 }
 
-func postText(_ text: String, app: AppIdentity) throws {
+// `check` runs before each character, for what must stay true while a long text is typed.
+func postText(_ text: String, app: AppIdentity, check: () throws -> Void = {}) throws {
   let input = ProcessInput(app)
   for (sent, character) in text.enumerated() {
+    do {
+      try check()
+    } catch let error as HelperError where sent > 0 {
+      throw HelperError(code: "outcome_unknown", message: "Stopped (\(error.code)) after \(sent) characters were typed. \(error.message)")
+    }
     // A cancel, the deadline or the app quitting stops the typing between characters; what was typed stays, so the
     // outcome is unknown.
     let progress = sent == 0 ? nil : "\(sent) characters were typed"
@@ -225,7 +231,8 @@ func backgroundClickEvent(_ type: CGEventType, at point: CGPoint, source: CGEven
   return event
 }
 
-func postClick(at point: CGPoint, target: PointerTarget, app: AppIdentity, count: Int, style: ClickStyle = ClickStyle()) throws {
+// `check` runs right before each press, for what must stay true, such as a locked screen; a press always gets its release.
+func postClick(at point: CGPoint, target: PointerTarget, app: AppIdentity, count: Int, style: ClickStyle = ClickStyle(), check: () throws -> Void = {}) throws {
   let input = ProcessInput(app)
   let source = CGEventSource(stateID: .hidSystemState)
   let gesture = Int64.random(in: 1...Int64(Int32.max))
@@ -233,6 +240,11 @@ func postClick(at point: CGPoint, target: PointerTarget, app: AppIdentity, count
   let start = try beginEffect()
   try postMove(to: point, source: source, target: target, input: input, gesture: gesture, start)
   for click in 1...min(max(1, count), 3) {
+    do {
+      try check()
+    } catch let error as HelperError where click > 1 {
+      throw HelperError(code: "outcome_unknown", message: "Stopped (\(error.code)) after click \(click - 1). \(error.message)")
+    }
     for type in [style.types.down, style.types.up] {
       let event = try backgroundClickEvent(type, at: point, source: source, target: target, pid: app.pid,
                                            style: style, click: click, gesture: gesture)
@@ -246,12 +258,13 @@ private let dragSteps = 12
 
 // A press, a path of drag events and a release, all addressed to the window like a click, so a background
 // window takes it without the cursor moving.
-func postDrag(from start: CGPoint, to end: CGPoint, target: PointerTarget, app: AppIdentity) throws {
+func postDrag(from start: CGPoint, to end: CGPoint, target: PointerTarget, app: AppIdentity, check: () throws -> Void = {}) throws {
   let input = ProcessInput(app)
   let source = CGEventSource(stateID: .hidSystemState)
   let gesture = Int64.random(in: 1...Int64(Int32.max))
   let effect = try beginEffect()
   try postMove(to: start, source: source, target: target, input: input, gesture: gesture, effect)
+  try check()
   let path = (0...dragSteps).map { step -> CGPoint in
     let progress = CGFloat(step) / CGFloat(dragSteps)
     return CGPoint(x: start.x + (end.x - start.x) * progress, y: start.y + (end.y - start.y) * progress)
@@ -267,11 +280,12 @@ func postDrag(from start: CGPoint, to end: CGPoint, target: PointerTarget, app: 
   }
 }
 
-func postScroll(at point: CGPoint, target: PointerTarget, app: AppIdentity, lines: Int32) throws {
+func postScroll(at point: CGPoint, target: PointerTarget, app: AppIdentity, lines: Int32, check: () throws -> Void = {}) throws {
   let input = ProcessInput(app)
   let source = CGEventSource(stateID: .hidSystemState)
   let start = try beginEffect()
   try postMove(to: point, source: source, target: target, input: input, gesture: Int64.random(in: 1...Int64(Int32.max)), start)
+  try check()
   guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0) else {
     throw HelperError(code: "action_failed", message: "Could not create a scroll event.")
   }
@@ -327,7 +341,11 @@ func bringForward(_ app: NSRunningApplication, waiting seconds: TimeInterval = 0
   defer { if !wasFront, isFront() { currentConnection()?.noteActivation(of: pid, at: started) } }
   _ = onMain { app.activate() }
   // Not through the effect gate: this also gives the focus back to the user's app, which must happen after a stop too.
-  if !isFront(), !app.isTerminated {
+  // Backstage itself, when its window was in front, activates on its own main thread: an Accessibility call on the own
+  // process would touch AppKit from this one.
+  if !isFront(), pid == getpid() {
+    onMain { NSApplication.shared.activate() }
+  } else if !isFront(), !app.isTerminated {
     AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
   }
   let deadline = Date().addingTimeInterval(seconds)
@@ -372,7 +390,7 @@ func postForegroundClick(at point: CGPoint, window: AXUIElement, app identity: A
       return event
     }
     return (try make(style.types.down), try make(style.types.up))
-  }, menuCheck: { try requireAllowedPoint(point, app: identity, foreground: true) }, windowCheck: {
+  }, windowCheck: {
     try requireOwnWindowOnTop(at: point, pid: pid, window: number)
   }, post: { event, press in
     postSystemWide(event, press)
@@ -383,14 +401,13 @@ func postForegroundClick(at point: CGPoint, window: AXUIElement, app identity: A
 }
 
 // The presses of a click through the system. Both events of a press are made first; then, right before the button
-// goes down, what lies under the point passes the menu check (`menuCheck`), the window asked for must be on top
-// (`windowCheck`), and the effect gate checks the request's cancel and deadline, its permission covering that press
-// alone: activating the app or an earlier press may have changed any of them. A button that went down always comes up.
-func pressThroughSystem<Event>(count: Int, events: (Int) throws -> (down: Event, up: Event), menuCheck: () throws -> Void,
+// goes down, the window asked for must be on top (`windowCheck`), and the effect gate checks the request's cancel and
+// deadline, its permission covering that press alone: activating the app or an earlier press may have changed any of
+// them. A button that went down always comes up.
+func pressThroughSystem<Event>(count: Int, events: (Int) throws -> (down: Event, up: Event),
                                windowCheck: () throws -> Void, post: (Event, EffectStart) -> Void) throws {
   for click in 1...min(max(1, count), 3) {
     let press = try events(click)
-    try menuCheck()
     try windowCheck()
     let start = try beginEffect()
     post(press.down, start)

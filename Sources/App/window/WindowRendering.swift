@@ -1,4 +1,4 @@
-// The documentation renderer uses the same workspace as the window, with the whole list visible.
+// The documentation renderer uses the same workspace as the window, with all of its content visible.
 import AppKit
 import SwiftUI
 
@@ -52,27 +52,31 @@ private struct RenderedWindow: View {
   return bitmap.representation(using: .png, properties: [:])
 }
 
-// Published illustrations use sample records only, without reading the user's list or requesting grants.
+// Published illustrations use sample records only, without reading the user's settings or requesting grants.
 @MainActor private func sampleModel() -> ControlModel {
   let model = ControlModel(live: false)
-  let ids = ["com.apple.finder", "com.apple.Notes", "com.apple.Preview", "com.apple.reminders", "com.apple.TextEdit"]
-  model.rows = ids.map(AppRow.init)
+  let ids = ["com.apple.reminders", "com.apple.Notes", "com.apple.finder", "com.apple.iCal", "com.apple.TextEdit", "com.apple.Preview"]
   model.accessibility = true
   model.permissions = [.screenRecording: .granted, .audioRecording: .notAsked]
-  model.relevantGrants = appGrants(forListed: Set(ids), everyApp: false)
-  model.grants = Dictionary(uniqueKeysWithValues: model.relevantGrants.map { ($0.id, GrantState.granted) })
+  model.relevantGrants = namedApart(appGrants.filter { !Set(ids + ["com.apple.mail"]).isDisjoint(with: $0.apps) })
+  model.grants = Dictionary(uniqueKeysWithValues: model.relevantGrants.map { ($0.id, $0.id == "mail" ? GrantState.notAsked : .granted) })
+  model.excluded = [AppRow(bundleId: "com.apple.Photos")]
   model.login = .off
-  model.appNames = Dictionary(uniqueKeysWithValues: model.rows.map { ($0.bundleId, $0.name) })
-  let examples = [(1, "used", "claude-code"), (3, "used", "codex"), (2, "added", settingsClient),
-                  (0, "used", "codex"), (4, "used", "claude-code"), (1, "added", settingsClient)]
+  model.worksInWindowsWhileLocked = true
+  model.notes = [NoteRow(app: AppRow(bundleId: "com.apple.TextEdit"), note: AppNote(text: "Format > Make Plain Text before pasting code.", client: "codex", time: Date()))]
+  model.appNames = Dictionary(uniqueKeysWithValues: (ids + ["com.apple.Photos"]).map { ($0, AppRow(bundleId: $0).name) })
+  let examples = [("com.apple.reminders", "used", "claude-code"), ("com.apple.iCal", "used", "claude-code"), ("com.apple.Notes", "used", "codex"),
+                  ("com.apple.Photos", "excluded", settingsClient), ("com.apple.finder", "used", "codex"), ("com.apple.TextEdit", "used", "codex"),
+                  ("com.apple.Preview", "used", "claude-code")]
   model.recent = examples.enumerated().map { index, event in
-    DecisionRecord(id: index, time: Date().addingTimeInterval(-Double(60 + 300 * index)), bundleId: ids[event.0],
-                   decision: event.1, client: event.2)
+    ActivityRecord(id: index, time: Date().addingTimeInterval(-Double(20 + 300 * index * index)), bundleId: event.0, event: event.1, client: event.2)
   }
+  let use = AgentUse(client: "claude-code", bundleId: "com.apple.reminders", appName: model.appNames["com.apple.reminders"] ?? "", time: Date())
+  model.headline = Headline(accessibility: true, needsConfirmation: false, use: use, clients: [])
   return model
 }
 
-// Writes window-apps.png, window-setup.png and window-activity.png into the folder; false when one failed.
+// Writes window-activity.png and window-settings.png into the folder; false when one failed.
 @MainActor func renderControlWindow(into folder: String) -> Bool {
   let application = NSApplication.shared
   application.setActivationPolicy(.prohibited)

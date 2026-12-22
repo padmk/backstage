@@ -35,6 +35,19 @@ private func code(of error: any Error) -> String? { (error as? HelperError)?.cod
     #expect(!ran)
   }
 
+  // Setup replaces the app while a request runs: it ends as a cancel does, so what it changed for a while goes back.
+  @Test func quittingEndsTheRunningRequest() throws {
+    let pair = try SocketPair()
+    pair.connection.begin(generation: 0, id: "1", deadline: nil)
+    let ended = DispatchSemaphore(value: 0)
+    let remove = pair.connection.onCancel { ended.signal() }
+    defer { remove() }
+    #expect(throws: Never.self) { try pair.connection.throwIfStopped() }
+    pair.connection.stopForQuit()
+    #expect(ended.wait(timeout: .now()) == .success)
+    #expect { try pair.connection.throwIfStopped() } throws: { code(of: $0) == "restarting" }
+  }
+
   @Test func aChildIsNotStartedPastTheDeadline() throws {
     let pair = try SocketPair()
     let marker = FileManager.default.temporaryDirectory.appendingPathComponent("deadline-\(UUID().uuidString)").path
@@ -190,7 +203,7 @@ private func code(of error: any Error) -> String? { (error as? HelperError)?.cod
     var posted: [String] = []
     #expect {
       try withCurrentConnection(connection) {
-        try pressThroughSystem(count: 3, events: { ("down \($0)", "up \($0)") }, menuCheck: {}, windowCheck: {}, post: { event, _ in
+        try pressThroughSystem(count: 3, events: { ("down \($0)", "up \($0)") }, windowCheck: {}, post: { event, _ in
           posted.append(event)
           if event == "up 1" { connection.cancel(requestId: "1") }
         })

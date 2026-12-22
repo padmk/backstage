@@ -1,6 +1,6 @@
 // Windows as objects: listing them across apps and displays, moving, resizing and arranging them, minimizing,
 // full screen, hiding apps, and closing windows or quitting apps. Accessibility makes every change and reads it
-// back; the window server supplies what Accessibility cannot see (windows of apps not on the list, other Spaces,
+// back; the window server supplies what Accessibility cannot see (windows of apps agents may not use, other Spaces,
 // a locked screen). Coordinates are global points with the origin at the top left of the main display, as
 // Accessibility and the window server use them.
 
@@ -103,7 +103,7 @@ private func isModal(_ window: AXUIElement) -> Bool {
   }
 }
 
-// Every app's windows, or one app's. Titles and what can be done come only for apps on the user's list; for the
+// Every app's windows, or one app's. Titles and what can be done come only for apps agents may use; for the
 // others, an agent sees that a window is there and where, never what it shows.
 func listWindows(params: JSON) throws -> JSON {
   let locked = isScreenLocked()
@@ -119,10 +119,10 @@ func listWindows(params: JSON) throws -> JSON {
     guard let running = apps[window.pid], running.activationPolicy != .prohibited else { continue }
     if let only, window.pid != only.pid { continue }
     let app = identity(of: running)
-    let access = ApprovalGate.access(app)
+    let access = AccessGate.access(app)
     // Accessibility is asked only about apps agents may use, and only for a process the kernel identifies, so an app
     // that is not allowed is never sent a request, nor holds up the list by not answering one.
-    let readable = access == .allowed && app.processStart != nil && trusted && !locked
+    let readable = access == .allowed && app.processStart != nil && trusted && !locked && accessibilityCovers(app.bundleId)
     if readable, enriched[window.pid] == nil { enriched[window.pid] = axWindowsWithIndex(window.pid) }
     let known = readable ? enriched[window.pid]?[window.id] : nil
     // Apps keep windows that are no documents (toolbars, tab bars, offscreen buffers). One that is not drawn now
@@ -130,10 +130,11 @@ func listWindows(params: JSON) throws -> JSON {
     // Screen Recording to tell, when it is large enough to be a document.
     if !window.onScreen, namesKnown ? !window.named : window.frame.height < 60, known == nil { continue }
     var entry: JSON = [
-      "id": Int(window.id), "app": app.name, "bundle_id": app.bundleId, "access": access.rawValue,
+      "id": Int(window.id), "app": app.name, "bundle_id": app.bundleId,
       "frame": window.frame.json, "front_index": window.order, "on_screen": window.onScreen,
       "app_hidden": running.isHidden,
     ]
+    if access != .allowed { entry["access"] = access.rawValue }
     if let display = displayContaining(window.frame, in: allDisplays) { entry["display"] = Int(display.id) }
     // Window details only for the process the access was decided for.
     if readable {
@@ -339,14 +340,21 @@ func requestedFrame(_ value: Any?) throws -> CGRect {
   return CGRect(x: x, y: y, width: width, height: height)
 }
 
+// The one change a call asks for.
+func windowChange(_ params: JSON) throws -> String {
+  let changes = ["frame", "layout", "minimized", "fullscreen", "state"].filter { params[$0] != nil }
+  guard changes.count == 1 else {
+    throw HelperError(code: "invalid_request", message: "Give exactly one of frame, layout, minimized, fullscreen or state.")
+  }
+  return changes[0]
+}
+
 // One change per call. Bringing a window back from the Dock or into full screen puts it in front, so those need
 // the caller's foreground consent, and the app the user was in gets the focus back.
 func setWindow(app: AppIdentity, params: JSON) throws -> JSON {
+  let change = try windowChange(params)
+  if change == "state" { return try setAppState(app: app, params: params) }
   let window = try targetWindow(app: app, params: params)
-  let changes = ["frame", "layout", "minimized", "fullscreen"].filter { params[$0] != nil }
-  guard changes.count == 1, let change = changes.first else {
-    throw HelperError(code: "invalid_request", message: "Give exactly one of frame, layout, minimized or fullscreen.")
-  }
   let foreground = params["foreground"] as? Bool == true
   var result: JSON
   switch change {
@@ -368,12 +376,12 @@ func setWindow(app: AppIdentity, params: JSON) throws -> JSON {
       throw HelperError(code: "needs_foreground", message: "Bringing a window back from the Dock puts it in front of the user's work. Pass foreground: true to do it anyway, and tell the user.")
     }
     guard isSettable(window, kAXMinimizedAttribute) else { throw HelperError(code: "not_settable", message: "This window cannot be minimized.") }
-    let front = onMain { NSWorkspace.shared.frontmostApplication }
+    let view = UsersView.now()
     let written = try setAXAttribute(window, kAXMinimizedAttribute, wanted as CFBoolean)
     _ = waitFor({ optionalBoolAttribute(window, kAXMinimizedAttribute) == wanted }, seconds: settleSeconds)
     let value = optionalBoolAttribute(window, kAXMinimizedAttribute)
     // Before the report, which may fail: the window may have come forward either way.
-    let focusReturned = !wanted && returnFocus(to: front, from: app.pid)
+    let focusReturned = !wanted && view.restore(from: app.pid)
     result = try windowFlagReport("minimized", wanted: wanted, value: value, written: written, doing: wanted ? "minimizing the window" : "bringing the window back")
     if focusReturned { result["focus_returned"] = true }
   default:
@@ -394,7 +402,7 @@ func setWindow(app: AppIdentity, params: JSON) throws -> JSON {
 // MARK: Apps
 
 // Hiding and showing go through the app, so they work without its windows; showing never brings it forward.
-func setAppState(app: AppIdentity, params: JSON) throws -> JSON {
+private func setAppState(app: AppIdentity, params: JSON) throws -> JSON {
   let state = try string(params, "state")
   guard let running = try runningApplication(app) else {
     throw HelperError(code: "app_not_found", message: "\(app.name) is no longer running.")
@@ -405,12 +413,12 @@ func setAppState(app: AppIdentity, params: JSON) throws -> JSON {
   case "shown": hide = false
   default: throw HelperError(code: "invalid_request", message: "state is hidden or shown.")
   }
-  let front = onMain { NSWorkspace.shared.frontmostApplication }
+  let view = UsersView.now()
   try beginEffect()
-  _ = onMain { hide ? running.hide() : running.unhide() }
+  if hide { _ = onMain { running.hide() } } else { ShownWhileLocked.show(running) }
   let reached = waitFor({ onMain { running.isHidden } == hide }, seconds: settleSeconds)
   var result: JSON = ["delivery": "app", "hidden": onMain { running.isHidden }, "verified": reached]
-  if !hide, returnFocus(to: front, from: app.pid) { result["focus_returned"] = true }
+  if !hide, view.restore(from: app.pid) { result["focus_returned"] = true }
   return result
 }
 
@@ -440,11 +448,15 @@ func windowHasClosed(_ window: WindowAfterClose) -> Bool {
 
 // A window closes through its close button; an app quits as if the user chose Quit. Either may stop to ask about
 // unsaved work, which the agent then reads; nothing is ever forced.
+func requireOneThingToClose(_ params: JSON) throws {
+  guard params["quit"] as? Bool != true || (params["window"] == nil && params["id"] == nil) else {
+    throw HelperError(code: "invalid_request", message: "Give a window, or quit: true, not both.")
+  }
+}
+
 func closeWindowOrApp(app: AppIdentity, params: JSON) throws -> JSON {
+  try requireOneThingToClose(params)
   if params["quit"] as? Bool == true {
-    guard params["window"] == nil, params["id"] == nil else {
-      throw HelperError(code: "invalid_request", message: "Give a window, or quit: true, not both.")
-    }
     guard let running = try runningApplication(app) else {
       return ["delivery": "app", "quit": true, "verified": true]
     }

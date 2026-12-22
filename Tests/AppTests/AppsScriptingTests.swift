@@ -87,7 +87,7 @@ private let awkward = "quote \" apostrophe ' newline \n backslash \\ dash -- dol
     #expect(found.count == 3)
     #expect(found.first is NSNull)
     #expect(found.dropFirst().map { $0 as? String } == ["", "/Users/someone/a.numbers"])
-    helperError("action_failed") { try reachableDocumentPath(found[0]) }
+    helperError("action_failed") { try documentPath(found[0]) }
   }
 }
 

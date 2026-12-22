@@ -25,7 +25,7 @@ func usesCustomWindowRuntime(_ app: AppIdentity) throws -> Bool {
 }
 
 private func inspectWindowRuntime(_ path: String) -> Bool {
-  // Statically linked frameworks have no bundle to inspect. Read bounded chunks of the approved
+  // Statically linked frameworks have no bundle to inspect. Read bounded chunks of the app's
   // executable only. Overlap covers class names crossing a chunk boundary.
   do {
     let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
@@ -57,7 +57,7 @@ func clickIsExposed(_ point: CGPoint, number: CGWindowID) -> Bool {
 func requireClickWindow(app: AppIdentity, window: AXUIElement, number: CGWindowID, box: CGRect) throws {
   if let connection = currentConnection() {
     try connection.throwIfStopped()
-    try ApprovalGate.require(app, session: connection.session)
+    try AccessGate.require(app, session: connection.session)
   }
   try requireSameProcess(app)
   try requireUserNotWorking(in: app)

@@ -1,15 +1,15 @@
-// The settings people change in the Backstage window, in settings.json next to the app list.
+// The settings people change in the Backstage window, in settings.json.
 
 import Foundation
 import HelperLink
 
 enum Preferences {
   private static let menuBarKey = "showsMenuBarItem"
-  private static let everyAppKey = "allowsEveryApp"
+  private static let excludedKey = "excludedApps"
   private static let tabKey = "controlTab"
   private static let lockedWindowsKey = "worksInWindowsWhileLocked"
+  private static let awayKey = "usesScreenWhenAway"
   private static let askedAppDataKey = "askedAppData"
-  private static let computersKey = "allowedComputers"
 
   private static let lock = NSLock()
   private static var path: String { Configuration.directories.settingsPath }
@@ -27,6 +27,8 @@ enum Preferences {
   private static func set(_ key: String, _ value: Any) {
     lock.withLock {
       var settings = read()
+      // A file that cannot be read may still hold the apps the user excluded, so it is kept beside the new one.
+      if settings.isEmpty, FileManager.default.fileExists(atPath: path) { keepUnreadableFile() }
       settings[key] = value
       do {
         let data = try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys])
@@ -35,6 +37,16 @@ enum Preferences {
         // The window reads the settings again, so the switch shows the value that stayed.
         appLog.error("The setting \(key, privacy: .public) could not be saved: \(String(describing: error), privacy: .public)")
       }
+    }
+  }
+
+  private static func keepUnreadableFile() {
+    // try?: whether it can be read is the question.
+    guard let data = FileManager.default.contents(atPath: path), (try? JSONSerialization.jsonObject(with: data)) as? JSON == nil else { return }
+    do {
+      try writePrivateFile(data, to: path + ".unreadable")
+    } catch {
+      appLog.error("The unreadable settings could not be kept: \(String(describing: error), privacy: .public)")
     }
   }
 
@@ -47,29 +59,45 @@ enum Preferences {
     set { set(menuBarKey, newValue) }
   }
 
-  // Every app except those never available, without the list. Off by default.
-  static var allowsEveryApp: Bool {
-    get { value(everyAppKey) ?? false }
-    set { set(everyAppKey, newValue) }
+  // Whether the file or its list of excluded apps cannot be read, so it is not known which apps the user keeps agents out
+  // of. A missing file excludes none.
+  static var hidesExclusions: Bool {
+    lock.withLock {
+      guard FileManager.default.fileExists(atPath: path) else { return false }
+      // try?: whether it can be read is the question.
+      guard let data = FileManager.default.contents(atPath: path), let settings = (try? JSONSerialization.jsonObject(with: data)) as? JSON else { return true }
+      return settings[excludedKey].map { !($0 is [String]) } ?? false
+    }
   }
 
-  // Screenshots and input by coordinates while the screen is locked, through private window server calls and
-  // without verification. Off by default.
+  // The apps the user keeps agents out of, by bundle id. None by default.
+  static var excludedApps: Set<String> {
+    get { Set(value(excludedKey) ?? [String]()) }
+    set { set(excludedKey, newValue.sorted()) }
+  }
+
+  // See OpenAccess. Recorded when the app starts too, since the settings file it writes for something else would
+  // otherwise make a new user look like one from before.
+  static func confirmEveryApp() { set(OpenAccess.confirmedKey, true) }
+
+  // Reading windows from their pictures and acting in them while the screen is locked, through private window server
+  // calls. On by default, but someone with a list from 0.6 who has not agreed to more yet keeps what they had: off,
+  // unless they had switched it on.
   static var worksInWindowsWhileLocked: Bool {
-    get { value(lockedWindowsKey) ?? false }
+    get { value(lockedWindowsKey) ?? OpenAccess.isConfirmed(in: Configuration.directories) }
     set { set(lockedWindowsKey, newValue) }
+  }
+
+  // Agents may bring an app forward while the user is away from the Mac; see screenIsFree. Off by default.
+  static var usesScreenWhenAway: Bool {
+    get { value(awayKey) ?? false }
+    set { set(awayKey, newValue) }
   }
 
   // The apps whose data macOS has been asked about, by bundle id; see appDataState.
   static var askedAppData: Set<String> {
     get { Set(value(askedAppDataKey) ?? [String]()) }
     set { set(askedAppDataKey, newValue.sorted()) }
-  }
-
-  // The other Macs agents may reach with `computer`, by the name ssh reaches each under; see ComputerList.
-  static var allowedComputers: [String] {
-    get { (value(computersKey) ?? [String]()).filter { ComputerName.problem(with: $0) == nil } }
-    set { set(computersKey, newValue) }
   }
 
   static var lastTab: String? {

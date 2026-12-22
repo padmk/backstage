@@ -187,20 +187,19 @@ import Testing
     #expect(try clickWindow(own: "window 7", foreground: true) == "window 7")
   }
 
-  // The menu check runs right before each button goes down, so a Share button the first press brought under the
-  // point stops the next one, and the press that went down comes up.
-  @Test func aMenuDenialAfterAPressStopsTheNextOne() {
+  // The window check runs right before each button goes down, so another app's window the first press brought under
+  // the point stops the next one, and the press that went down comes up.
+  @Test func aCoveredWindowAfterAPressStopsTheNextOne() {
     var posted: [String] = []
-    var menuChecks = 0
-    var windowChecks = 0
+    var checks = 0
     helperError("not_allowed") {
-      try pressThroughSystem(count: 3, events: { ("down \($0)", "up \($0)") }, menuCheck: {
-        menuChecks += 1
-        if menuChecks == 2 { throw HelperError(code: "not_allowed", message: "A Share button is under the point now.") }
-      }, windowCheck: { windowChecks += 1 }, post: { event, _ in posted.append(event) })
+      try pressThroughSystem(count: 3, events: { ("down \($0)", "up \($0)") }, windowCheck: {
+        checks += 1
+        if checks == 2 { throw HelperError(code: "not_allowed", message: "Another app's window is under the point now.") }
+      }, post: { event, _ in posted.append(event) })
     }
     #expect(posted == ["down 1", "up 1"])
-    #expect(menuChecks == 2 && windowChecks == 1)
+    #expect(checks == 2)
   }
 }
 

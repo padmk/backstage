@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.7.0
+
+Agents get further with one call, and there is no list of allowed apps to keep any more.
+
+**What agents may use**
+
+- Agents may use every app. The list of allowed apps is gone, with its requests, the block on the Apple, Services and Share menus, the limits on folders and the approval of other Macs. An agent with a terminal could do all of that anyway.
+- Password managers, Keychain Access, authenticators, wallets, sign-in and permission prompts and Backstage itself are never operated, and secure field values are never returned, as before. Any other app can be excluded under Settings in the window.
+- After the update the window asks you once. Until you agree, only what you allowed before works: the apps and Macs on your list, or every app if that was on. Others answer `not_confirmed`, and work in windows on a locked screen stays off unless you had switched it on.
+- A question for you, such as this one or a missing permission, waits in the Backstage window behind your work, with one bounce in the Dock, instead of coming to the front.
+- `backstage approvals` is gone. `not_approved` and `computer_not_approved` no longer occur.
+
+**Faster work**
+
+- Controls are found by what they say: `press` with `name: "Save"`, `set_value` with `name` of the label beside the field, with `role` or `near` when several fit. The tool waits for the control (3 s by default), then looks in the app's other windows, and for views without elements in the window's picture. Only the whole name counts, so Save never presses Don't Save; several matches and partial ones are listed with their numbers, never guessed at.
+- `run_actions` takes up to 30 steps of any acting, waiting or reading tool, in one app or several, with `optional` steps. Names are looked up when a step runs, so a step can use what an earlier one opened.
+- A plan stops when a field shows another value than it was given (`value_differs`), and `backstage call run_actions` then ends with an error status.
+- The first action in an app reports what it changed too, without a read before it. Reports are shorter: an element with a new value is told once, under `updated`.
+- Less waiting: setting a value that is already there returns at once, and plans pause less between steps. The reply to a press the app took without a visible change says so plainly, so an agent does not read the window again and again.
+- `near` something that is not in the window matches nothing, where it used to be ignored when one control had the name, and never reaches a control in another row.
+- `describe_app` replaces `list_operations` and `list_menu_commands`: operations, menu commands, hints and notes on one page. `press` with `menu` or `shortcut` replaces `run_menu_command`, and `set_window` with `state` replaces `set_app_state`. `press_key` with a menu command's shortcut runs that command, also in the background.
+- `note` keeps a short tip about an app for later sessions; you see and remove notes in the window.
+- `window` also takes a title, and `get_window_state` a `query`.
+- `setup` always restarts Backstage once it has replaced the app. When only the command had changed, the old process kept running, and macOS turned it away from every app it had not used before, which showed as a missing window.
+- `backstage call <tool>` runs any tool from a shell and `backstage tools` explains them, for agents without MCP and for scripts.
+- When you are working in the app an agent needs, its request waits up to 10 s for a pause instead of failing at once.
+- 22 tools instead of 24, in 14,400 characters instead of 30,400; the instructions take 1,600 instead of 3,400. In a benchmark of five small tasks an agent needed 2 calls instead of 3, 6.2 s instead of 7.9 s and half the tokens (medians; [bench/README.md](bench/README.md#a-real-agent)).
+
+**While you work, and while the Mac is locked**
+
+- Nothing comes up over your work. An app an agent starts stays hidden while it is used, until you or the agent show it (`set_window` with `state: "shown"`); browsers and other Chromium or Electron apps, which are blank while hidden, start behind your windows. When an app that is already open puts up a window of its own, such as a dialog, the window it covers is back on top at once and the focus stays yours. No other window is moved, and an app that is already open is used where it is.
+- Agents work in windows while the screen is locked: `get_window_state` reads the text from the window's picture, `press`, `click_at`, `scroll` and `drag` take names, `wait_for` waits, `run_actions` runs plans, and replies say what changed. This was limited to unverified clicks by position before. *Work in windows while locked* is now on by default; turn it off under Settings.
+- Text recognition is prepared once after an update, in the background. The first recognition used to take up to half a minute.
+
+**Fixed**
+
+- A change that ran out of time after it was sent, here or on another Mac, answers `outcome_unknown` instead of `timeout`.
+- A plan cancelled after a ready operation had run says that steps ran, instead of `cancelled`.
+- `press` on an item in an open menu is refused when the app does not say whether it opens a submenu.
+- A settings file that cannot be read is kept as `settings.json.unreadable` instead of being replaced, and until it is corrected or deleted agents use no app, since it may exclude some.
+- An update while an agent works stops its request with `restarting` or `outcome_unknown` and puts back what was changed for a while, instead of ending the app in the middle.
+- When you switch to an app while a ready operation runs in it, you stay there.
+- Another Mac that runs an older Backstage says so when a call there fails.
+
+**The window**
+
+- New: the top says what agents are doing right now, Activity shows who used what, and Settings holds everything else on one page.
+- *Use the screen while I'm away* (off by default) lets agents bring apps forward after 2 minutes without input, until you are back.
+
+**macOS 27.3**
+
+- `setup` and the Allow button open System & App Protection Override, where macOS 27.3 gives a new Accessibility grant, and say what to press there. With a grant for chosen apps, Settings shows it and offers *Allow Every App*.
+- An app with a password field no longer gets the hidden AutoFill window listed as its first window.
+- An Accessibility grant that covers chosen apps only is recognized. For an app set to Ask First, or not chosen, Backstage has macOS ask you once and goes on when you agree; otherwise the agent gets `permission_missing` with the app's name. `backstage doctor` says when the grant is for chosen apps.
+
+Running sessions move to the new version on their next request. Their client learns the new tools if it supports `tools/list_changed`; otherwise start a new session.
+
 ## 0.6.2
 
 - `list_menu_commands` and `run_menu_command` read each menu item in one request to the app, so long menus list faster (Mail's 275 commands in about 100 to 200 ms instead of 350 to 900 ms on an M4 Pro) and reach the time limit less often. If the app fails to return a menu title, the list is marked `truncated` and `run_menu_command` returns `timeout`. An unreadable shortcut also stops a command requested by shortcut. You can still give its path.

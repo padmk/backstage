@@ -60,6 +60,14 @@ import Testing
       let tab = try KeyCombination.parse("tab")
       try postKey(tab, app: app)
       try postText("ab", app: app)
+      // What must stay true while typing, such as a locked screen, ends in the middle.
+      var checks = 0
+      #expect {
+        try postText("ab", app: app) {
+          checks += 1
+          if checks == 2 { throw HelperError(code: "stale_element", message: "Unlocked.") }
+        }
+      } throws: { ($0 as? HelperError)?.code == "outcome_unknown" && ($0 as? HelperError)?.message.contains("1 character") == true }
       let other = AppIdentity(pid: app.pid, bundleId: app.bundleId, name: app.name,
         processStart: ProcessStart(seconds: try #require(app.processStart).seconds + 1, microseconds: 0), path: nil)
       #expect { try postKey(tab, app: other) } throws: { ($0 as? HelperError)?.code == "app_changed" }

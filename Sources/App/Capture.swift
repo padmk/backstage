@@ -7,8 +7,7 @@ import ScreenCaptureKit
 
 private let captureTimeoutSeconds = 15
 
-private struct CapturedWindow: Sendable {
-  let png: Data
+struct CapturedWindow: Sendable {
   let image: CGImage
   let title: String
 }
@@ -45,6 +44,16 @@ func captureMatch(_ candidates: [CaptureCandidate], number: CGWindowID?, frame t
 }
 
 func captureWindow(pid: pid_t, window: AXUIElement, recognizeText: Bool = false) throws -> JSON {
+  let captured = try captureImage(pid: pid, window: window)
+  let image = captured.image
+  guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+    throw HelperError(code: "action_failed", message: "The image could not be encoded.")
+  }
+  let reply: JSON = ["png_base64": png.base64EncodedString(), "width": image.width, "height": image.height, "title": captured.title]
+  return recognizeText ? addingRecognizedText(to: reply, image: image) : reply
+}
+
+func captureImage(pid: pid_t, window: AXUIElement) throws -> CapturedWindow {
   try requirePermission(.screenRecording, for: "A screenshot")
   guard let target = frame(of: window) else {
     throw HelperError(code: "action_failed", message: "The window has no position.")
@@ -66,10 +75,7 @@ func captureWindow(pid: pid_t, window: AXUIElement, recognizeText: Bool = false)
       configuration.showsCursor = false
       let filter = SCContentFilter(desktopIndependentWindow: match)
       let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-      guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
-        throw HelperError(code: "action_failed", message: "The image could not be encoded.")
-      }
-      outcome.set(.success(CapturedWindow(png: data, image: image, title: match.title ?? "")))
+      outcome.set(.success(CapturedWindow(image: image, title: match.title ?? "")))
     } catch {
       outcome.set(.failure(error))
     }
@@ -77,8 +83,5 @@ func captureWindow(pid: pid_t, window: AXUIElement, recognizeText: Bool = false)
   guard let result = outcome.wait(until: .now() + .seconds(captureTimeoutSeconds)) else {
     throw HelperError(code: "timeout", message: "The capture did not finish in time.")
   }
-  let captured = try result.get()
-  let image = captured.image
-  let reply: JSON = ["png_base64": captured.png.base64EncodedString(), "width": image.width, "height": image.height, "title": captured.title]
-  return recognizeText ? addingRecognizedText(to: reply, image: image) : reply
+  return try result.get()
 }

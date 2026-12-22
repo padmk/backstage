@@ -29,7 +29,7 @@ let requestTimeout: TimeInterval = {
   guard environment["HELPER_TEST_HOME"] != nil, let seconds = environment["HELPER_TEST_TIMEOUT"].flatMap(Double.init), seconds > 0 else { return 200 }
   return seconds
 }()
-private let quitWait: TimeInterval = 3
+private let quitWait: TimeInterval = 10
 
 // One socket, read by its own thread. Replies go to the client's queue. The reader closes the descriptor, and only
 // through `close`, so no write or shut reaches a number the system has since given to another file.
@@ -120,7 +120,9 @@ final class HelperClient: @unchecked Sendable {
   // The app build this command belongs to, read when the command started: the app in the same bundle.
   private let expectedBuild: String?
   private let clientName: () -> String?
-  let sessionId = UUID().uuidString.lowercased()
+  let sessionId: String
+  // The session outlives this process: later commands go on with it.
+  private let sharesSession: Bool
 
   private let queue = DispatchQueue(label: "helper-client")
   // Orders a request's write and its cancel, so a cancel never reaches the helper before the request it names.
@@ -155,7 +157,9 @@ final class HelperClient: @unchecked Sendable {
   private let numberBase = Mutex(0)
   private var connectionsMade = 0
 
-  init(directories: Directories, managesHelper: Bool, expectedBuild: String?, clientName: @escaping () -> String? = { nil }) {
+  init(directories: Directories, managesHelper: Bool, expectedBuild: String?, sessionId: String? = nil, clientName: @escaping () -> String? = { nil }) {
+    self.sessionId = sessionId ?? UUID().uuidString.lowercased()
+    sharesSession = sessionId != nil
     self.directories = directories
     self.managesHelper = managesHelper
     self.expectedBuild = expectedBuild
@@ -259,7 +263,8 @@ final class HelperClient: @unchecked Sendable {
     if done.wait(wallTimeout: .now() + max(0, due.timeIntervalSinceNow)) == .timedOut {
       let message = written ? "The helper did not answer \(method) in time. It may or may not have run."
         : "\(method) waited too long behind other calls to the helper, so it was not sent."
-      let timedOut = finish(id, .failure(HelperFailure(code: "timeout", message: message)))
+      // A read that did not finish did nothing.
+      let timedOut = finish(id, .failure(HelperFailure(code: written && !isReadOnly(method) ? "outcome_unknown" : "timeout", message: message)))
       // Later requests must not run behind one whose caller has given up. A reply that came first leaves the
       // connection to the other calls, and so does a request that was never written.
       if timedOut, written { socket.shut() }
@@ -394,6 +399,8 @@ final class HelperClient: @unchecked Sendable {
     connectionsMade += 1
     if range.lowerBound > 1 { params["first_element_number"] = range.lowerBound }
     params["element_number_limit"] = range.upperBound
+    // Such a session has no number range of its own, so the helper picks one that no earlier run of it used.
+    if sharesSession { params["shared_session"] = true }
     do {
       return try send(socket, "hello", params, ticket: nil) as? JSON ?? [:]
     } catch {
@@ -439,6 +446,14 @@ final class HelperClient: @unchecked Sendable {
       return HelperFailure(code: nil, message: "\(Product.appName) is not installed. Run: \(commandHint()) setup")
     }
     return HelperFailure(code: nil, message: "This \(Product.commandName) command belongs to another build than the installed \(Product.appName). Restart this session, or run: \(commandHint()) setup")
+  }
+
+  // Ends the running helper, if there is one, and waits until it is gone. The next request starts a new one.
+  func quitHelper() {
+    // Nothing runs, or it is gone before it answers: either way there is nothing left to end.
+    _ = try? request("quit")
+    close()
+    waitForSocketToClose()
   }
 
   private func waitForSocketToClose() {

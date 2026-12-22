@@ -143,7 +143,7 @@ func showAudioCapturePrompt() {
   var tap = AudioObjectID(kAudioObjectUnknown)
   guard AudioHardwareCreateProcessTap(description, &tap) == noErr else { return }
   defer { AudioHardwareDestroyProcessTap(tap) }
-  // Only the prompt is wanted; without a device macOS shows none, and the Setup tab still says what to allow.
+  // Only the prompt is wanted; without a device macOS shows none, and the Settings tab still says what to allow.
   guard let device = try? aggregateDevice(tapping: description) else { return }
   defer { AudioHardwareDestroyAggregateDevice(device) }
   var procedure: AudioDeviceIOProcID?
@@ -299,12 +299,14 @@ func recordingLimit(requested: Double?, timeLeft: TimeInterval?) -> Double? {
 
 // Runs under the app's lock for the whole recording, so no other request starts or stops playback in the app
 // meanwhile, and after the check that the user is not working there, since the tap mutes the app.
-func recordAudio(app: AppIdentity, params: JSON, session: ApprovalSession, connection: Connection) throws -> JSON {
+func recordAudio(app: AppIdentity, params: JSON, session: AgentSession, connection: Connection) throws -> JSON {
   try requirePermission(.audioRecording, for: "Recording an app's sound")
   guard let limit = recordingLimit(requested: (params["seconds"] as? NSNumber)?.doubleValue,
                                    timeLeft: connection.deadline?.timeIntervalSinceNow) else { throw expiredError }
   let silence = max((params["until_silent"] as? NSNumber)?.doubleValue ?? defaultSilenceSeconds, 0.5)
-  let pressed = params["press"] as? Int
+  // Found before the recording runs, so waiting for the control is not part of it.
+  let press = params["press"] is Int || params["name"] is String
+    ? try prepareAction("press", app: app, params: params.merging(["element": params["press"]].compactMapValues { $0 }) { $1 }, session: session) : nil
 
   let folder = try newCopyFolder(.audioRecordings)
   let url = folder.appendingPathComponent(recordingFileName(appName: app.name, bundleId: app.bundleId, timestamp: timestampForFileName()))
@@ -321,14 +323,14 @@ func recordAudio(app: AppIdentity, params: JSON, session: ApprovalSession, conne
   var result: JSON = ["path": url.path, "muted_for_user": true]
   var ended = "time_limit"
   do {
-    if let pressed {
+    if let press {
       // Checked when the request began; making the tap took a moment, in which any of them may have changed.
-      try ApprovalGate.require(app, session: session)
+      try AccessGate.require(app, session: session)
       try requireSameProcess(app)
       try requireScreenUnlocked("record_audio", params: params, app: app, session: session)
-      try requireAccessibility()
-      result["press"] = try acting(app: app, session: session) {
-        try performAction("press", app: app, params: ["app": app.bundleId, "element": pressed], session: session)
+      try requireAccessibility(for: app)
+      result["press"] = try acting(app: app, session: session, before: baseline(app: app, params: press.params, session: session, given: press.baseline)) {
+        try performAction(press, app: app, session: session)
       }
     }
     while Date().timeIntervalSince(started) < limit {
@@ -338,12 +340,15 @@ func recordAudio(app: AppIdentity, params: JSON, session: ApprovalSession, conne
         ended = "app_quit"
         break
       }
+      // The user may exclude the app while it plays.
+      try AccessGate.require(app, session: session)
       if let last = recorder.state.lastSound, Date().timeIntervalSince(last) >= silence {
         ended = "silence"
         break
       }
       sleep(seconds: 0.05)
     }
+    try AccessGate.require(app, session: session)
   } catch {
     recorder.stop()
     // A folder left behind on failure holds no result and only takes space.

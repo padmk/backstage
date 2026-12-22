@@ -7,12 +7,15 @@ import HelperLink
 
 private let pressActions = ["AXPress", "AXConfirm", "AXPick", "AXOpen"]
 private let singleLineRoles: Set<String> = [kAXTextFieldRole, kAXComboBoxRole, "AXSearchField"]
-private let secureSubrole = "AXSecureTextField"
+private func isSecureField(_ element: AXUIElement) -> Bool {
+  isSecureField(role: stringAttribute(element, kAXRoleAttribute), subrole: readAttribute(element, kAXSubroleAttribute))
+}
 private let valueWatchChecks = 10
 private let valueWatchInterval = 0.05
+private let steadyValueChecks = 4
 
 func applicationElement(_ app: AppIdentity) throws -> AXUIElement {
-  try requireAccessibility()
+  try requireAccessibility(for: app)
   let element = AXUIElementCreateApplication(app.pid)
   prepareAccessibility(of: element, pid: app.pid)
   return element
@@ -21,30 +24,61 @@ func applicationElement(_ app: AppIdentity) throws -> AXUIElement {
 func selectWindow(_ application: AXUIElement, params: JSON) throws -> AXUIElement {
   let all = windows(of: application)
   guard !all.isEmpty else {
-    throw HelperError(code: "window_not_found", message: "The app has no window this helper can reach.")
+    try requireNotTurnedAway(readAttribute(application, kAXWindowsAttribute), isTrusted: AXIsProcessTrusted())
+    throw HelperError(code: "window_not_found", message: "The app has no window on this Space. It may be on another Space or in full screen (list_windows shows it), or closed: press with menu \"File > New…\" or launch_app with files opens one.")
   }
-  guard let index = params["window"] as? Int else { return all[0] }
-  guard all.indices.contains(index) else {
-    throw HelperError(code: "window_not_found", message: "Window \(index) does not exist; the app has \(all.count).")
+  let titles = all.map { stringAttribute($0, kAXTitleAttribute) ?? "" }
+  guard let index = try windowIndex(params["window"], titles: titles) else {
+    throw HelperError(code: "window_not_found", message: "There is no window \(params["window"] ?? ""). The app's windows: \(windowTitles(of: application, selected: nil)).")
   }
   return all[index]
 }
 
-private func header(app: AppIdentity, application: AXUIElement, selected: AXUIElement?) -> String {
-  var parts = ["app=\"\(app.name)\""]
-  // While the screen is locked only the window server knows the windows; they are numbered as screenshot takes them.
-  if isScreenLocked() {
-    let titles = lockedWindows(pid: app.pid).enumerated().map { "\($0.offset):\"\(clamped($0.element.title))\"" }
-    return (parts + ["windows=[\(titles.joined(separator: " "))]", "screen=locked"]).joined(separator: " ")
+// A window by its number, or by its title: the whole of it, or else a part only one window has. The front one when
+// none is asked for, nil when there is no such window.
+func windowIndex(_ wanted: Any?, titles: [String]) throws -> Int? {
+  guard let title = wanted as? String else {
+    // Only no window at all means the front one; anything else that is no number of a window finds none.
+    let index = wanted == nil ? 0 : wanted as? Int ?? -1
+    return titles.indices.contains(index) ? index : nil
   }
-  let all = windows(of: application)
-  let titles = all.enumerated().map { index, window -> String in
+  let name = plain(title)
+  let exact = titles.indices.filter { plain(titles[$0]) == name }
+  let fitting = exact.isEmpty ? titles.indices.filter { plain(titles[$0]).contains(name) } : exact
+  guard fitting.count < 2 else {
+    throw HelperError(code: "ambiguous", message: "\(fitting.count) windows fit \"\(title)\": \(fitting.map { "\($0):\"\(titles[$0])\"" }.joined(separator: " ")). Give the number.")
+  }
+  return fitting.first
+}
+
+// The app's windows by number and title, with a star at `selected`.
+func windowTitles(of application: AXUIElement, selected: AXUIElement?) -> String {
+  titleList(windows(of: application), selected: selected)
+}
+
+// The same, or nil when the app did not say which windows it has.
+func shownWindows(of application: AXUIElement) -> String? {
+  guard !isScreenLocked(), let list = windowList(of: application) else { return nil }
+  for window in list {
+    // A title the app fails to give would read as a window that lost it.
+    if case .unreadable = readAttribute(window, kAXTitleAttribute) { return nil }
+  }
+  return titleList(list, selected: nil)
+}
+
+private func titleList(_ windows: [AXUIElement], selected: AXUIElement?) -> String {
+  let titles = windows.enumerated().map { index, window -> String in
     let isSelected = selected.map { CFEqual($0, window) } ?? false
-    return "\(index)\(isSelected ? "*" : ""):\"\(clamped(stringAttribute(window, kAXTitleAttribute) ?? ""))\""
+    let sheet = hasModal(window) ? "+sheet" : ""
+    return "\(index)\(isSelected ? "*" : ""):\"\(clamped(stringAttribute(window, kAXTitleAttribute) ?? ""))\"\(sheet)"
   }
-  parts.append("windows=[\(titles.joined(separator: " "))]")
-  if let selected, hasModal(selected) { parts.append("modal=sheet") }
-  return parts.joined(separator: " ")
+  return "[\(titles.joined(separator: " "))]"
+}
+
+private func header(app: AppIdentity, application: AXUIElement, selected: AXUIElement?) -> String {
+  // While the screen is locked only the window server knows the windows; they are numbered as screenshot takes them.
+  if isScreenLocked() { return lockedHeader(app: app) }
+  return "app=\"\(app.name)\" windows=\(windowTitles(of: application, selected: selected))"
 }
 
 struct WindowRead {
@@ -56,7 +90,7 @@ struct WindowRead {
 }
 
 // `includeHeader` false leaves out the line about the app's windows, for repeated reads that only compare trees.
-func readTree(app: AppIdentity, params: JSON, session: ApprovalSession, shownToAgent: Bool,
+func readTree(app: AppIdentity, params: JSON, session: AgentSession, shownToAgent: Bool,
               seconds: TimeInterval = treeDeadlineSeconds, includeHeader: Bool = true) throws -> WindowRead {
   let application = try applicationElement(app)
   let maxElements = min(max(params["max_elements"] as? Int ?? defaultMaxElements, 1), 5000)
@@ -66,7 +100,8 @@ func readTree(app: AppIdentity, params: JSON, session: ApprovalSession, shownToA
     roots = [try session.table.element(number, pid: app.pid)]
   } else if params["menu_bar"] as? Bool == true {
     // An app without a menu bar answers with nothing, never with a window the agent did not ask for.
-    switch readAttribute(application, kAXMenuBarAttribute) {
+    let menuBar = readAttribute(application, kAXMenuBarAttribute)
+    switch menuBar {
     case .value(let value):
       guard let menu = cfCast(value, to: AXUIElement.self, typeID: AXUIElementGetTypeID()) else {
         throw HelperError(code: "window_not_found", message: "\(app.name) shows no menu bar.")
@@ -75,6 +110,7 @@ func readTree(app: AppIdentity, params: JSON, session: ApprovalSession, shownToA
     case .absent:
       throw HelperError(code: "window_not_found", message: "\(app.name) shows no menu bar.")
     case .unreadable(let error):
+      try requireNotTurnedAway(menuBar, isTrusted: AXIsProcessTrusted())
       throw error == .cannotComplete
         ? HelperError(code: "timeout", message: "\(app.name) did not answer while its menu bar was read. Try again.")
         : HelperError(code: "action_failed", message: "\(app.name)'s menu bar could not be read (AX error \(error.rawValue)).")
@@ -110,28 +146,112 @@ func returnFocus(to previous: NSRunningApplication?, from pid: pid_t) -> Bool {
 // The requests that act on an app, alone or as steps of run_actions.
 let actionMethods = Set(actionToolNames)
 
-// Runs one action without reporting its effect, which the caller does once for one action or a sequence.
-func performAction(_ method: String, app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
+// An action with its targets found: what was given by name is an element now, or a point where the picture says it.
+struct PreparedAction {
+  let tool: String
+  let params: JSON
+  // The lines of the elements found by name, for the reply.
+  var matched: [String] = []
+  var baseline: LastRead?
+  // Where the text was recognized, for a target the window shows only as a picture.
+  var pictured: PicturedWindow?
+}
+
+// A target that says nothing must not turn into typing or clicking wherever the focus is.
+func requireSaidTarget(_ params: JSON, prefix: String) throws {
+  guard params["\(prefix)element"] == nil, TargetQuery(params, prefix: prefix) == nil else { return }
+  if ["name", "role", "near"].contains(where: { params["\(prefix)\($0)"] != nil }) {
+    throw HelperError(code: "invalid_request", message: "\(prefix)name is empty. Give the control's name or role, or leave all of them out.")
+  }
+}
+
+// Finding a target by name can take up to 30 s, in which the user may exclude the app, start working in it or lock the
+// screen, and the app may quit, so all of that is checked again before the action.
+func prepareAction(_ tool: String, app: AppIdentity, params: JSON, session: AgentSession) throws -> PreparedAction {
+  session.table.beginStep()
+  // An end of a drag given by its number is checked before the other is looked for by name, which may find the same number.
+  for key in ["from_element", "to_element"] {
+    if let number = params[key] as? Int { _ = try session.table.element(number, pid: app.pid) }
+  }
+  let prepared = try findTargets(tool, app: app, params: params, session: session)
+  guard !prepared.matched.isEmpty else { return prepared }
+  if let connection = currentConnection(), tool != "read_text" { try waitForUser(in: app, connection: connection) }
+  try requireStillUsable(app, for: prepared, session: session)
+  return prepared
+}
+
+func requireStillUsable(_ app: AppIdentity, for prepared: PreparedAction, session: AgentSession) throws {
+  try AccessGate.require(app, session: session)
+  try requireSameProcess(app)
+  try requireScreenUnlocked(prepared.tool, params: prepared.params, app: app, session: session)
+}
+
+private func findTargets(_ tool: String, app: AppIdentity, params: JSON, session: AgentSession) throws -> PreparedAction {
+  var prepared = PreparedAction(tool: tool, params: params)
+  guard params["menu"] == nil, params["shortcut"] == nil else { return prepared }
+  var filled = params
+  var found: [String] = []
+  for prefix in tool == "drag" ? ["from_", "to_"] : [""] where params["\(prefix)element"] == nil {
+    guard let query = TargetQuery(params, prefix: prefix) else {
+      try requireSaidTarget(params, prefix: prefix)
+      continue
+    }
+    let search = try findTarget(query, tool: tool, app: app, params: params, session: session)
+    prepared.baseline = prepared.baseline ?? search.baseline
+    switch search.found {
+    case .element(let number, let line):
+      filled["\(prefix)element"] = number
+      found.append(line + (search.otherWindow.map { " in the window \"\(clamped($0))\", which is not in front" } ?? ""))
+    case .text(let line, let window):
+      guard ["press", "click_at", "drag"].contains(tool) else {
+        throw HelperError(code: "not_found", message: "\(query.text) shows only in the window's picture, not as an element \(tool) could use.")
+      }
+      filled["\(prefix)x"] = Double(line.frame.midX)
+      filled["\(prefix)y"] = Double(line.frame.midY)
+      if let other = prepared.pictured, !CFEqual(other.element, window.element) {
+        throw HelperError(code: "invalid_request", message: "Both ends must be in the same window.")
+      }
+      prepared.pictured = window
+      // For the report of the change; the click itself goes to the window of the picture.
+      filled["window"] = windows(of: AXUIElementCreateApplication(app.pid)).firstIndex { CFEqual($0, window.element) }
+      if tool == "press" {
+        return PreparedAction(tool: "click_at", params: filled, matched: ["the text \"\(line.text)\" in the window's picture"], baseline: prepared.baseline, pictured: window)
+      }
+      found.append("the text \"\(line.text)\" in the window's picture")
+    }
+  }
+  return PreparedAction(tool: tool, params: filled, matched: found, baseline: prepared.baseline, pictured: prepared.pictured)
+}
+
+// Runs one action without reporting its effect, which the caller does once for one action or a plan.
+func performAction(_ prepared: PreparedAction, app: AppIdentity, session: AgentSession) throws -> JSON {
+  // Reading the state before the action takes time too.
+  try requireStillUsable(app, for: prepared, session: session)
+  try requireUserNotWorking(in: app)
+  try requireScreenStillFree(prepared.params, session: session)
+  try prepared.pictured?.requireUnchanged()
+  var reply = try perform(prepared, app: app, session: session)
+  if !prepared.matched.isEmpty { reply["matched"] = prepared.matched.joined(separator: " → ") }
+  return reply
+}
+
+private func perform(_ prepared: PreparedAction, app: AppIdentity, session: AgentSession) throws -> JSON {
+  let (method, params) = (prepared.tool, prepared.params)
+  // Reading a long menu bar takes seconds, in which the user may start working in the app.
+  let check = {
+    try requireStillUsable(app, for: prepared, session: session)
+    try requireUserNotWorking(in: app)
+  }
   if method == "press" {
+    if params["menu"] != nil || params["shortcut"] != nil { return try runMenuCommand(app: app, params: params, beforeRunning: check) }
+    guard params["element"] != nil else { throw HelperError(code: "invalid_request", message: "Give element, name, menu or shortcut.") }
     let element = try session.table.element(integer(params, "element"), pid: app.pid)
     return try press(element, app: app, name: params["action"] as? String)
   }
-  let activating = method == "drag" || (method == "click_at" && params["foreground"] as? Bool != true)
-  // Each element is looked up once: the menu check and the action then act on the same one.
-  var elements = ActionElements(app: app, session: session)
+  // Each element is looked up once, so every part of the action uses the same one.
+  var elements = ActionElements(app: app, session: session, window: prepared.pictured?.element)
   for key in ["element", "from_element", "to_element"] {
-    if let number = params[key] as? Int {
-      let element = try session.table.element(number, pid: app.pid)
-      try requireAllowedMenu(element, app: app, activating: activating)
-      elements.resolved[key] = element
-    }
-  }
-  // The check can take a while, and a list can reuse an element for another row meanwhile: each element must still
-  // be what the agent read, and the one checked, when the action starts.
-  for (key, checked) in elements.resolved {
-    guard let number = params[key] as? Int, CFEqual(try session.table.element(number, pid: app.pid), checked) else {
-      throw HelperError(code: "stale_element", message: "The element changed while it was checked. Read the window state again.")
-    }
+    if let number = params[key] as? Int { elements.resolved[key] = try session.table.element(number, pid: app.pid) }
   }
   switch method {
   case "set_value": return try setValue(app: app, params: params, session: session, elements: elements)
@@ -139,7 +259,9 @@ func performAction(_ method: String, app: AppIdentity, params: JSON, session: Ap
   case "select_text": return try selectText(app: app, params: params, session: session, elements: elements)
   case "press_key":
     let key = try KeyCombination.parse(try string(params, "key"))
-    try requireAllowedKey(key, app: app)
+    // In the background most apps drop a shortcut sent as keys, while its command in the menus works.
+    if let ran = try runShortcut(key, app: app, beforeRunning: check) { return ran }
+    try requireNoMenuKey(key, app: app)
     try prepareInput(app: app, window: nil)
     try postKey(key, app: app)
     return ["delivery": "key_events", "verified": false]
@@ -153,7 +275,9 @@ func performAction(_ method: String, app: AppIdentity, params: JSON, session: Ap
 // The elements an action names, by argument, as performAction already looked them up; any other is looked up now.
 struct ActionElements {
   let app: AppIdentity
-  let session: ApprovalSession
+  let session: AgentSession
+  // The window points are in, where it is known better than by its number or title.
+  var window: AXUIElement?
   var resolved: [String: AXUIElement] = [:]
 
   func element(_ params: JSON, _ key: String = "element") throws -> AXUIElement {
@@ -165,11 +289,13 @@ struct ActionElements {
 func isShowMenuAction(_ name: String) -> Bool { name == "ShowMenu" || name == kAXShowMenuAction }
 
 // A nil action permits selection or a click. A refused press must never fall through to either.
-func backgroundPressAction(_ element: AXUIElement, name: String?, available: [String]?,
-                           in application: AXUIElement, reader: MenuReader) throws -> String? {
-  // Standard actions may be named without their AX prefix. Match an app's own actions as given.
-  let action = name.map { available?.contains($0) == true || $0.hasPrefix("AX") ? $0 : "AX\($0)" }
-  try requireAllowedMenu(element, in: application, reader: reader, activating: action != kAXCancelAction)
+func backgroundPressAction(_ element: AXUIElement, name: String?, available: [String]?, reader: MenuReader) throws -> String? {
+  // Standard actions may be named without their AX prefix, and an app's own ones as the state shows them.
+  let action = name.map { name in
+    if available?.contains(name) == true || name.hasPrefix("AX") { return name }
+    return available?.first { shownAction($0) == name } ?? "AX\(name)"
+  }
+  if action != kAXCancelAction { try requireNoMenuOpener(element, reader: reader) }
   if let action, isShowMenuAction(action) { throw menuRequiresUser }
   guard let available else {
     throw HelperError(code: "action_failed", message: "The element's actions could not be read, so nothing was pressed. Read the state again.")
@@ -177,7 +303,7 @@ func backgroundPressAction(_ element: AXUIElement, name: String?, available: [St
   if let action, let name {
     guard available.contains(action) else {
       let offered = available.filter { !isShowMenuAction($0) }
-      throw HelperError(code: "action_failed", message: "The element does not offer \(name). It offers: \(offered.joined(separator: ", ")).")
+      throw HelperError(code: "action_failed", message: "The element does not offer \(name). It offers: \(offered.map(shownAction).joined(separator: ", ")).")
     }
     return action
   }
@@ -188,8 +314,7 @@ func backgroundPressAction(_ element: AXUIElement, name: String?, available: [St
 }
 
 private func press(_ element: AXUIElement, app: AppIdentity, name: String?) throws -> JSON {
-  if let action = try backgroundPressAction(element, name: name, available: actions(of: element),
-                                           in: AXUIElementCreateApplication(app.pid), reader: MenuReader(appName: app.name)) {
+  if let action = try backgroundPressAction(element, name: name, available: actions(of: element), reader: MenuReader(appName: app.name)) {
     let outcome = try performAXAction(element, action)
     return try pressReply(outcome, name.map { "performing \($0)" } ?? "pressing the element", ["delivery": "accessibility", "action": action])
   }
@@ -205,7 +330,7 @@ private func press(_ element: AXUIElement, app: AppIdentity, name: String?) thro
   }
   let point = CGPoint(x: box.midX, y: box.midY)
   try prepareInput(app: app, window: elementAttribute(element, kAXWindowAttribute), points: [point])
-  try postAllowedClick(at: point, app: app, target: pointerTarget(for: element), count: 1)
+  try postCheckedClick(at: point, app: app, target: pointerTarget(for: element), count: 1)
   return ["delivery": "pointer_event", "verified": false]
 }
 
@@ -223,13 +348,14 @@ private func selectableSelfOrRow(_ element: AXUIElement) -> AXUIElement? {
   return nil
 }
 
-func setValue(app: AppIdentity, params: JSON, session: ApprovalSession, elements: ActionElements) throws -> JSON {
+func setValue(app: AppIdentity, params: JSON, session: AgentSession, elements: ActionElements) throws -> JSON {
   let element = try elements.element(params)
   let text = try string(params, "value")
   let foreground = params["foreground"] as? Bool == true
   let writable = isSettable(element, kAXValueAttribute)
   if foreground || (!writable && stringAttribute(element, kAXRoleAttribute) == kAXPopUpButtonRole) {
-    return try selectPopUpValue(text, control: element, app: app, session: session, foreground: foreground)
+    let select = { try selectPopUpValue(text, control: element, app: app, session: session, foreground: foreground) }
+    return try foreground ? UsersView.whileForward(select) : select()
   }
   guard writable else {
     throw HelperError(code: "not_settable", message: "This element's value cannot be set. Try type_text.")
@@ -248,8 +374,8 @@ func setValue(app: AppIdentity, params: JSON, session: ApprovalSession, elements
   let outcome = try setAXAttribute(element, kAXValueAttribute, value)
   guard outcome == .success else { throw axFailure(outcome, "setting the value") }
   // A secure field cannot be read back.
-  if stringAttribute(element, kAXSubroleAttribute) == secureSubrole { return ["delivery": "accessibility", "verified": false] }
-  if sameValue(before, value) { return ["delivery": "accessibility", "verified": true] }
+  if isSecureField(element) { return ["delivery": "accessibility", "verified": false] }
+  if sameValue(before, value), sameValue(attribute(element, kAXValueAttribute), value) { return ["delivery": "unchanged", "verified": true] }
   switch watchValue(of: element, from: before, until: value) {
   case .reached:
     return ["delivery": "accessibility", "verified": true]
@@ -269,7 +395,7 @@ func setValue(app: AppIdentity, params: JSON, session: ApprovalSession, elements
 // selection. Nil when the field cannot be reached that way, so the value is set directly instead.
 private func replaceThroughFieldEditor(_ element: AXUIElement, with text: String, before: AnyObject?) throws -> JSON? {
   guard let current = before as? String, singleLineRoles.contains(stringAttribute(element, kAXRoleAttribute) ?? ""),
-    stringAttribute(element, kAXSubroleAttribute) != secureSubrole else { return nil }
+    !isSecureField(element) else { return nil }
   if !boolAttribute(element, kAXFocusedAttribute) {
     try setAXAttribute(element, kAXFocusedAttribute, kCFBooleanTrue)
     sleep(seconds: 0.05)
@@ -279,7 +405,7 @@ private func replaceThroughFieldEditor(_ element: AXUIElement, with text: String
   var everything = CFRange(location: 0, length: (current as NSString).length)
   guard let range = AXValueCreate(.cfRange, &everything),
     try setAXAttribute(element, kAXSelectedTextRangeAttribute, range) == .success else { return nil }
-  if current == text { return ["delivery": "accessibility", "verified": true] }
+  if current == text, attribute(element, kAXValueAttribute) as? String == text { return ["delivery": "unchanged", "verified": true] }
   let outcome = try setAXAttribute(element, kAXSelectedTextAttribute, text as NSString)
   guard outcome == .success else { throw axFailure(outcome, "setting the value") }
   switch watchValue(of: element, from: current as NSString, until: text as NSString) {
@@ -307,14 +433,19 @@ private enum ValueWatch {
 // or, when a target is given, once it matches the target.
 private func watchValue(of element: AXUIElement, from before: AnyObject?, until target: AnyObject? = nil) -> ValueWatch {
   var outcome = ValueWatch.unchanged
+  var latest: AnyObject?
+  var sameChecks = 0
   for _ in 0..<valueWatchChecks {
     let current = attribute(element, kAXValueAttribute)
+    sameChecks = current != nil && sameValue(current, latest) ? sameChecks + 1 : 1
+    latest = current
     if current == nil, before != nil {
       outcome = .unreadable
     } else if let target, sameValue(current, target) {
       return .reached
     } else if !sameValue(current, before) {
-      if target == nil { return .changed }
+      // Another value than the one given that stays, such as a number the app limited, is what it will be.
+      if target == nil || sameChecks == steadyValueChecks { return .changed }
       outcome = .changed
     } else {
       outcome = .unchanged
@@ -331,23 +462,35 @@ func requireTextForKeys(_ text: String) throws {
   }
 }
 
+private func requireFocus(in window: AXUIElement, app: AppIdentity) throws {
+  let focused = elementAttribute(AXUIElementCreateApplication(app.pid), kAXFocusedUIElementAttribute)
+  let own = focused.flatMap { stringAttribute($0, kAXRoleAttribute) == kAXWindowRole ? $0 : elementAttribute($0, kAXWindowAttribute) }
+  guard let own, CFEqual(own, window) else {
+    throw HelperError(code: "action_failed", message: "The app's focus is not in that window, so nothing was typed. Give the field by name or element.")
+  }
+}
+
 // Once text may have arrived, no later route runs, so nothing is inserted twice.
-func typeText(app: AppIdentity, params: JSON, session: ApprovalSession, elements: ActionElements) throws -> JSON {
+func typeText(app: AppIdentity, params: JSON, session: AgentSession, elements: ActionElements) throws -> JSON {
   let text = try nonEmptyString(params, "text")
   guard let number = params["element"] as? Int else {
     try requireTextForKeys(text)
+    // Keys go wherever the app's focus is, which must be in the window asked for.
+    if params["window"] != nil { try requireFocus(in: selectWindow(applicationElement(app), params: params), app: app) }
     try prepareInput(app: app, window: nil)
-    try postAllowedText(text, app: app)
+    try postCheckedText(text, app: app)
     return ["delivery": "key_events", "verified": false]
   }
   let element = try elements.resolved["element"] ?? session.table.element(number, pid: app.pid)
-  let isSecure = stringAttribute(element, kAXSubroleAttribute) == secureSubrole
+  let isSecure = isSecureField(element)
   let isSingleLine = isSecure || singleLineRoles.contains(stringAttribute(element, kAXRoleAttribute) ?? "")
   if isSingleLine, text.contains(where: \.isNewline) {
     throw HelperError(code: "invalid_request", message: "This field holds one line. Use press_key with return to submit it.")
   }
 
   let before = isSecure ? nil : textAttribute(element, kAXValueAttribute)
+  // The app said it took the text, which does not show yet.
+  var mayHaveArrived = false
   if let before {
     // An unfocused one-line field is focused and given the text at its end through its editor, since a value
     // written around the editor may only show while the app keeps the old one.
@@ -380,6 +523,7 @@ func typeText(app: AppIdentity, params: JSON, session: ApprovalSession, elements
           if !isSingleLine || boolAttribute(element, kAXFocusedAttribute) {
             throw HelperError(code: "outcome_unknown", message: "The app accepted the text, but the element still shows the old value. Read the state before trying again.")
           }
+          mayHaveArrived = true
         }
       }
     }
@@ -402,6 +546,9 @@ func typeText(app: AppIdentity, params: JSON, session: ApprovalSession, elements
     }
   }
 
+  guard !mayHaveArrived else {
+    throw HelperError(code: "outcome_unknown", message: "The app accepted the text, but the field still shows the old value. Read the state before trying again.")
+  }
   // Keys go wherever the app's focus is, so they are sent only once it is on this element.
   try requireTextForKeys(text)
   try prepareInput(app: app, window: elementAttribute(element, kAXWindowAttribute))
@@ -411,13 +558,13 @@ func typeText(app: AppIdentity, params: JSON, session: ApprovalSession, elements
   guard let focused, CFEqual(focused, element) else {
     throw HelperError(code: "action_failed", message: "Could not focus this element, so nothing was typed.")
   }
-  try postAllowedText(text, app: app)
+  try postCheckedText(text, app: app)
   guard let before else { return ["delivery": "key_events", "verified": false] }
   if case .changed = watchValue(of: element, from: before as NSString) { return ["delivery": "key_events", "verified": true] }
   return ["delivery": "key_events", "verified": false]
 }
 
-func scroll(app: AppIdentity, params: JSON, session: ApprovalSession, elements: ActionElements) throws -> JSON {
+func scroll(app: AppIdentity, params: JSON, session: AgentSession, elements: ActionElements) throws -> JSON {
   let direction = try string(params, "direction")
   let pages = min(max(params["pages"] as? Int ?? 1, 1), 20)
   guard ["up", "down", "left", "right"].contains(direction) else {
@@ -453,6 +600,7 @@ func scroll(app: AppIdentity, params: JSON, session: ApprovalSession, elements: 
   guard vertical, let box = frame(of: element) else {
     throw HelperError(code: "action_failed", message: "No scroll bar or scroll action was found for this element.")
   }
+  try requireShown(app)
   try postScroll(at: CGPoint(x: box.midX, y: box.midY), target: pointerTarget(for: element), app: app, lines: Int32((forward ? -10 : 10) * pages))
   return ["delivery": "pointer_event", "verified": false]
 }
@@ -520,13 +668,14 @@ private func pageStep(area: AXUIElement, bar: AXUIElement, vertical: Bool) -> Do
 // Chromium ignores input to a window that is not key, so its window is made key inside the app first. An app
 // the user is working in already has its key window.
 func prepareInput(app: AppIdentity, window: AXUIElement?, points: [CGPoint] = []) throws {
+  if !points.isEmpty { try requireShown(app) }
   guard isChromiumApp(path: app.path),
         onMain({ NSRunningApplication(processIdentifier: app.pid)?.isActive }) == false else { return }
   let application = AXUIElementCreateApplication(app.pid)
   let target = window ?? elementAttribute(application, kAXMainWindowAttribute) ?? windows(of: application).first
   guard let target, let number = windowNumber(of: target) else { return }
   // Check before changing the key window, then check the hit again at dispatch.
-  for point in points { try requireAllowedPoint(point, app: app, target: pointerTarget(for: target)) }
+  for point in points { try requireNoMenuOpener(at: point, app: app, target: pointerTarget(for: target)) }
   _ = try makeKeyInApp(window: number, app: app, try beginEffect())
 }
 
@@ -567,7 +716,7 @@ private func exposesOnlyFrame(_ window: AXUIElement) -> Bool {
 }
 
 // A click at a point in window coordinates, or at an element's center.
-func clickAt(app: AppIdentity, params: JSON, session: ApprovalSession, elements: ActionElements) throws -> JSON {
+func clickAt(app: AppIdentity, params: JSON, session: AgentSession, elements: ActionElements) throws -> JSON {
   let application = try applicationElement(app)
   var style = try ClickStyle.parse(button: params["button"] as? String, modifiers: params["modifiers"] as? [String] ?? [],
                                    foreground: params["foreground"] as? Bool == true)
@@ -585,7 +734,7 @@ func clickAt(app: AppIdentity, params: JSON, session: ApprovalSession, elements:
     }
     let x = try number(params, "x")
     let y = try number(params, "y")
-    window = try selectWindow(application, params: params)
+    window = try elements.window ?? selectWindow(application, params: params)
     guard let box = frame(of: window) else {
       throw HelperError(code: "action_failed", message: "The window has no position.")
     }
@@ -596,19 +745,28 @@ func clickAt(app: AppIdentity, params: JSON, session: ApprovalSession, elements:
   }
   let count = params["count"] as? Int ?? 1
   if params["foreground"] as? Bool == true {
-    try postAllowedForegroundClick(at: point, app: app, window: window, count: count, style: style)
+    try UsersView.whileForward { try postForegroundClick(at: point, window: window, app: app, count: count, style: style) }
     return ["delivery": "foreground_pointer_event", "verified": false, "window": stringAttribute(window, kAXTitleAttribute) ?? ""]
   }
   try prepareInput(app: app, window: window, points: [point])
-  let target = pointerTarget(for: window)
+  let target = try pointerTarget(for: window, pictured: elements.window != nil)
   if target.window != nil, point.y >= target.origin.y + 32, !isChromiumApp(path: app.path) {
     style.uncounted = useUncountedClick(style: style, count: count, atCoordinates: params["element"] == nil,
                                        inactive: onMain { NSRunningApplication(processIdentifier: app.pid)?.isActive } == false) {
       exposesOnlyFrame(window)
     }
   }
-  try postAllowedClick(at: point, app: app, target: target, count: count, style: style)
+  try postCheckedClick(at: point, app: app, target: target, count: count, style: style)
   return ["delivery": "pointer_event", "verified": false, "window": stringAttribute(window, kAXTitleAttribute) ?? ""]
+}
+
+// Text found in a picture was found in one window, so the event needs that window's number.
+private func pointerTarget(for window: AXUIElement, pictured: Bool) throws -> PointerTarget {
+  let target = pointerTarget(for: window)
+  guard !pictured || target.window != nil else {
+    throw HelperError(code: "action_failed", message: "The window that shows the text could not be addressed, so nothing was clicked. Try click_at with x and y.")
+  }
+  return target
 }
 
 // Each end is an element's center or a point in window coordinates; the window is the element's, or the one chosen.
@@ -628,14 +786,14 @@ private func dragPoint(_ end: String, params: JSON, elements: ActionElements, wi
   return (CGPoint(x: box.minX + x, y: box.minY + y), window)
 }
 
-func drag(app: AppIdentity, params: JSON, session: ApprovalSession, elements: ActionElements) throws -> JSON {
-  let window = try selectWindow(try applicationElement(app), params: params)
+func drag(app: AppIdentity, params: JSON, session: AgentSession, elements: ActionElements) throws -> JSON {
+  let window = try elements.window ?? selectWindow(try applicationElement(app), params: params)
   let start = try dragPoint("from", params: params, elements: elements, window: window)
   let end = try dragPoint("to", params: params, elements: elements, window: window)
   guard CFEqual(start.window, end.window) else {
     throw HelperError(code: "invalid_request", message: "Both ends must be in the same window.")
   }
   try prepareInput(app: app, window: start.window, points: [start.point, end.point])
-  try postAllowedDrag(from: start.point, to: end.point, app: app, target: pointerTarget(for: start.window))
+  try postCheckedDrag(from: start.point, to: end.point, app: app, target: pointerTarget(for: start.window, pictured: elements.window != nil))
   return ["delivery": "pointer_event", "verified": false]
 }

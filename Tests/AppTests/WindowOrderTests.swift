@@ -1,0 +1,164 @@
+// Which of the user's windows come up again after an app put one of its own over them.
+
+@testable import App
+import AppKit
+import Synchronization
+import Testing
+
+@Suite struct WindowOrderTests {
+  private let agentsApp: pid_t = 9
+  private let left = CGRect(x: 0, y: 0, width: 100, height: 100), right = CGRect(x: 200, y: 0, width: 100, height: 100)
+
+  private func order(_ windows: (CGWindowID, pid_t, CGRect)...) -> WindowOrder {
+    WindowOrder(windows: windows.map { WindowOrder.Window(number: $0.0, pid: $0.1, bounds: $0.2) })
+  }
+
+  private func raised(_ before: WindowOrder, _ after: WindowOrder) -> [CGWindowID] { before.toRaise(over: agentsApp, in: after).map(\.number) }
+
+  @Test func aWindowTheAppsOwnCameOverIsRaised() {
+    #expect(raised(order((1, 1, left), (9, 9, left)), order((9, 9, left), (1, 1, left))) == [1])
+    // A dialog that was not there before.
+    #expect(raised(order((1, 1, left), (2, 2, right)), order((10, 9, right), (1, 1, left), (2, 2, right))) == [2])
+  }
+
+  @Test func nothingIsRaisedWhenTheUserSeesTheSame() {
+    let same = order((1, 1, left), (9, 9, left))
+    #expect(raised(same, same) == [])
+    // The app was above that window before, or covers nothing.
+    #expect(raised(order((9, 9, left), (1, 1, left)), order((9, 9, left), (1, 1, left))) == [])
+    #expect(raised(order((1, 1, left), (9, 9, right)), order((9, 9, right), (1, 1, left))) == [])
+  }
+
+  @Test func windowsKeepTheirOwnOrder() {
+    // 1 lay over a part of 2, so raising 2 alone would cover it. From back to front.
+    let part = CGRect(x: 0, y: 0, width: 50, height: 100)
+    let before = order((1, 1, part), (2, 2, left), (3, 3, right), (9, 9, left))
+    #expect(raised(before, order((1, 1, part), (9, 9, left), (2, 2, left), (3, 3, right))) == [2, 1])
+  }
+
+  // macOS puts a raised window right below those of the app with the focus, so it stays covered while the agent's app is
+  // above that one too, wherever on the screen it is.
+  @Test func theFocusedAppsWindowGoesFirstWhereTheAppCameOverIt() {
+    func raised(_ before: WindowOrder, _ after: WindowOrder) -> [CGWindowID] { before.toRaise(over: agentsApp, in: after, front: 1).map(\.number) }
+    let before = order((1, 1, right), (2, 2, left), (9, 9, left))
+    #expect(raised(before, order((9, 9, left), (1, 1, right), (2, 2, left))) == [1, 2])
+    #expect(raised(before, order((1, 1, right), (9, 9, left), (2, 2, left))) == [2])
+    // Covering nothing, it is left alone.
+    #expect(raised(order((1, 1, right), (9, 9, left)), order((9, 9, left), (1, 1, right))) == [])
+    #expect(raised(order((1, 1, left), (9, 9, left)), order((9, 9, left), (1, 1, left))) == [1])
+  }
+
+  // Raised, it would show in full for a moment, as a large one behind three others did at each dialog.
+  @Test func aWindowTheUserDidNotSeeIsNotRaised() {
+    let before = order((1, 1, right), (2, 2, left), (3, 3, left.union(right)), (9, 9, left))
+    #expect(raised(before, order((1, 1, right), (10, 9, left), (9, 9, left), (2, 2, left), (3, 3, left.union(right)))) == [2])
+    // Of nothing visible, nothing.
+    #expect(raised(before, order((1, 1, right), (2, 2, left), (10, 9, left), (9, 9, left), (3, 3, left.union(right)))) == [])
+  }
+
+  @Test func whatWasSeenShowsAgainFromAnyOrder() {
+    var random = SystemRandomNumberGenerator()
+    for _ in 0..<300 {
+      let before = WindowOrder(windows: (1...7).map { number in
+        let box = CGRect(x: Int.random(in: 0...6, using: &random) * 10, y: Int.random(in: 0...6, using: &random) * 10, width: Int.random(in: 1...6, using: &random) * 10, height: Int.random(in: 1...6, using: &random) * 10)
+        return WindowOrder.Window(number: CGWindowID(number), pid: number == 7 ? agentsApp : pid_t(number), bounds: box)
+      })
+      let dialog = WindowOrder.Window(number: 10, pid: agentsApp, bounds: CGRect(x: 20, y: 20, width: 40, height: 40))
+      let now = WindowOrder(windows: [dialog, before.windows[6]] + before.windows.dropLast())
+      let after = now.raising(before.toRaise(over: agentsApp, in: now, front: 1), front: 1)
+      for x in 0..<12 { for y in 0..<12 {
+        let point = CGPoint(x: x * 10 + 5, y: y * 10 + 5)
+        let seen = before.windows.first { $0.bounds.contains(point) }, shown = after.windows.first { $0.bounds.contains(point) }
+        if let seen, seen.pid != agentsApp { #expect(shown == seen, "\(point) \(numbers(before)) \(numbers(after))") }
+      } }
+    }
+  }
+
+  @Test func aWindowTheUserClosedMeanwhileIsLeftOut() {
+    #expect(raised(order((1, 1, left), (2, 2, left), (9, 9, left)), order((9, 9, left), (2, 2, left))) == [2])
+  }
+
+  private func numbers(_ order: WindowOrder) -> [CGWindowID] { order.windows.map(\.number) }
+
+  // A sheet on a window that was over another one already hides nothing more of it.
+  @Test func aDialogWithinTheAppsOwnWindowCoversNothingNew() {
+    let before = order((9, 9, left), (1, 1, left), (2, 2, left))
+    #expect(raised(before, order((10, 9, left.insetBy(dx: 20, dy: 20)), (9, 9, left), (1, 1, left), (2, 2, left))) == [])
+    let half = CGRect(x: 0, y: 0, width: 50, height: 100)
+    #expect(raised(order((9, 9, half), (1, 1, left), (2, 2, left)), order((10, 9, left), (9, 9, half), (1, 1, left), (2, 2, left))) == [1])
+  }
+
+  @Test func whatTheUserRearrangesMeanwhileStays() {
+    let before = order((1, 1, left), (2, 2, left), (9, 9, left), (3, 3, left))
+    // They went to 3 and opened 4.
+    let now = order((9, 9, left), (4, 4, left), (3, 3, left), (1, 1, left), (2, 2, left))
+    #expect(numbers(before.adopting(now, apartFrom: agentsApp)) == [4, 9, 3, 1, 2])
+    #expect(numbers(before.adding(now, apartFrom: agentsApp)) == [1, 2, 9, 4, 3])
+  }
+
+  @Test func theFocusGoesBackAtOnceToTheAppTheUserWasInLast() {
+    var keeper = FocusKeeper(app: agentsApp, users: 1)
+    #expect(keeper.appToReturnTo(front: 1) { false } == nil)
+    #expect(keeper.appToReturnTo(front: agentsApp) { false } == 1)
+    // They went on to another app meanwhile.
+    #expect(keeper.appToReturnTo(front: 2) { false } == nil)
+    #expect(keeper.appToReturnTo(front: agentsApp) { false } == 2)
+  }
+
+  @Test func aUserWhoWentToTheAppIsNotSentBackMeanwhile() {
+    var keeper = FocusKeeper(app: agentsApp, users: 1)
+    #expect(keeper.appToReturnTo(front: agentsApp) { true } == nil)
+    // Asked as the app comes forward, not again later.
+    #expect(keeper.appToReturnTo(front: agentsApp) { false } == nil)
+    // They were in it from the start.
+    var own = FocusKeeper(app: agentsApp, users: agentsApp)
+    #expect(own.appToReturnTo(front: agentsApp) { false } == nil)
+  }
+
+  @Test func anAppThatInsistsIsNotFoughtForever() {
+    var keeper = FocusKeeper(app: agentsApp, users: 1)
+    let returns = (0..<50).compactMap { _ in keeper.appToReturnTo(front: agentsApp) { false } }
+    #expect(returns.count == 5)
+  }
+
+  // Backstage's own window can be the covered one. Requests run on threads of their own, and macOS 27.3 ends an app that
+  // orders a window from one of those.
+  @Test func theAppsOwnWindowIsRaisedOnTheMainThread() async throws {
+    let number = await MainActor.run { () -> Int in
+      _ = NSApplication.shared.setActivationPolicy(.prohibited)
+      let window = RaisedWindow(contentRect: NSRect(x: 0, y: 0, width: 120, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.alphaValue = 0
+      window.orderBack(nil)
+      return window.windowNumber
+    }
+    let target = WindowOrder.Window(number: CGWindowID(number), pid: getpid(), bounds: .zero)
+    await withCheckedContinuation { done in
+      Thread.detachNewThread {
+        UsersView.raise([target], front: nil)
+        done.resume()
+      }
+    }
+    #expect(RaisedWindow.onMainThread.withLock { $0 } == [true])
+    await MainActor.run { NSApplication.shared.window(withWindowNumber: number)?.close() }
+  }
+}
+
+private final class RaisedWindow: NSWindow {
+  // For each time it was brought up, whether that was on the main thread.
+  nonisolated static let onMainThread = Mutex<[Bool]>([])
+  override func orderFrontRegardless() {
+    Self.onMainThread.withLock { $0.append(Thread.isMainThread) }
+    super.orderFrontRegardless()
+  }
+}
+
+// Chromium is blank while hidden, so its apps are the ones that start behind the user's windows instead.
+@Test(arguments: [("Electron Framework.framework", false), ("Google Chrome Framework.framework/Versions/Current/Helpers", false), ("Sparkle.framework", true)])
+func onlyChromiumAppsStartShown(framework: String, isHidden: Bool) throws {
+  let app = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".app")
+  try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents/Frameworks/" + framework), withIntermediateDirectories: true)
+  // A folder left behind only takes space.
+  defer { try? FileManager.default.removeItem(at: app) }
+  #expect(startsHidden(path: app.path) == isHidden)
+}

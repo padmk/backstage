@@ -1,7 +1,7 @@
-// What the Backstage window shows, read from the app list, the decision log, macOS and the settings,
-// and the changes people make there.
+// What the Backstage window shows, read from the activity log, macOS and the settings, and the changes people make there.
 
 import AppKit
+import HelperLink
 import SwiftUI
 
 // The name is looked up once, when the row is made, since the list sorts and redraws by it.
@@ -17,42 +17,61 @@ struct AppRow: Identifiable, Equatable {
   }
 }
 
-// The apps on the list, by name; shared by the window and the menu bar item.
-func approvedApps() -> [AppRow] {
-  ApprovalStore.list().compactMap { $0["bundle_id"].map(AppRow.init) }
-    .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+func appRows(_ bundleIds: Set<String>) -> [AppRow] {
+  bundleIds.map(AppRow.init).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
 }
 
-// What the window reads each second. These calls reach tccd, LaunchServices, other apps' databases and files,
-// so they run off the main thread.
-private struct Reading {
-  let accessibility: Bool
-  let permissions: [SystemPermission: PermissionState]
-  let rows: [AppRow]
-  let recent: [DecisionRecord]
-  let appNames: [String: String]
-  let grants: [String: GrantState]
-  let relevantGrants: [AppGrant]
-  let login: LoginState
-  let showsMenuBarItem: Bool
-  let allowsEveryApp: Bool
-  let worksInWindowsWhileLocked: Bool
-  let computers: [String]
+struct NoteRow: Equatable {
+  let app: AppRow
+  let note: AppNote
+}
+
+// The grants of other apps, read less often than the rest: each costs a call to tccd or to another app's files.
+private struct GrantReading {
+  let relevant: [AppGrant]
+  let states: [String: GrantState]
 
   init() {
+    relevant = installedAppGrants()
+    states = Dictionary(uniqueKeysWithValues: relevant.map { ($0.id, grantState($0)) })
+  }
+}
+
+// What the window reads each second, off the main thread.
+private struct Reading {
+  let accessibility: Bool
+  let accessibilityIsLimited: Bool
+  let permissions: [SystemPermission: PermissionState]
+  let excluded: [AppRow]
+  let recent: [ActivityRecord]
+  let appNames: [String: String]
+  let notes: [NoteRow]
+  let login: LoginState
+  let showsMenuBarItem: Bool
+  let usesScreenWhenAway: Bool
+  let worksInWindowsWhileLocked: Bool
+  let needsConfirmation: Bool
+  let use: AgentUse?
+  let clients: [String]
+  let grants: GrantReading?
+
+  init(withGrants: Bool) {
     accessibility = AXIsProcessTrusted()
+    accessibilityIsLimited = accessibilityIsForChosenApps
     permissions = Dictionary(uniqueKeysWithValues: SystemPermission.allCases.map { ($0, permissionState($0)) })
-    rows = approvedApps()
-    recent = recentDecisions(limit: 50)
-    let names = Dictionary(rows.map { ($0.bundleId, $0.name) }, uniquingKeysWith: { first, _ in first })
-    appNames = Dictionary(Set(recent.map(\.bundleId)).map { ($0, names[$0] ?? AppRow(bundleId: $0).name) }, uniquingKeysWith: { first, _ in first })
-    allowsEveryApp = Preferences.allowsEveryApp
-    relevantGrants = appGrants(forListed: Set(rows.map(\.bundleId)), everyApp: allowsEveryApp)
-    grants = Dictionary(uniqueKeysWithValues: relevantGrants.map { ($0.id, grantState($0)) })
+    excluded = appRows(Preferences.excludedApps)
+    recent = recentActivity(limit: 50)
+    appNames = Dictionary(uniqueKeysWithValues: Set(recent.map(\.bundleId)).map { ($0, AppRow(bundleId: $0).name) })
+    notes = AppNotes.all.flatMap { bundleId, notes in notes.map { NoteRow(app: AppRow(bundleId: bundleId), note: $0) } }
+      .sorted { $0.note.time > $1.note.time }
     login = LaunchAtLogin.state
     showsMenuBarItem = Preferences.showsMenuBarItem
+    usesScreenWhenAway = Preferences.usesScreenWhenAway
     worksInWindowsWhileLocked = Preferences.worksInWindowsWhileLocked
-    computers = ComputerList.allowed
+    needsConfirmation = !OpenAccess.isConfirmed(in: Configuration.directories)
+    use = LiveActivity.current
+    clients = connectedClients()
+    grants = withGrants ? GrantReading() : nil
   }
 }
 
@@ -60,6 +79,8 @@ let accessibilityId = "accessibility"
 
 @MainActor final class ControlModel: ObservableObject {
   @Published var accessibility = false
+  // The user lets Backstage control chosen apps only (macOS 27.3).
+  @Published var accessibilityIsLimited = false
   // What macOS answers this process, which is what agents get.
   @Published var permissions: [SystemPermission: PermissionState] = [:]
   @Published var permissionRequests: [PermissionRequest] = []
@@ -69,48 +90,43 @@ let accessibilityId = "accessibility"
   @Published var prompting: Set<SystemPermission> = []
   private var lastSettingsCheck = Date.distantPast
   private var checkingSettings = false
-  @Published var rows: [AppRow] = []
-  @Published var requests: [ApprovalRequest] = []
-  @Published var recent: [DecisionRecord] = []
+  @Published var excluded: [AppRow] = []
+  @Published var recent: [ActivityRecord] = []
   // The names of the apps in recent, by bundle id.
   @Published var appNames: [String: String] = [:]
   @Published var grants: [String: GrantState] = [:]
-  // The grants of apps on the list, or of every installed app while Allow every app is on.
+  // The grants of installed apps with ready operations.
   @Published var relevantGrants: [AppGrant] = []
   @Published var asking: Set<String> = []
   @Published var problem: String?
   @Published var login = LoginState.unavailable
   @Published var loginProblem: String?
   @Published var showsMenuBarItem = false
-  @Published var allowsEveryApp = false
+  @Published var usesScreenWhenAway = false
   @Published var worksInWindowsWhileLocked = false
-  // Other Macs agents may reach with `computer`, and those asked for.
-  @Published var computers: [String] = []
-  @Published var computerRequests: [ComputerRequest] = []
+  @Published var needsConfirmation = false
+  @Published var notes: [NoteRow] = []
+  @Published var headline = Headline(accessibility: true, needsConfirmation: false, use: nil, clients: [])
   private let live: Bool
   private var timer: Timer?
   private let reader = DispatchQueue(label: "control-model.read", qos: .userInitiated)
   // One read at a time; a refresh asked for meanwhile reads again when it ends, so it sees the latest change.
   private var reading = false
   private var readAgain = false
+  private var lastGrants = Date.distantPast
+  private static let grantSeconds = 5.0
 
   // A live model refreshes every second; a fixed one, for rendering a state, does not read anything. The first
   // read is made at once, so the window opens with its content.
   init(live: Bool = true) {
     self.live = live
     guard live else { return }
-    apply(Reading())
+    apply(Reading(withGrants: false))
     // A timer scheduled from the main thread fires on the main run loop.
     timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
   }
 
   isolated deinit { timer?.invalidate() }
-
-  // Screen Recording is optional: only screenshots need it.
-  var permissionsMissing: Bool { !accessibility }
-
-  // Grants of apps on the list that macOS has not given, which the Apps tab points to.
-  var grantsWaiting: Bool { relevantGrants.contains { [.notAsked, .denied].contains(grants[$0.id] ?? .unknown) } }
 
   // Called on the main thread; reads in the background and publishes there.
   func refresh() {
@@ -120,8 +136,10 @@ let accessibilityId = "accessibility"
       return
     }
     reading = true
+    let withGrants = Date().timeIntervalSince(lastGrants) >= Self.grantSeconds
+    if withGrants { lastGrants = Date() }
     reader.async {
-      let reading = Reading()
+      let reading = Reading(withGrants: withGrants)
       DispatchQueue.main.async {
         self.apply(reading)
         self.reading = false
@@ -136,34 +154,34 @@ let accessibilityId = "accessibility"
   private func apply(_ reading: Reading) {
     let trusted = reading.accessibility
     if trusted != accessibility { accessibility = trusted }
+    if reading.accessibilityIsLimited != accessibilityIsLimited { accessibilityIsLimited = reading.accessibilityIsLimited }
     let current = reading.permissions
     if current != permissions { permissions = current }
     for (permission, state) in current where state == .granted { PermissionRequests.remove(permission) }
     let asked = PermissionRequests.all
     if asked != permissionRequests { permissionRequests = asked }
-    if reading.grants != grants { grants = reading.grants }
+    if let read = reading.grants {
+      if read.states != grants { grants = read.states }
+      if read.relevant.map(\.id) != relevantGrants.map(\.id) || read.relevant.map(\.name) != relevantGrants.map(\.name) { relevantGrants = read.relevant }
+    }
     let done = inSettings.filter { id in
-      if id == accessibilityId { return trusted }
+      if id == accessibilityId { return trusted && !reading.accessibilityIsLimited }
       if let permission = SystemPermission(rawValue: id) { return current[permission] == .granted }
       return grants[id] == .granted
     }
     if !done.isEmpty { inSettings.subtract(done) }
     checkSettingsIfWaiting()
-    if reading.rows != rows { rows = reading.rows }
-    let waiting = ApprovalRequests.all
-    if waiting != requests { requests = waiting }
+    if reading.excluded != excluded { excluded = reading.excluded }
     if reading.recent != recent { recent = reading.recent }
     if reading.appNames != appNames { appNames = reading.appNames }
-    if reading.relevantGrants.map(\.id) != relevantGrants.map(\.id) || reading.relevantGrants.map(\.name) != relevantGrants.map(\.name) {
-      relevantGrants = reading.relevantGrants
-    }
+    if reading.notes != notes { notes = reading.notes }
     if reading.login != login { login = reading.login }
     if reading.showsMenuBarItem != showsMenuBarItem { showsMenuBarItem = reading.showsMenuBarItem }
-    if reading.allowsEveryApp != allowsEveryApp { allowsEveryApp = reading.allowsEveryApp }
+    if reading.usesScreenWhenAway != usesScreenWhenAway { usesScreenWhenAway = reading.usesScreenWhenAway }
     if reading.worksInWindowsWhileLocked != worksInWindowsWhileLocked { worksInWindowsWhileLocked = reading.worksInWindowsWhileLocked }
-    if reading.computers != computers { computers = reading.computers }
-    let askedComputers = ComputerList.requests
-    if askedComputers != computerRequests { computerRequests = askedComputers }
+    if reading.needsConfirmation != needsConfirmation { needsConfirmation = reading.needsConfirmation }
+    let now = Headline(accessibility: trusted, needsConfirmation: reading.needsConfirmation, use: reading.use, clients: reading.clients)
+    if now != headline { headline = now }
   }
 
   // macOS asks one prompt at a time and waits for the answer, so the requests run in turn, off the main thread.
@@ -175,6 +193,7 @@ let accessibilityId = "accessibility"
         requestGrant(grant)
         DispatchQueue.main.async {
           self.asking.remove(grant.id)
+          self.lastGrants = .distantPast
           self.refresh()
         }
       }
@@ -213,10 +232,9 @@ let accessibilityId = "accessibility"
   }
 
   func allowAccessibility() {
-    if !isTrustedAskingForAccessibility() {
-      openPrivacyPane("Privacy_Accessibility")
-      inSettings.insert(accessibilityId)
-    }
+    guard !isTrustedAskingForAccessibility() else { return }
+    openPrivacyPane("Privacy_Accessibility")
+    inSettings.insert(accessibilityId)
   }
 
   // A grant macOS has already answered changes only in System Settings.
@@ -241,11 +259,32 @@ let accessibilityId = "accessibility"
     }
   }
 
-  func remove(_ row: AppRow) {
+  func exclude(_ url: URL) {
+    guard let bundleId = Bundle(url: url)?.bundleIdentifier else {
+      problem = ControlTexts.cannotExclude
+      return
+    }
+    Preferences.excludedApps.insert(bundleId)
+    writeActivity(client: settingsClient, bundleId: bundleId, event: "excluded")
+    problem = Preferences.excludedApps.contains(bundleId) ? nil : ControlTexts.saveFailed
+    refresh()
+  }
+
+  func include(_ row: AppRow) {
+    Preferences.excludedApps.remove(row.bundleId)
+    writeActivity(client: settingsClient, bundleId: row.bundleId, event: "included")
+    refresh()
+  }
+
+  func confirmEveryApp() {
+    Preferences.confirmEveryApp()
+    writeActivity(client: settingsClient, bundleId: "*", event: "every_app_confirmed")
+    refresh()
+  }
+
+  func remove(_ entry: NoteRow) {
     do {
-      if try ApprovalStore.revoke(bundleId: row.bundleId) {
-        writeDecisionLog(client: settingsClient, bundleId: row.bundleId, decision: "removed")
-      }
+      try AppNotes.remove(entry.note.id, from: entry.app.bundleId)
       problem = nil
     } catch {
       problem = ControlTexts.saveFailed
@@ -253,77 +292,15 @@ let accessibilityId = "accessibility"
     refresh()
   }
 
-  func add(_ url: URL) {
-    guard let bundleId = Bundle(url: url)?.bundleIdentifier else {
-      problem = ControlTexts.cannotAdd
-      return
-    }
-    do {
-      try addToList(AppIdentity(pid: 0, bundleId: bundleId, name: url.deletingPathExtension().lastPathComponent, processStart: nil, path: url.path), by: settingsClient)
-      problem = nil
-      // The user is here now, so macOS asks now for what the app's operations need, not in the middle of a task.
-      request(appGrants.filter { $0.asksWhenAdded && $0.listedApps.contains(bundleId) && [.notAsked, .unknown].contains(grantState($0)) })
-    } catch {
-      problem = (error as? HelperError)?.message ?? ControlTexts.saveFailed
-    }
+  func setScreenWhenAway(_ on: Bool) {
+    Preferences.usesScreenWhenAway = on
+    writeActivity(client: settingsClient, bundleId: "*", event: on ? "away_on" : "away_off")
     refresh()
   }
 
-  // The user's answer to a request that came over the socket.
-  // A request answered already, by a second click or from a row not yet redrawn, changes nothing.
-  func answer(_ asked: ApprovalRequest, add: Bool) {
-    guard ApprovalRequests.remove(asked.app.bundleId) else { return }
-    if add {
-      do {
-        try addToList(asked.app, by: settingsClient)
-        problem = nil
-        request(appGrants.filter { $0.asksWhenAdded && $0.listedApps.contains(asked.app.bundleId) && [.notAsked, .unknown].contains(grantState($0)) })
-      } catch {
-        problem = (error as? HelperError)?.message ?? ControlTexts.saveFailed
-      }
-    } else {
-      writeDecisionLog(client: settingsClient, bundleId: asked.app.bundleId, decision: "decline")
-    }
-    refresh()
-  }
-
-  // A request answered already, by a second click or from a row not yet redrawn, changes nothing.
-  func answer(_ asked: ComputerRequest, add: Bool) {
-    if add {
-      guard ComputerList.requests.contains(asked) else { return }
-      ComputerList.add(asked.name, by: settingsClient)
-    } else {
-      ComputerList.decline(asked.name, by: settingsClient)
-    }
-    refresh()
-  }
-
-  func removeComputer(_ name: String) {
-    ComputerList.remove(name, by: settingsClient)
-    refresh()
-  }
-
-  func setEveryApp(_ on: Bool) {
-    Preferences.allowsEveryApp = on
-    writeDecisionLog(client: settingsClient, bundleId: "*", decision: on ? "every_app_on" : "every_app_off")
-    refresh()
-  }
-
-  // Turning it on reaches past a protection macOS applies on purpose, so the user confirms that once each time.
   func setWindowsWhileLocked(_ on: Bool) {
-    if on {
-      let alert = NSAlert()
-      alert.messageText = ControlTexts.windowsWhileLockedConfirmTitle
-      alert.informativeText = ControlTexts.windowsWhileLockedConfirmDetail
-      alert.addButton(withTitle: ControlTexts.windowsWhileLockedConfirm)
-      alert.addButton(withTitle: ControlTexts.cancel)
-      guard alert.runModal() == .alertFirstButtonReturn else {
-        refresh()
-        return
-      }
-    }
     Preferences.worksInWindowsWhileLocked = on
-    writeDecisionLog(client: settingsClient, bundleId: "*", decision: on ? "locked_windows_on" : "locked_windows_off")
+    writeActivity(client: settingsClient, bundleId: "*", event: on ? "locked_windows_on" : "locked_windows_off")
     refresh()
   }
 

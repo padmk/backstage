@@ -15,6 +15,10 @@ struct RenderedTree {
   var partialReason: String?
   // What each numbered element was when this tree was rendered.
   var fingerprints: [Int: [String?]] = [:]
+  // What each line's element says and is, in the order of the lines.
+  var nodes: [TreeNode] = []
+  // Partial only because it holds as many elements as asked for: what it holds is right and in order.
+  var cutAtLimit = false
 }
 
 // FNV-1a over the UTF-8 bytes, the same in every run.
@@ -35,9 +39,38 @@ private func shortName(_ name: String) -> String {
   name.hasPrefix("AX") ? String(name.dropFirst(2)) : name
 }
 
-private func line(for element: AXUIElement, attributes: ElementAttributes, role: String, number: Int, depth: Int, actionNames: [String]) -> String {
+// AppKit gives a custom action's name as "Name:Copy", "Target:…" and "Selector:…" on three lines; only the first says anything.
+func shownAction(_ name: String) -> String {
+  let first = name.split(whereSeparator: \.isNewline).first.map(String.init) ?? name
+  return first.hasPrefix("Name:") ? String(first.dropFirst(5)) : shortName(first)
+}
+
+// A text field whose app does not say what kind it is may hold a password, so it counts as one.
+func isSecureField(role: String?, subrole: AttributeRead) -> Bool {
+  switch subrole {
+  case .value(let name): name as? String == "AXSecureTextField"
+  case .absent: false
+  // AXUnknown is also what the tree calls an element whose role could not be read.
+  case .unreadable: role == nil || role == "AXUnknown" || role == kAXTextFieldRole
+  }
+}
+
+private func isSecureField(_ attributes: ElementAttributes, role: String) -> Bool {
+  isSecureField(role: role, subrole: attributes.read(kAXSubroleAttribute) ?? .absent)
+}
+
+private func node(for element: AXUIElement, attributes: ElementAttributes, role: String, depth: Int, actionNames: [String], editable: Bool) -> TreeNode {
   let subrole = attributes.string(kAXSubroleAttribute)
-  let isSecure = subrole == "AXSecureTextField"
+  let value = isSecureField(attributes, role: role) ? nil : attributes.string(kAXValueAttribute)
+  let names = [attributes.string(kAXTitleAttribute), attributes.string(kAXDescriptionAttribute),
+               attributes.string(kAXPlaceholderValueAttribute), attributes.string(kAXIdentifierAttribute)].compactMap { $0 }
+  return TreeNode(element: element, depth: depth, role: role, subrole: subrole, names: names, value: value, enabled: attributes.bool(kAXEnabledAttribute) != false,
+                  editable: editable, actions: actionNames)
+}
+
+private func line(attributes: ElementAttributes, role: String, number: Int, depth: Int, actionNames: [String], editable: Bool) -> String {
+  let subrole = attributes.string(kAXSubroleAttribute)
+  let isSecure = isSecureField(attributes, role: role)
   var text = String(repeating: "  ", count: depth) + "\(number) \(shortName(role))"
   if let subrole, subrole != "AXUnknown", !isSecure { text += "(\(shortName(subrole)))" }
   if let label = attributes.string(kAXTitleAttribute) ?? attributes.string(kAXDescriptionAttribute) {
@@ -59,20 +92,18 @@ private func line(for element: AXUIElement, attributes: ElementAttributes, role:
   if attributes.bool(kAXFocusedAttribute) == true { text += " focused" }
   if attributes.bool(kAXSelectedAttribute) == true { text += " selected" }
   if let expanded = attributes.bool(kAXExpandedAttribute) { text += expanded ? " expanded" : " collapsed" }
-  // Only an element that has a value can take a new one, and asking the others would cost a round trip each.
-  if attributes.value(kAXValueAttribute) != nil, isSettable(element, kAXValueAttribute) { text += " editable" }
-  if !actionNames.isEmpty { text += " [\(actionNames.map(shortName).joined(separator: ","))]" }
+  if editable { text += " editable" }
+  if !actionNames.isEmpty { text += " [\(actionNames.map(shownAction).joined(separator: ","))]" }
   return text
 }
 
 func visibleActions(_ offered: [String], element: AXUIElement, role: String, reader: MenuReader) -> [String] {
   guard !offered.isEmpty else { return [] }
   do {
-    let submenu = try role == kAXMenuItemRole && reader.hasMenuChild(element)
-    let blocked = try reader.activationBlock(element, role: role, submenu: submenu) != nil
+    let blocked = try reader.activationBlock(element, role: role) != nil
     return offered.filter { !isShowMenuAction($0) && (!blocked || $0 == kAXCancelAction) }
   } catch {
-    // When the app could not describe the control, advertise only dismissal.
+    // An app too slow to describe the control: advertise only dismissal.
     return offered.filter { $0 == kAXCancelAction }
   }
 }
@@ -91,7 +122,8 @@ func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElemen
     guard tree.partialReason == nil else { return }
     guard visited.insert(element).inserted else { return }
     guard tree.lines.count < maxElements else {
-      tree.partialReason = "limit of \(maxElements) elements; read a subtree with root"
+      tree.partialReason = "limit of \(maxElements) elements; find a part with query, or read a subtree with root"
+      tree.cutAtLimit = true
       return
     }
     guard Date() < deadline else {
@@ -131,7 +163,10 @@ func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElemen
       return
     }
     tree.fingerprints[number] = fingerprint(from: attributes)
-    tree.lines.append(line(for: element, attributes: attributes, role: role, number: number, depth: depth, actionNames: actionNames))
+    // Only an element that has a value can take a new one, and asking the others would cost a round trip each.
+    let editable = attributes.value(kAXValueAttribute) != nil && isSettable(element, kAXValueAttribute)
+    tree.lines.append(line(attributes: attributes, role: role, number: number, depth: depth, actionNames: actionNames, editable: editable))
+    tree.nodes.append(node(for: element, attributes: attributes, role: role, depth: depth, actionNames: actionNames, editable: editable))
     if attributes.childrenUnreadable {
       tree.partialReason = unreadKids
       return
@@ -221,6 +256,10 @@ struct LastRead {
   var root: AXUIElement?
   var lines: [String]
   var isPartial: Bool
+  // Partial only for its element limit.
+  var cutAtLimit = false
+  // When it was read, or last compared with.
+  var at = Date()
   // The last report of a change listed only part of it, so the agent has not seen these lines in full.
   var reportedInPart = false
 
@@ -266,8 +305,12 @@ func linesReordered(before: [String], after: [String]) -> Bool {
     exact[line] = indices
   }
   if zip(order, order.dropFirst()).contains(where: { $0 > $1 }) { return true }
-  let beforeContent = content(of: before)
-  let afterContent = content(of: after)
+  var beforeContent = content(of: before)
+  var afterContent = content(of: after)
+  // Lines only one read has are in no order, and take most of the time after a window changed much.
+  let shared = Set(beforeContent).intersection(afterContent)
+  beforeContent.removeAll { !shared.contains($0) }
+  afterContent.removeAll { !shared.contains($0) }
   var counts: [String: Int] = [:]
   for text in beforeContent { counts[text, default: 0] += 1 }
   var common = 0

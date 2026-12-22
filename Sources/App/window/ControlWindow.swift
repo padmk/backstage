@@ -1,33 +1,23 @@
-// The window people open themselves: the apps agents may use, the settings with the macOS permissions, and recent
-// decisions. The sidebar selects the workspace in the same window.
+// The window people open themselves: what agents are doing and did, and the settings with the macOS permissions.
 
 import AppKit
 import SwiftUI
 import HelperLink
 
 enum ControlTab: String, CaseIterable, Identifiable {
-  case apps, setup, activity
+  case activity, settings
   var id: String { rawValue }
 
   var title: String {
     switch self {
-    case .apps: ControlTexts.appsTab
-    case .setup: ControlTexts.setupTab
     case .activity: ControlTexts.activityTab
-    }
-  }
-
-  var symbol: String {
-    switch self {
-    case .apps: "square.grid.2x2"
-    case .setup: "slider.horizontal.3"
-    case .activity: "clock.arrow.circlepath"
+    case .settings: ControlTexts.settingsTab
     }
   }
 }
 
-let controlWindowWidth: CGFloat = 880
-let controlWindowHeight: CGFloat = 680
+let controlWindowWidth: CGFloat = 580
+let controlWindowHeight: CGFloat = 660
 
 @MainActor final class ControlSelection: ObservableObject {
   @Published var tab: ControlTab {
@@ -97,7 +87,7 @@ var isControlWindowOpen: Bool { onMain { controlWindow != nil } }
   return bar
 }
 
-// Ignores every mouse and key event the helper itself posted, so an agent cannot change the list or the
+// Ignores every mouse and key event the helper itself posted, so an agent cannot change the
 // settings by clicking or typing into this window, whatever is in front.
 private final class OwnInputIgnoringWindow: NSWindow {
   override func sendEvent(_ event: NSEvent) {
@@ -112,7 +102,7 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-// The sidebar extends under the native traffic lights. Its controls start below the drag area.
+// The scene extends under the native traffic lights.
 @MainActor private func makeControlWindow(content: NSView) -> NSWindow {
   let window = OwnInputIgnoringWindow(
     contentRect: NSRect(x: 0, y: 0, width: controlWindowWidth, height: controlWindowHeight),
@@ -123,20 +113,34 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
   window.titlebarAppearsTransparent = true
   window.titlebarSeparatorStyle = .none
   window.isMovableByWindowBackground = true
-  window.contentMinSize = NSSize(width: 780, height: 480)
+  window.contentMinSize = NSSize(width: 460, height: 420)
   window.contentView = content
   return window
 }
 
-// The tab is the one asked for, or the last one chosen; Setup while Accessibility is missing.
+// The tab is the one asked for, or the last one chosen; Settings while Accessibility is missing.
 @MainActor func showControlWindow(tab: ControlTab? = nil) {
+  prepareControlWindow(tab: tab).makeKeyAndOrderFront(nil)
+  // The one place this app comes forward, because the user opened it.
+  NSApp.activate(ignoringOtherApps: true)
+}
+
+// For a question an agent's request raised while the user works on something else: the window waits behind theirs and
+// the icon in the Dock asks for attention once.
+@MainActor func showControlWindowBehind() {
+  guard controlWindow?.isVisible != true else { return }
+  prepareControlWindow(tab: nil).orderBack(nil)
+  NSApp.requestUserAttention(.informationalRequest)
+}
+
+@MainActor private func prepareControlWindow(tab: ControlTab?) -> NSWindow {
   NSApp.setActivationPolicy(.regular)
   NSApp.mainMenu = controlMenu()
   let missing = !AXIsProcessTrusted()
-  let chosen = tab ?? (missing ? .setup : Preferences.lastTab.flatMap(ControlTab.init(rawValue:)) ?? .apps)
+  let chosen = tab ?? (missing ? .settings : Preferences.lastTab.flatMap(ControlTab.init(rawValue:)) ?? .activity)
   if let window = controlWindow, let selection = controlSelection {
     selection.tab = chosen
-    window.makeKeyAndOrderFront(nil)
+    return window
   } else {
     let selection = ControlSelection(chosen)
     let model = ControlModel()
@@ -146,8 +150,6 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
     window.center()
     controlWindow = window
     controlSelection = selection
-    window.makeKeyAndOrderFront(nil)
+    return window
   }
-  // The one place this app comes forward, because the user opened it.
-  NSApp.activate(ignoringOtherApps: true)
 }

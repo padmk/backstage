@@ -26,7 +26,12 @@ private let silentSeconds = 0.25
 
 // For an app that has never sent one, and when notifications cannot be watched, reads on a fixed beat instead.
 private let pollSeconds = 0.1
-private let quietSeconds = 0.3
+private let quietSeconds = 0.2
+// The agent's own last read stands for the state before an action this long; after that the state is read again.
+private let baselineSeconds = 30.0
+private let baselineReadSeconds = 1.5
+// A window that opened is shown this far.
+private let maxNewWindowLines = 60
 // The last reads a session keeps for change reports, across the apps it works in.
 private let maxRememberedReads = 32
 
@@ -36,7 +41,14 @@ private let maxRememberedReads = 32
 enum AppLocks {
   private static let locks = Mutex<[String: NSLock]>([:])
 
+  // The apps whose lock the running request holds, so a step of a plan that takes it again goes on. A request runs on one
+  // thread from start to end.
+  private static let heldKey = "backstage.held-app-locks"
+
   static func with<T>(_ bundleId: String, connection: Connection, _ body: () throws -> T) throws -> T {
+    let thread = Thread.current.threadDictionary
+    let held = thread[heldKey] as? Set<String> ?? []
+    if held.contains(bundleId) { return try body() }
     let lock = locks.withLock { locks -> NSLock in
       if let known = locks[bundleId] { return known }
       let made = NSLock()
@@ -45,7 +57,11 @@ enum AppLocks {
     }
     // Waiting for another agent stays cancellable and ends at the deadline.
     while !lock.lock(before: Date().addingTimeInterval(0.1)) { try connection.throwIfStopped() }
-    defer { lock.unlock() }
+    thread[heldKey] = held.union([bundleId])
+    defer {
+      thread[heldKey] = held
+      lock.unlock()
+    }
     // The wait may have outlasted the deadline or a cancel, or the lock came at once after both; nothing has acted yet.
     try connection.throwIfStopped()
     return try body()
@@ -114,7 +130,7 @@ final class ChangeWatch {
 // Element numbers and last reads are kept by pid. A pid that now runs another process than the one they came from
 // would hand them on to it, so they are given up the first time a request serves the new process. Called under the
 // app's lock, after the check that the process is the one the request was decided for.
-func serve(_ app: AppIdentity, in session: ApprovalSession) {
+func serve(_ app: AppIdentity, in session: AgentSession) {
   guard let start = app.processStart else { return }
   let replaced = session.lock.withLock { () -> Bool in
     let previous = session.servedProcesses.updateValue(start, forKey: app.pid)
@@ -125,7 +141,7 @@ func serve(_ app: AppIdentity, in session: ApprovalSession) {
   if replaced { session.table.forget(numbersFrom: 0, pid: app.pid, keeping: []) }
 }
 
-func remember(_ read: LastRead, pid: pid_t, session: ApprovalSession) {
+func remember(_ read: LastRead, pid: pid_t, session: AgentSession) {
   session.lock.withLock {
     if session.lastReads.count >= maxRememberedReads, session.lastReads[pid] == nil { session.lastReads.removeAll() }
     session.lastReads[pid] = read
@@ -134,7 +150,7 @@ func remember(_ read: LastRead, pid: pid_t, session: ApprovalSession) {
 
 // A read of the place last read in this session answers with what changed, unless the agent asks for everything.
 // The full tree comes back on a first read, after a partial one, and when the changes would be longer than it.
-func windowState(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
+func windowState(app: AppIdentity, params: JSON, session: AgentSession) throws -> JSON {
   var reply = try treeState(app: app, params: params, session: session)
   // A screenshot of the same window right after the tree, for what the tree cannot show. Without Screen Recording
   // the tree still comes back.
@@ -152,11 +168,34 @@ func windowState(app: AppIdentity, params: JSON, session: ApprovalSession) throw
   return reply
 }
 
-private func treeState(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
+private let maxQueryLines = 60
+
+// Only the lines that hold the text, from as deep a read as needed. It is no read of the window for later reports.
+private func matchingLines(_ query: String, app: AppIdentity, params: JSON, session: AgentSession) throws -> JSON {
+  let mintedFrom = session.table.nextFreeNumber
+  var shown = Set<Int>()
+  defer { session.table.forget(numbersFrom: mintedFrom, pid: app.pid, keeping: shown) }
+  var read = try readTree(app: app, params: params, session: session, shownToAgent: false)
+  if read.tree.cutAtLimit, params["max_elements"] == nil {
+    read = try readTree(app: app, params: params.merging(["max_elements": 5000]) { $1 }, session: session, shownToAgent: false)
+  }
+  let wanted = plain(query)
+  let found = read.tree.lines.filter { plain($0).contains(wanted) }
+  let lines = found.prefix(maxQueryLines)
+  shown = Set(lines.compactMap(number(ofLine:)))
+  session.table.acknowledge(read.tree.fingerprints.filter { shown.contains($0.key) })
+  var text = [read.header] + (lines.isEmpty ? ["Nothing contains \"\(query)\"."] : lines.map { $0.trimmingCharacters(in: .whitespaces) })
+  if found.count > lines.count { text.append("[\(found.count - lines.count) more]") }
+  if let reason = read.tree.partialReason { text.append("[Partial: \(reason)]") }
+  return ["tree": text.joined(separator: "\n")]
+}
+
+private func treeState(app: AppIdentity, params: JSON, session: AgentSession) throws -> JSON {
+  if let query = params["query"] as? String, !plain(query).isEmpty { return try matchingLines(query, app: app, params: params, session: session) }
   let read = try readTree(app: app, params: params, session: session, shownToAgent: true)
   let previous = session.lock.withLock { session.lastReads[app.pid] }
   let isPartial = read.tree.partialReason != nil
-  remember(LastRead(request: params, root: read.root, lines: read.tree.lines, isPartial: isPartial), pid: app.pid, session: session)
+  remember(LastRead(request: params, root: read.root, lines: read.tree.lines, isPartial: isPartial, cutAtLimit: read.tree.cutAtLimit), pid: app.pid, session: session)
 
   if params["full"] as? Bool != true, !isPartial, let previous, !previous.isPartial, !previous.reportedInPart,
      previous.covers(params, root: read.root) {
@@ -204,31 +243,145 @@ private func showsNewBusyIndicator(_ lines: [String], comparedTo before: Set<Str
   }
 }
 
-// Runs an action, then reports what changed in the app's last read, so the agent sees the effect and no
-// action claims a success it did not observe. After the first change it waits until the app stays the same
-// for a moment, so a spinner or a half-drawn view is not reported as the result.
-func acting(app: AppIdentity, session: ApprovalSession, _ action: () throws -> JSON) throws -> JSON {
-  let frontBefore = onMain { NSWorkspace.shared.frontmostApplication }
-  let watch = ChangeWatch(app: app)
-  var result: JSON
-  do {
-    result = try action()
-  } catch {
-    _ = returnFocus(to: frontBefore, from: app.pid)
-    throw error
+// What an app showed before an action, and whether the agent itself has seen it.
+struct Baseline {
+  let read: LastRead
+  let isAgents: Bool
+  // Nil when the app did not say, which is no evidence of a window that came or went.
+  let windows: String?
+}
+
+// The agent's last read when it is recent and complete, so the report tells everything new to the agent; otherwise
+// `given`, a read made while looking for the target, or a new one of the window acted in. Nil when the app cannot be read.
+func baseline(app: AppIdentity, params: JSON, session: AgentSession, given: LastRead? = nil) -> Baseline? {
+  let application = AXUIElementCreateApplication(app.pid)
+  let titles = shownWindows(of: application)
+  if let last = session.lock.withLock({ session.lastReads[app.pid] }), !last.isPartial, Date().timeIntervalSince(last.at) < baselineSeconds,
+     isWhereItActs(last, app: app, params: params, session: session, given: given) {
+    return Baseline(read: last, isAgents: true, windows: titles)
   }
-  defer { _ = returnFocus(to: frontBefore, from: app.pid) }
-  if returnFocus(to: frontBefore, from: app.pid) { result["focus_returned"] = true }
-  return try actionReport(result, state: observeChange(app: app, session: session, watch: watch))
+  if let given, !given.isPartial || given.cutAtLimit { return Baseline(read: given, isAgents: false, windows: titles) }
+  var place = params.filter { ["window", "menu_bar", "menu_extras"].contains($0.key) }
+  // An element's own window, which need not be the first.
+  for key in ["element", "from_element"] {
+    // An element that is gone fails in the action itself.
+    guard let number = params[key] as? Int, let element = try? session.table.element(number, pid: app.pid) else { continue }
+    if let window = elementAttribute(element, kAXWindowAttribute) {
+      place["window"] = windows(of: application).firstIndex { CFEqual($0, window) }
+    }
+  }
+  let mintedFrom = session.table.nextFreeNumber
+  defer { session.table.forget(numbersFrom: mintedFrom, pid: app.pid, keeping: []) }
+  // An app without a window, or one too slow to read, only goes without a report of the change.
+  guard let read = try? readTree(app: app, params: place, session: session, shownToAgent: false, seconds: baselineReadSeconds, includeHeader: false),
+        read.tree.partialReason == nil || read.tree.cutAtLimit else { return nil }
+  return Baseline(read: LastRead(request: place, root: read.root, lines: read.tree.lines, isPartial: read.tree.cutAtLimit, cutAtLimit: read.tree.cutAtLimit),
+                  isAgents: false, windows: titles)
+}
+
+// Whether a read shows the window the action is in: a read of another one would show no change. An action that names no
+// place, such as a menu command, can change any of them.
+private func isWhereItActs(_ last: LastRead, app: AppIdentity, params: JSON, session: AgentSession, given: LastRead?) -> Bool {
+  func window(of element: AXUIElement?) -> AXUIElement? {
+    element.flatMap { stringAttribute($0, kAXRoleAttribute) == kAXWindowRole ? $0 : elementAttribute($0, kAXWindowAttribute) }
+  }
+  let acted: AXUIElement?
+  if let given {
+    acted = window(of: given.root)
+  } else if let number = params["element"] as? Int ?? params["from_element"] as? Int {
+    // try?: an element that is gone fails in the action itself.
+    acted = window(of: try? session.table.element(number, pid: app.pid))
+  } else if params["window"] != nil || params["x"] != nil {
+    // try?: so does a window that is gone.
+    acted = try? selectWindow(AXUIElementCreateApplication(app.pid), params: params)
+  } else {
+    return true
+  }
+  guard let acted else { return true }
+  return window(of: last.root).map { CFEqual($0, acted) } ?? false
+}
+
+// Runs an action, then reports what changed, so the agent sees the effect and no action claims a success it did not
+// observe. After the first change it waits until the app stays the same for a moment, so a spinner or a half-drawn
+// view is not reported as the result.
+func acting(app: AppIdentity, session: AgentSession, before: Baseline?, _ action: () throws -> JSON) throws -> JSON {
+  let view = UsersView.now()
+  let watch = ChangeWatch(app: app)
+  return try view.keptClear(of: { app.pid }) {
+    var result = try action()
+    if view.restore(from: app.pid) { result["focus_returned"] = true }
+    return try actionReport(result, state: observeChange(app: app, session: session, watch: watch, before: before, didNothing: result["delivery"] as? String == "unchanged"))
+  }
+}
+
+// What a press alone explains when it changes: the element pressed and the app's windows and sheets, as they were before.
+struct PressEvidence {
+  private let app: AXUIElement
+  private let element: AXUIElement
+  private let windows: [(window: AXUIElement, hasSheet: Bool)]?
+  private let look: Look
+
+  enum Look: Equatable {
+    case shows([String?]), gone
+    // The app did not say.
+    case unknown
+  }
+
+  init?(_ prepared: PreparedAction, app: AppIdentity, session: AgentSession) {
+    // try?: an element that is gone fails the press itself.
+    guard prepared.tool == "press", let number = prepared.params["element"] as? Int, let element = try? session.table.element(number, pid: app.pid) else { return nil }
+    (self.app, self.element) = (AXUIElementCreateApplication(app.pid), element)
+    windows = Self.windows(of: self.app)
+    look = Self.look(at: element)
+  }
+
+  func showsEffect(waiting seconds: TimeInterval) -> Bool {
+    let end = Date().addingTimeInterval(seconds)
+    repeat {
+      if Self.differs(from: look, now: Self.look(at: element)) { return true }
+      if let windows, let now = Self.windows(of: app), !now.elementsEqual(windows, by: { $0.hasSheet == $1.hasSheet && CFEqual($0.window, $1.window) }) { return true }
+      sleep(seconds: pollSeconds)
+    } while Date() < end
+    return false
+  }
+
+  static func differs(from before: Look, now: Look) -> Bool { before != .unknown && now != .unknown && before != now }
+
+  // By what they are, in an order of their own: a title can change by itself, such as one that counts a download.
+  private static func windows(of app: AXUIElement) -> [(window: AXUIElement, hasSheet: Bool)]? {
+    guard !isScreenLocked(), let list = windowList(of: app) else { return nil }
+    return list.map { ($0, hasModal($0)) }.sorted { CFHash($0.0) < CFHash($1.0) }
+  }
+
+  private static func look(at element: AXUIElement) -> Look {
+    var says: [String?] = []
+    for name in [kAXRoleAttribute, kAXTitleAttribute, kAXValueAttribute, kAXSelectedAttribute] {
+      switch readAttribute(element, name) {
+      case .value(let value): says.append(describeValue(value))
+      case .absent: says.append(nil)
+      case .unreadable(.invalidUIElement): return .gone
+      case .unreadable: return .unknown
+      }
+    }
+    return .shows(says)
+  }
 }
 
 func actionReport(_ delivery: JSON, state: JSON) throws -> JSON {
   var result = delivery
+  // The change in `state` is the evidence then, and a false beside it only makes the agent look again. A value that was
+  // read back and is not the one given stays false, whatever else changed.
+  let differs = result["value"] != nil
+  if state["changed"] as? Bool == true, result["verified"] as? Bool == false, !differs { result["verified"] = nil }
+  if differs, result["verified"] as? Bool == false { result["note"] = "The element shows another value than the one given." }
   if result["verified"] as? Bool == false, result["note"] == nil, state["changed"] as? Bool != true {
     if result["delivery"] as? String == "pointer_event" {
-      result["note"] = "The pointer event was posted. Accessibility did not confirm the result. Check the window with screenshot before retrying. Custom views can change without reporting it or ignore input while inactive."
+      result["note"] = "The pointer event was posted, but no effect was seen. Check the window with screenshot before retrying. Custom views can change without reporting it or ignore input while inactive."
     } else {
-      result["note"] = "No effect was confirmed. Check the intended result before repeating the action."
+      // Told plainly, since an agent unsure whether its press arrived reads the window again and again.
+      result["note"] = result["delivery"] as? String == "accessibility" && state["changed"] as? Bool == false
+        ? "The app took this once, and the window, read again since, is the same. Its effect may show elsewhere or not at all. Do not repeat it only to see a change."
+        : "No effect was confirmed. Check the intended result before repeating the action."
     }
   }
   // Only a change seen in what was read before settles an error the app answered with. Without one the action may
@@ -246,15 +399,15 @@ func actionReport(_ delivery: JSON, state: JSON) throws -> JSON {
 // The checks a read of the app passed when the request began, made again for each read of a change report, which
 // can go on for seconds after the action: the user may remove the app from the list, the app may quit, the screen
 // may lock and the client may give up meanwhile. Nil while the app may still be read.
-func observationRefusal(app: AppIdentity, session: ApprovalSession, request: JSON) -> String? {
+func observationRefusal(app: AppIdentity, session: AgentSession, request: JSON) -> String? {
   // The action has run, so a stop says only that the report ended, never that the request did nothing.
   if let stop = currentConnection()?.stopCause {
     return "\(stop.code): the request was \(stop.code == "expired" ? "out of time" : "cancelled") while its effect was being read"
   }
   do {
-    try ApprovalGate.require(app, session: session)
+    try AccessGate.require(app, session: session)
     try requireSameProcess(app)
-    try requireScreenUnlocked("get_window_state", params: request, app: app, session: session)
+    try requireScreenUnlocked("get_window_state", params: request, app: app, session: session, byPicture: false)
     return nil
   } catch let error as HelperError {
     return "\(error.code): \(error.message)"
@@ -263,14 +416,26 @@ func observationRefusal(app: AppIdentity, session: ApprovalSession, request: JSO
   }
 }
 
+// The lines of two reads of which at least one ends at its element limit. What an insertion pushed past the limit, or a
+// removal pulled in, shows as a run of unmatched lines at the end of one of them; that run says nothing about a change.
+func trimmingCutEnds(before: [String], after: [String]) -> (before: [String], after: [String]) {
+  let known = Set(content(of: before)), now = Set(content(of: after))
+  func trimmed(_ lines: [String], against other: Set<String>) -> [String] {
+    let kept = content(of: lines).lastIndex(where: other.contains).map { $0 + 1 } ?? lines.count
+    return Array(lines.prefix(kept))
+  }
+  return (trimmed(before, against: now), trimmed(after, against: known))
+}
+
 // `watch` was made before the action, so it holds what the app reported while the action ran.
-func observeChange(app: AppIdentity, session: ApprovalSession, watch: ChangeWatch?) -> JSON {
-  guard let last = session.lock.withLock({ session.lastReads[app.pid] }) else {
-    return ["unknown": true, "reason": "Nothing was read before this action, so changes cannot be reported."] as JSON
+// `didNothing` when the value asked for was there already, so there is nothing to wait for. `latest` is what the last
+// action of a plan found: the wait is for that one's effect, which an earlier action's must not stand in for, and a plan
+// can end with everything as it was before.
+func observeChange(app: AppIdentity, session: AgentSession, watch: ChangeWatch?, before baseline: Baseline?, didNothing: Bool = false, latest: LastRead? = nil) -> JSON {
+  guard let baseline else {
+    return ["unknown": true, "reason": "The app could not be read before this action, so changes cannot be reported."] as JSON
   }
-  if last.isPartial {
-    return ["unknown": true, "reason": "The last read was partial, so changes cannot be reported. Read a smaller area with root."] as JSON
-  }
+  let last = baseline.read
   let started = Date()
   // The reads below number new elements the agent never sees. Those numbers the reported read does not hold are
   // given up at the end, so they do not push out numbers the agent holds.
@@ -278,8 +443,11 @@ func observeChange(app: AppIdentity, session: ApprovalSession, watch: ChangeWatc
   var shownNumbers = Set<Int>()
   defer { session.table.forget(numbersFrom: mintedFrom, pid: app.pid, keeping: shownNumbers) }
   let before = Set(content(of: last.lines))
-  var after = last.lines
-  var afterContent = content(of: last.lines)
+  let start = latest.flatMap { !$0.isPartial && $0.covers(last.request, root: last.root) ? $0.lines : nil } ?? last.lines
+  var after = start
+  var afterContent = content(of: start)
+  var afterRoot = last.root
+  var afterCut = last.cutAtLimit
   var completeReads = 0
   var afterFingerprints: [Int: [String?]] = [:]
   var lastChange: Date?
@@ -288,7 +456,9 @@ func observeChange(app: AppIdentity, session: ApprovalSession, watch: ChangeWatc
   var noticesAtRead = 0
   while true {
     let followsNotices = watch?.appNotifies == true
-    if let watch, followsNotices {
+    if didNothing {
+      // One read, for what else is new to the agent.
+    } else if let watch, followsNotices {
       // The next read: once notifications pause, or after a quiet stretch that confirms or ends the wait.
       while true {
         let pending = watch.count != noticesAtRead
@@ -311,23 +481,26 @@ func observeChange(app: AppIdentity, session: ApprovalSession, watch: ChangeWatc
     if let refusal = observationRefusal(app: app, session: session, request: last.request) {
       return ["unknown": true, "reason": "Changes cannot be reported: \(refusal)"] as JSON
     }
-    let elapsed = Date().timeIntervalSince(started)
+    // What a read shows is as old as its start, and reading a large window takes a while.
+    let now = Date()
     let read: WindowRead
     do {
       read = try readTree(app: app, params: last.request, session: session, shownToAgent: false,
-                          seconds: min(pollReadSeconds, max(settleLimitSeconds - elapsed, pollSeconds)), includeHeader: false)
+                          seconds: min(pollReadSeconds, max(settleLimitSeconds - now.timeIntervalSince(started), pollSeconds)), includeHeader: false)
     } catch {
+      // The last window closing, or the part read before going away, is itself what changed.
+      if let now = shownWindows(of: AXUIElementCreateApplication(app.pid)), let before = baseline.windows, now != before,
+         (error as? HelperError)?.code == "window_not_found" { return ["changed": true, "windows": now] as JSON }
       let reason = (error as? HelperError)?.message ?? error.localizedDescription
-      return ["unknown": true, "reason": "The earlier read cannot be repeated: \(reason)"] as JSON
+      return ["unknown": true, "reason": "What was read before cannot be read again: \(reason)"] as JSON
     }
-    if let partial = read.tree.partialReason {
+    if let partial = read.tree.partialReason, !read.tree.cutAtLimit {
       // A read cut short at the end of the wait leaves the last complete one to report.
       guard completeReads > 0 else { return ["unknown": true, "reason": "The app answered only in part: \(partial)"] as JSON }
       settled = false
       break
     }
     completeReads += 1
-    let now = Date()
     lastRead = now
     // Some apps, such as System Settings, hand out new elements for unchanged ones on every read, which renumbers
     // them; only a change in what the lines say counts as the app still changing.
@@ -337,10 +510,12 @@ func observeChange(app: AppIdentity, session: ApprovalSession, watch: ChangeWatc
       after = read.tree.lines
       afterContent = readContent
     }
+    afterRoot = read.root
+    afterCut = read.tree.cutAtLimit
     afterFingerprints = read.tree.fingerprints
     let waited = now.timeIntervalSince(started)
     guard let changedAt = lastChange else {
-      if waited >= firstChangeSeconds { break }
+      if didNothing || waited >= firstChangeSeconds { break }
       continue
     }
     let quiet = followsNotices ? confirmSeconds : quietSeconds
@@ -354,17 +529,85 @@ func observeChange(app: AppIdentity, session: ApprovalSession, watch: ChangeWatc
   if let refusal = observationRefusal(app: app, session: session, request: last.request) {
     return ["unknown": true, "reason": "Changes cannot be reported: \(refusal)"] as JSON
   }
-  shownNumbers = Set(after.compactMap(number(ofLine:)))
-  var report = changeReport(before: last.lines, after: after)
+  let report = stateReport(baseline, after: after, sameRoot: sameElement(last.root, afterRoot), cut: afterCut,
+                           windows: shownWindows(of: AXUIElementCreateApplication(app.pid)))
+  var state = report.state
+  // The agent's own read stays complete with this report, so every number it holds stays; of a read made only for the
+  // report, the numbers in the lines shown.
+  let shown = Set(report.shown.compactMap(number(ofLine:)))
+  shownNumbers = baseline.isAgents ? Set(after.compactMap(number(ofLine:))) : shown
   // Only the lines the report shows count as seen.
-  let shown = Set(((report["added"] as? [String] ?? []) + (report["renumbered"] as? [String] ?? [])).compactMap(number(ofLine:)))
   session.table.acknowledge(afterFingerprints.filter { shown.contains($0.key) })
   if !settled {
-    report["settled"] = false
-    report["note"] = "The app was still changing or showed a busy indicator after \(Int(settleLimitSeconds)) s. Read the state again before relying on it."
+    state["settled"] = false
+    state["note"] = "The app was still changing or showed a busy indicator after \(Int(settleLimitSeconds)) s. Read the state again before relying on it."
   }
-  remember(LastRead(request: last.request, root: last.root, lines: after, isPartial: false,
-                    reportedInPart: last.reportedInPart || report["more_changes"] != nil || report["more_renumbered"] != nil
-                      || report["reordered"] != nil), pid: app.pid, session: session)
-  return report
+  if baseline.isAgents {
+    remember(LastRead(request: last.request, root: afterRoot, lines: after, isPartial: afterCut, cutAtLimit: afterCut,
+                      reportedInPart: last.reportedInPart || report.inPart), pid: app.pid, session: session)
+  }
+  return state
+}
+
+private func sameElement(_ first: AXUIElement?, _ second: AXUIElement?) -> Bool {
+  guard let first, let second else { return first == nil && second == nil }
+  return CFEqual(first, second)
+}
+
+// An element that only says something else now is told once, by its new line, under `updated`. The buttons in a window's
+// title bar come and go with sheets and the pointer, which says nothing about what the app did.
+func compact(_ state: JSON) -> JSON {
+  var state = state
+  let isContent = { (line: String) in !titleBarButtons.contains { line.contains($0) } }
+  let added = (state["added"] as? [String] ?? []).filter(isContent), removed = (state["removed"] as? [String] ?? []).filter(isContent)
+  let before = Set(removed.compactMap(number(ofLine:))), after = Set(added.compactMap(number(ofLine:)))
+  let lines = [
+    "updated": added.filter { number(ofLine: $0).map(before.contains) ?? false },
+    "added": added.filter { !(number(ofLine: $0).map(before.contains) ?? false) },
+    "removed": removed.filter { !(number(ofLine: $0).map(after.contains) ?? false) },
+  ]
+  for (key, list) in lines { state[key] = list.isEmpty ? nil : list }
+  if lines.values.allSatisfy(\.isEmpty), state["reordered"] == nil, state["more_changes"] == nil { state["changed"] = false }
+  return state
+}
+
+private let titleBarButtons = ["Button(CloseButton)", "Button(MinimizeButton)", "Button(ZoomButton)", "Button(FullScreenButton)"]
+
+struct StateReport {
+  var state: JSON
+  // The lines the agent sees in it, and whether it leaves out some.
+  let shown: [String]
+  let inPart: Bool
+}
+
+// What the agent is told about the app after an action: what changed where it was read, or the window now in its place,
+// and the app's windows when they are others than before.
+func stateReport(_ baseline: Baseline, after: [String], sameRoot: Bool, cut: Bool, windows: String?) -> StateReport {
+  let last = baseline.read
+  var state: JSON
+  var shown: [String]
+  var inPart: Bool
+  let common = Set(content(of: last.lines)).intersection(content(of: after)).count
+  if !sameRoot, last.request["root"] == nil, common * 2 < after.count {
+    // Another window is in front now: what it holds, rather than two windows compared.
+    shown = Array(after.prefix(maxNewWindowLines))
+    inPart = after.count > shown.count || cut
+    state = ["changed": true, "new_window": shown]
+    if inPart { state["more"] = true }
+  } else {
+    let bounded = cut || last.cutAtLimit
+    let sides = bounded ? trimmingCutEnds(before: last.lines, after: after) : (before: last.lines, after: after)
+    state = changeReport(before: sides.before, after: sides.after)
+    if bounded { state["note"] = "Only the first \(defaultMaxElements) elements were compared." }
+    shown = (state["added"] as? [String] ?? []) + (state["renumbered"] as? [String] ?? [])
+    inPart = bounded || state["more_changes"] != nil || state["more_renumbered"] != nil || state["reordered"] != nil
+    // The numbers to use now matter only to an agent that holds the old ones.
+    if !baseline.isAgents { state["renumbered"] = nil }
+    state = compact(state)
+  }
+  if let windows, let before = baseline.windows, windows != before {
+    state["windows"] = windows
+    state["changed"] = true
+  }
+  return StateReport(state: state, shown: shown, inPart: inPart)
 }

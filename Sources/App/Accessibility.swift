@@ -6,10 +6,14 @@ import Synchronization
 
 let maxTextLength = 300
 
-// Whether macOS trusts this app with Accessibility, showing its prompt when it does not. The key is the value of
+// Whether macOS trusts this app with Accessibility for every app, asking for it when it does not. Before 27.3 macOS shows
+// a prompt that points to System Settings. Since then it shows none (its log says notEntitled: the direct question is for
+// assistive apps Apple approves), but the pane's + lists the app under Recently Requested. The key is the value of
 // kAXTrustedCheckOptionPrompt, a C global variable that strict concurrency checking does not let Swift read.
 func isTrustedAskingForAccessibility() -> Bool {
-  AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+  var options: [String: Any] = ["AXTrustedCheckOptionPrompt": true]
+  if let targetOption { options[targetOption] = allApps }
+  return AXIsProcessTrustedWithOptions(options as CFDictionary)
 }
 
 func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
@@ -129,7 +133,7 @@ func axFailure(_ result: AXError, _ doing: String) -> HelperError {
   case .invalidUIElement:
     return HelperError(code: "stale_element", message: "The element is gone. Read the window state again.")
   case .apiDisabled:
-    return HelperError(code: "permission_missing", message: "Accessibility is not granted to Backstage. Ask the user to open Backstage and allow it on the Setup tab.")
+    return HelperError(code: "permission_missing", message: "Accessibility is not granted to Backstage. Ask the user to open Backstage and allow it under Settings.")
   case .cannotComplete:
     return HelperError(code: "outcome_unknown", message: "The app did not answer while \(doing). The action may have worked, for example if it opened a dialog. Read the state before trying again.")
   default:
@@ -152,15 +156,87 @@ func pressReply(_ result: AXError, _ doing: String, _ reply: JSON) throws -> JSO
   return reply
 }
 
-func requireAccessibility() throws {
-  guard AXIsProcessTrusted() else {
-    throw HelperError(code: "permission_missing", message: "Accessibility is not granted to Backstage. Ask the user to open Backstage and allow it on the Setup tab.")
+// Since macOS 27.3 the user can grant Accessibility for chosen apps only, and then every general check still says yes. The
+// option that asks about one app is looked up at run time; before 27.3 there is none, and a grant covers every app.
+private let targetOption: String? = {
+  guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "kAXTrustedCheckOptionTargetBundleIdentifier") else { return nil }
+  return symbol.assumingMemoryBound(to: CFString.self).pointee as String
+}()
+
+// macOS's own name for every app, the value of kAXTrustedCheckTargetAllApplications.
+private let allApps = "*"
+
+func accessibilityCovers(_ bundleId: String) -> Bool {
+  accessibilityCovers(bundleId, isTrusted: AXIsProcessTrusted(), targetOption: targetOption) { AXIsProcessTrustedWithOptions($0 as CFDictionary) }
+}
+
+// Whether the user limited Backstage to chosen apps.
+var accessibilityIsForChosenApps: Bool { AXIsProcessTrusted() && !accessibilityCovers(allApps) }
+
+// An app without a bundle id cannot be chosen, so only a grant for every app covers it.
+func accessibilityCovers(_ bundleId: String, isTrusted: Bool, targetOption: String?, check: ([String: String]) -> Bool) -> Bool {
+  guard isTrusted else { return false }
+  guard let targetOption else { return true }
+  return check([targetOption: bundleId.isEmpty ? allApps : bundleId])
+}
+
+private let askedAbout = Mutex(Set<String>())
+// Long enough to read macOS's question and answer it, short enough for an agent nobody is there to answer.
+private let answerSeconds: TimeInterval = 20
+
+// With a grant for chosen apps, macOS lets the user keep the last word on one ("Ask First"), but it asks only when the
+// app that wants access has it ask. So that happens here, once for each app while this process runs, and the request
+// goes on when the user agrees. Nobody is asked on a locked screen.
+private func userAgrees(to app: AppIdentity) throws -> Bool {
+  guard let targetOption, !app.bundleId.isEmpty, !isScreenLocked(), askedAbout.withLock({ $0.insert(app.bundleId).inserted }) else { return false }
+  _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true, targetOption: app.bundleId] as CFDictionary)
+  let deadline = Date().addingTimeInterval(min(answerSeconds, currentConnection()?.timeLeftForWork ?? answerSeconds))
+  while !accessibilityCovers(app.bundleId) {
+    guard Date() < deadline else { return false }
+    try currentConnection()?.throwIfStopped()
+    sleep(seconds: 0.25)
+  }
+  return true
+}
+
+func requireAccessibility(for app: AppIdentity) throws {
+  try requireAccessibility()
+  guard try accessibilityCovers(app.bundleId) || userAgrees(to: app) else {
+    throw HelperError(code: "permission_missing", message: "The user lets Backstage control chosen apps only, and has not allowed \(app.name). macOS asks them about an app once while Backstage runs, so do not keep trying. They can allow it in System Settings > Privacy & Security > System & App Protection Override > Backstage. Ready operations (describe_app) may work without it.")
   }
 }
 
+func requireAccessibility() throws {
+  guard AXIsProcessTrusted() else {
+    throw HelperError(code: "permission_missing", message: "Accessibility is not granted to Backstage. Ask the user to open Backstage and allow it under Settings.")
+  }
+}
+
+// macOS can turn a process away from an app although it counts as trusted. Seen on 27.2.1 once the app's bundle had been
+// replaced while this process ran: apps it had used before went on answering, all others did not. That is neither an
+// app without windows nor a missing grant, and only a new process helps.
+func requireNotTurnedAway(_ read: AttributeRead, isTrusted: Bool) throws {
+  guard case .unreadable(.apiDisabled) = read else { return }
+  guard isTrusted else { throw axFailure(.apiDisabled, "reading the app") }
+  throw HelperError(code: "permission_missing", message: "macOS does not let Backstage into this app, although Accessibility is granted. Ask the user to quit Backstage and open it again.")
+}
+
 // While the screen is locked the app answers with itself in place of each window, which is no window.
-func windows(of application: AXUIElement) -> [AXUIElement] {
-  ((attribute(application, kAXWindowsAttribute) as? [AXUIElement]) ?? []).filter { !CFEqual($0, application) }
+func windows(of application: AXUIElement) -> [AXUIElement] { windowList(of: application) ?? [] }
+
+// macOS 27.3 gives an app with a password field a window for AutoFill's suggestions, unseen until there are some and often
+// first in the list, where it would pass for the window the user has in front.
+private func isPasswordSuggestions(_ window: AXUIElement) -> Bool {
+  stringAttribute(window, "AXIdentifier") == "SafariPlatformSupportAutoCompleteWindow"
+}
+
+// Nil when the app did not answer, which is not the same as having no window.
+func windowList(of application: AXUIElement) -> [AXUIElement]? {
+  switch readAttribute(application, kAXWindowsAttribute) {
+  case .value(let list): (list as? [AXUIElement] ?? []).filter { !CFEqual($0, application) && !isPasswordSuggestions($0) }
+  case .absent: []
+  case .unreadable: nil
+  }
 }
 
 // Electron builds its accessibility tree only when asked to, and asynchronously.
@@ -177,7 +253,7 @@ func prepareAccessibility(of application: AXUIElement, pid: pid_t) {
   sleep(seconds: 0.2)
 }
 
-private let maxRememberedElements = 20000
+private let maxRememberedElements = 40000
 private let rolesIdentifiedByValue: Set<String> = [kAXStaticTextRole, kAXCellRole, kAXRowRole]
 
 // The attributes a tree line, its actions' menu check and a fingerprint need, asked for in one call: each separate
@@ -296,7 +372,41 @@ final class ElementTable {
   private var nextNumber = 1
   // Where the session's range ends; nil for a command that gives none, which numbers without end.
   private var limit: Int?
+  private var moreNumbers: (() -> Range<Int>)?
   private var reads = 0
+  // Grows past the usual size only by what running actions hold, so they do not make every new number search them all.
+  private var evictionSize = maxRememberedElements
+  // While an action runs: the first number given out since it began, and those to keep once it is over.
+  private var held: [pid_t: (first: Int, kept: Set<Int>)] = [:]
+
+  // While plans run: for each, the first number no agent had when it began, and what the numbers from before stood for
+  // then. An agent wrote the plan with those meanings, so a read inside it must not pass a number on to something else.
+  // A session can run several at once, in different apps; each runs on a thread of its own, which tells them apart.
+  private struct Plan {
+    let first: Int
+    var meant: [Int: [String?]] = [:]
+    // Numbers the current step found by name, which stand for what it found.
+    var found: Set<Int> = []
+  }
+  private var plans: [ObjectIdentifier: Plan] = [:]
+  private var ownPlan: ObjectIdentifier { ObjectIdentifier(Thread.current) }
+
+  func guardingNumbers<T>(_ body: () throws -> T) rethrows -> T {
+    let plan = ownPlan
+    lock.withLock { plans[plan] = Plan(first: nextNumber) }
+    defer { lock.withLock { plans[plan] = nil } }
+    return try body()
+  }
+
+  func beginStep() { lock.withLock { plans[ownPlan]?.found = [] } }
+  func markFound(_ number: Int) { lock.withLock { _ = plans[ownPlan]?.found.insert(number) } }
+
+  // Called holding the lock.
+  private func setFingerprint(_ seen: [String?], of number: Int) {
+    guard let known = entries[number]?.fingerprint, known != seen else { return }
+    for (plan, state) in plans where number < state.first && state.meant[number] == nil { plans[plan]?.meant[number] = known }
+    entries[number]?.fingerprint = seen
+  }
 
   // The number the next new element gets, so a read can tell the numbers it gave out.
   var nextFreeNumber: Int { lock.withLock { nextNumber } }
@@ -327,9 +437,21 @@ final class ElementTable {
   func startNumbering(at first: Int, limit end: Int?) {
     lock.withLock {
       if first > nextNumber { nextNumber = first }
-      if let end, end > first { limit = end }
+      if let end, end > first, moreNumbers == nil { limit = end }
     }
   }
+
+  // For a session that has given out no number yet: it numbers in ranges `more` hands out, one after another.
+  func startNew(_ more: @escaping () -> Range<Int>) {
+    lock.withLock {
+      guard nextNumber == 1, moreNumbers == nil else { return }
+      moreNumbers = more
+      takeRange(more())
+    }
+  }
+
+  // Called holding the lock.
+  private func takeRange(_ range: Range<Int>) { (nextNumber, limit) = (range.lowerBound, range.upperBound) }
 
   // What an element is counts from what the agent saw, so a read it did not see never updates that. Nil once the
   // session's range is used up, since a number past its end may belong to another connection's range.
@@ -339,16 +461,21 @@ final class ElementTable {
     return lock.withLock {
       reads += 1
       if let known = numbersByHash[hash]?.first(where: { CFEqual($0.element, element) }) {
-        if shownToAgent { entries[known.number]?.fingerprint = seen }
+        if shownToAgent { setFingerprint(seen, of: known.number) }
         entries[known.number]?.seenAt = reads
+        if shownToAgent { held[pid]?.kept.insert(known.number) }
         return known.number
       }
-      if let limit, nextNumber >= limit { return nil }
-      if entries.count >= maxRememberedElements { forgetOldest() }
+      if let limit, nextNumber >= limit {
+        guard let moreNumbers else { return nil }
+        takeRange(moreNumbers())
+      }
+      if entries.count >= evictionSize { forgetOldest() }
       let number = nextNumber
       nextNumber += 1
       numbersByHash[hash, default: []].append((element, number))
       entries[number] = Entry(pid: pid, element: element, fingerprint: seen, seenAt: reads)
+      if shownToAgent { held[pid]?.kept.insert(number) }
       return number
     }
   }
@@ -356,8 +483,11 @@ final class ElementTable {
   // Keeps the half met most recently, not the newest numbers: apps that hand out new elements for unchanged ones
   // mint numbers on every read, which would otherwise push out the window and its lasting parts.
   private func forgetOldest() {
-    let kept = entries.sorted { $0.value.seenAt < $1.value.seenAt }.suffix(maxRememberedElements / 2).map(\.key)
+    // What a running action or plan showed is still on its way to the agent.
+    let shown = held.values.reduce(into: Set<Int>()) { $0.formUnion($1.kept) }.filter { entries[$0] != nil }
+    let kept = shown.union(entries.sorted { $0.value.seenAt < $1.value.seenAt }.suffix(maxRememberedElements / 2).map(\.key))
     entries = Dictionary(uniqueKeysWithValues: kept.map { ($0, entries[$0]!) })
+    evictionSize = max(maxRememberedElements, kept.count + maxRememberedElements / 2)
     numbersByHash = [:]
     for (number, entry) in entries {
       numbersByHash[CFHash(entry.element), default: []].append((entry.element, number))
@@ -369,6 +499,10 @@ final class ElementTable {
   // its element gets a new one when met again.
   func forget(numbersFrom first: Int, pid: pid_t, keeping kept: Set<Int>) {
     lock.withLock {
+      if let hold = held[pid], first >= hold.first {
+        held[pid]?.kept.formUnion(kept)
+        return
+      }
       let gone = entries.filter { $0.key >= first && $0.value.pid == pid && !kept.contains($0.key) }
       for (number, entry) in gone {
         entries[number] = nil
@@ -379,19 +513,37 @@ final class ElementTable {
     }
   }
 
+  // Runs an action and its report on one set of numbers: those of the read before it last until the report is made, so an
+  // element whose value changed is told as the same one. What the agent was not shown is forgotten at the end.
+  func holdingNumbers<T>(of pid: pid_t, _ body: () throws -> T) rethrows -> T {
+    let isOuter = lock.withLock { () -> Bool in
+      guard held[pid] == nil else { return false }
+      held[pid] = (nextNumber, [])
+      return true
+    }
+    defer {
+      if isOuter, let hold = lock.withLock({ held.removeValue(forKey: pid) }) { forget(numbersFrom: hold.first, pid: pid, keeping: hold.kept) }
+    }
+    return try body()
+  }
+
   // Elements a change report showed the agent, as that report's read saw them, so acting on them right after is not
   // refused as stale, while an element that changed again since then still is.
   func acknowledge(_ seen: [Int: [String?]]) {
     lock.withLock {
-      for (number, fingerprint) in seen { entries[number]?.fingerprint = fingerprint }
+      for (number, fingerprint) in seen { setFingerprint(fingerprint, of: number) }
     }
   }
 
   func element(_ number: Int, pid: pid_t) throws -> AXUIElement {
-    guard let entry = lock.withLock({ entries[number] }), entry.pid == pid else {
+    let (known, meant) = lock.withLock { () -> (Entry?, [String?]?) in
+      let plan = plans[ownPlan]
+      return (entries[number], plan?.found.contains(number) == true ? nil : plan?.meant[number])
+    }
+    guard let entry = known, entry.pid == pid else {
       throw HelperError(code: "unknown_element", message: "Element \(number) does not belong to this app in this session. Read the window state.")
     }
-    guard fingerprint(of: entry.element) == entry.fingerprint else {
+    guard fingerprint(of: entry.element) == meant ?? entry.fingerprint else {
       throw HelperError(code: "stale_element", message: "Element \(number) is no longer what was read. Read the window state again.")
     }
     return entry.element

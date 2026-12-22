@@ -148,6 +148,18 @@ import Testing
 // A tree read that stops short of its elements says so, since wait_for with gone and change reports take a tree
 // without a partial reason as all there is. Elements are application elements of process ids no process has, read
 // through a stand-in.
+// What settles a press the app answered with an error, so that a plan goes on.
+@Suite struct PressEvidenceTests {
+  @Test func onlyTheElementItselfSpeaksForThePress() {
+    let off = PressEvidence.Look.shows(["Wi-Fi", "0", nil])
+    #expect(PressEvidence.differs(from: off, now: .shows(["Wi-Fi", "1", nil])))
+    #expect(PressEvidence.differs(from: off, now: .gone))
+    #expect(!PressEvidence.differs(from: off, now: off))
+    #expect(!PressEvidence.differs(from: off, now: .unknown))
+    #expect(!PressEvidence.differs(from: .unknown, now: off))
+  }
+}
+
 @Suite struct PartialTreeTests {
   private func render(_ attributes: [pid_t: ElementAttributes], root: pid_t, table: ElementTable = ElementTable()) -> RenderedTree {
     renderTree(roots: [AXUIElementCreateApplication(root)], pid: 1, table: table, maxElements: 10_000, shownToAgent: false) { element in

@@ -2,6 +2,7 @@
 // check of the error code an operation answers with.
 
 @testable import App
+import Darwin
 import Foundation
 import SQLite3
 import Testing
@@ -98,4 +99,16 @@ func instant(_ text: Any?) -> Date? {
 // JSON as a request carries it, so numbers and booleans arrive as they do from a client.
 func json(_ text: String) throws -> JSON {
   try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? JSON)
+}
+
+// A request's connection without a client; close it when done.
+func testConnection() throws -> (connection: Connection, close: () -> Void) {
+  var descriptors: [Int32] = [0, 0]
+  guard socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0 else { throw TestFailure("socketpair failed") }
+  let connection = Connection(descriptor: descriptors[0])
+  let other = descriptors
+  return (connection, {
+    connection.close()
+    _ = other.map { Darwin.close($0) }
+  })
 }

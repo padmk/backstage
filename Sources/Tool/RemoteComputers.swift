@@ -1,5 +1,5 @@
 // Calls for another of the user's Macs, named by `computer`. Each goes, without that argument, to the MCP server of
-// the app installed on that Mac, over SSH, so that Mac's helper, app list and checks decide it as they would for an
+// the app installed on that Mac, over SSH, so that Mac's helper and checks decide it as they would for an
 // agent working there. One connection per Mac stays open while this server runs, so element numbers from one call
 // keep their meaning in the next.
 
@@ -11,7 +11,7 @@ let computerArgument = "computer"
 var computerRule: JSON {
   [
     "type": "string", "maxLength": ComputerName.maxLength,
-    "description": "Another of the user's Macs, by the name `ssh` reaches it under (a host or an alias in ~/.ssh/config). The call runs there, under that Mac's own app list; file paths are on that Mac. Omit for this Mac",
+    "description": "Another of the user's Macs, by its ssh name; file paths are then on that Mac",
   ]
 }
 
@@ -112,10 +112,16 @@ final class RemoteComputers: @unchecked Sendable {
         throw HelperFailure(code: nil, message: "\(computer): \(error["message"] as? String ?? "the call failed")")
       }
     } catch let failure as HelperFailure {
-      guard link.takeReopenNote() else { throw failure }
-      throw HelperFailure(code: failure.code, message: "\(failure.message) \(reopenNote)")
+      let code = failure.code == "timeout" && !isReadOnly(name) ? "outcome_unknown" : failure.code
+      guard link.takeReopenNote() else { throw HelperFailure(code: code, message: failure.message) }
+      throw HelperFailure(code: code, message: "\(failure.message) \(reopenNote)")
     }
     var result = reply["result"] as? JSON ?? [:]
+    // The tools and arguments offered here may be newer than what runs there.
+    if result["isError"] as? Bool == true, let version = link.version, version != Product.version {
+      let note = "[\(computer) runs \(Product.appName) \(version) and this Mac \(Product.version). If a tool or argument is unknown there, the user can update it.]"
+      result["content"] = (result["content"] as? [Any] ?? []) + [["type": "text", "text": note] as JSON]
+    }
     if link.takeReopenNote() {
       result["content"] = [["type": "text", "text": reopenNote] as JSON] + (result["content"] as? [Any] ?? [])
     }
@@ -290,6 +296,8 @@ final class LinkCalls: @unchecked Sendable {
 // writes to ssh hold `writeLock`, and the other properties are constants.
 final class RemoteLink: @unchecked Sendable {
   let computer: String
+  // Of the Backstage there; set once, while the connection opens.
+  private(set) var version: String?
   private let process = Process()
   private let input: FileHandle
   private let lock = NSLock()
@@ -363,6 +371,7 @@ final class RemoteLink: @unchecked Sendable {
       close()
       throw error
     }
+    version = ((opened["result"] as? JSON)?["serverInfo"] as? JSON)?["version"] as? String
     guard opened["result"] is JSON else {
       close()
       throw unreachable(computer, (opened["error"] as? JSON)?["message"] as? String ?? "its server did not start")

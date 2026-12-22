@@ -1,0 +1,357 @@
+// What the user has in front of them while an agent works: the app with the focus, and the order of the windows. An app
+// can bring its windows up by itself, as when it starts, opens a document or shows a dialog, also without taking the
+// focus. The user's app then gets the focus back, and the windows they saw come up again. Nothing else is ever moved: no
+// call lowers a window of another app, and raising the ones in front of it instead makes each flash up. What the user
+// rearranges meanwhile stays as they left it.
+
+import AppKit
+import Synchronization
+
+// About one frame of the display.
+private let watchGapSeconds = 0.016
+// A window that cannot be raised is not tried on and on, which would keep moving the others.
+private let maxRaises = 20
+// How long the order takes to show what was raised. Changes within it are taken for Backstage's own, any other for the
+// user's.
+private let ownMoveSeconds = 0.3
+// An app that leaves the windows alone this long may have them raised over it as often again.
+private let stillSeconds = 0.06
+private let maxFinalPasses = 3
+// How long one raised window is waited for before the next.
+private let raiseShowSeconds = 0.06
+private let raisePollSeconds = 0.002
+// An app that does not answer cannot be raised, and must not hold up the reply.
+private let raiseTimeoutSeconds: Float = 0.5
+// An app that takes the focus again and again gets to keep it until the action ends.
+private let maxFocusReturns = 5
+// About half a second without the focus: what it takes after that is a new attempt.
+private let focusSettledLooks = 30
+// How long an app may take to come forward after the user's click or shortcut.
+private let switchSeconds = 0.5
+private let tabKey: CGKeyCode = 48
+
+struct WindowOrder: Equatable {
+  struct Window: Equatable {
+    let number: CGWindowID
+    let pid: pid_t
+    let bounds: CGRect
+  }
+
+  // The ordinary windows on the screen, front to back.
+  let windows: [Window]
+
+  static func now() -> WindowOrder {
+    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+    return WindowOrder(windows: list.compactMap { info in
+      guard info[kCGWindowLayer as String] as? Int == 0, (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+            let number = info[kCGWindowNumber as String] as? CGWindowID, let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+            let box = info[kCGWindowBounds as String] as? NSDictionary, let bounds = CGRect(dictionaryRepresentation: box as CFDictionary)
+      else { return nil }
+      return Window(number: number, pid: pid, bounds: bounds)
+    })
+  }
+
+  // The windows to raise, one after the other, so that the user sees again what they saw before a window of the app came
+  // over it. Only those they saw there: a raised window shows in full for a moment, so one that was hidden behind others
+  // would flash up. macOS puts a raised window right below those of the app with the focus, `front`, so where the app came
+  // over that one too, its window goes first.
+  func toRaise(over pid: pid_t, in now: WindowOrder, front: pid_t? = nil) -> [Window] {
+    guard windows != now.windows else { return [] }
+    let place = Dictionary(now.windows.map { ($0.number, $0) }) { first, _ in first }
+    // As they are placed now, since the user may have moved one meanwhile.
+    let before = WindowOrder(windows: windows.compactMap { place[$0.number] })
+    let grid = Grid(now.windows)
+    let seen = grid.picture(of: before)
+    var raised = Set<CGWindowID>(), list: [Window] = []
+    while true {
+      let shown = grid.picture(of: now.raising(list, front: front))
+      let missing = zip(seen, shown).compactMap { was, now in was != now && was?.pid != pid && now?.pid == pid ? was?.number : nil }
+        + (list.isEmpty ? [] : zip(seen, shown).compactMap { was, now in was != now && was?.pid != pid && now?.pid != pid ? was?.number : nil })
+      let more = raised.union(missing)
+      guard more.count > raised.count else { return list }
+      raised = more
+      list = before.leading(before.windows.filter { raised.contains($0.number) }.reversed(), over: pid, in: now, front: front)
+    }
+  }
+
+  // The order after these were raised, as macOS does it: to the front, or right below the frontmost window of the app with
+  // the focus.
+  func raising(_ list: [Window], front: pid_t?) -> WindowOrder {
+    var result = windows
+    for window in list {
+      guard let at = result.firstIndex(where: { $0.number == window.number }) else { continue }
+      let moved = result.remove(at: at)
+      let lead = moved.pid == front ? nil : result.firstIndex { $0.pid == front }
+      result.insert(moved, at: lead.map { $0 + 1 } ?? 0)
+    }
+    return WindowOrder(windows: result)
+  }
+
+  // The screen cut along the edges of the windows, so each piece shows one window as a whole.
+  private struct Grid {
+    let xs: [CGFloat]
+    let ys: [CGFloat]
+
+    init(_ windows: [Window]) {
+      xs = Set(windows.flatMap { [$0.bounds.minX, $0.bounds.maxX] }).sorted()
+      ys = Set(windows.flatMap { [$0.bounds.minY, $0.bounds.maxY] }).sorted()
+    }
+
+    // The window on top in each piece.
+    func picture(of order: WindowOrder) -> [Window?] {
+      let width = max(0, xs.count - 1), height = max(0, ys.count - 1)
+      var cells = [Window?](repeating: nil, count: width * height)
+      for window in order.windows {
+        for row in 0..<height where ys[row] >= window.bounds.minY && ys[row] < window.bounds.maxY {
+          for column in 0..<width where xs[column] >= window.bounds.minX && xs[column] < window.bounds.maxX && cells[row * width + column] == nil {
+            cells[row * width + column] = window
+          }
+        }
+      }
+      return cells
+    }
+  }
+
+  private func leading(_ list: [Window], over pid: pid_t, in now: WindowOrder, front: pid_t?) -> [Window] {
+    guard let lead = windows.first(where: { window in window.pid == front && window.pid != pid && now.windows.contains { $0.number == window.number } }),
+          let highest = now.windows.firstIndex(where: { $0.pid == pid }), let position = now.windows.firstIndex(where: { $0.number == lead.number }),
+          highest < position, list.first != lead else { return list }
+    return [lead] + list
+  }
+
+  // Whether only windows of the app with the focus are over this one.
+  func isNext(_ window: Window, to front: pid_t?) -> Bool {
+    windows.firstIndex { $0.number == window.number }.map { windows[..<$0].allSatisfy { $0.pid == front } } ?? false
+  }
+
+  func others(than pid: pid_t) -> [CGWindowID] { windows.filter { $0.pid != pid }.map(\.number) }
+
+  // This order with the other apps' windows as the user has them `now`, and each of the app's own still in front of the
+  // window it was in front of.
+  func adopting(_ now: WindowOrder, apartFrom pid: pid_t) -> WindowOrder {
+    var result = now.windows.filter { $0.pid != pid }
+    for (offset, window) in windows.enumerated().reversed() where window.pid == pid {
+      let behind = windows[(offset + 1)...].first { next in result.contains { $0.number == next.number } }
+      result.insert(window, at: behind.flatMap { next in result.firstIndex { $0.number == next.number } } ?? result.count)
+    }
+    return WindowOrder(windows: result)
+  }
+
+  // This order with the windows other apps opened meanwhile, each in front of the one it is in front of `now`.
+  func adding(_ now: WindowOrder, apartFrom pid: pid_t) -> WindowOrder {
+    var result = windows
+    for (offset, window) in now.windows.enumerated().reversed() where window.pid != pid && !result.contains(where: { $0.number == window.number }) {
+      let behind = now.windows[(offset + 1)...].first { next in result.contains { $0.number == next.number } }
+      result.insert(window, at: behind.flatMap { next in result.firstIndex { $0.number == next.number } } ?? result.count)
+    }
+    return WindowOrder(windows: result)
+  }
+}
+
+// Which app gets the focus back while an agent's action runs: the one the user was in last.
+struct FocusKeeper {
+  let app: pid_t
+  private(set) var users: pid_t?
+  private var isTaken = false
+  // The user went to the app themselves, so it keeps the focus.
+  private(set) var isLeft = false
+  private var returns = 0
+  private var looksElsewhere = 0
+
+  init(app: pid_t, users: pid_t?) { (self.app, self.users) = (app, users == app ? nil : users) }
+
+  // `userSwitched` is asked once, as the app comes to the front, and then they stay in it.
+  mutating func appToReturnTo(front: pid_t?, userSwitched: () -> Bool) -> pid_t? {
+    guard front == app else {
+      if let front { users = front }
+      (isTaken, isLeft) = (false, false)
+      looksElsewhere += 1
+      if looksElsewhere == focusSettledLooks { returns = 0 }
+      return nil
+    }
+    looksElsewhere = 0
+    if !isTaken { (isTaken, isLeft) = (true, userSwitched()) }
+    guard !isLeft, returns < maxFocusReturns, let users else { return nil }
+    returns += 1
+    return users
+  }
+}
+
+// One action's view of what the user had. The thread that runs the action and the one that watches it take turns.
+final class UsersView: Sendable {
+  private struct State {
+    // The order to keep, and that of the other apps' windows when last looked at.
+    var order: WindowOrder
+    var seen: [CGWindowID]
+    var keeper: FocusKeeper?
+    var latest: WindowOrder
+    var movedAt = 0.0
+    // When the user last held Command after pressing Tab with it.
+    var switchedAt = -Double.infinity
+    var isSwitching = false
+    var raises = 0
+    var scriptRuns = false
+    // Whether the focus went back, for the reply.
+    var returnedFocus = false
+  }
+
+  let front: NSRunningApplication?
+  private let state: Mutex<State>
+
+  // When Backstage last raised a window or gave the focus back, for any action.
+  private static let ownMoveAt = Mutex(-Double.infinity)
+  private init(front: NSRunningApplication?, order: WindowOrder) {
+    self.front = front
+    state = Mutex(State(order: order, seen: [], latest: order))
+  }
+
+  static func now() -> UsersView { UsersView(front: onMain { NSWorkspace.shared.frontmostApplication }, order: .now()) }
+
+  // Gives the focus back and uncovers the user's windows. Returns whether the app had taken the focus.
+  @discardableResult
+  func restore(from pid: pid_t) -> Bool {
+    look(at: pid, hasActed: hasActed(currentConnection()))
+    return state.withLock { state in
+      defer { state.returnedFocus = false }
+      return state.returnedFocus
+    }
+  }
+
+  // Runs an action, or starts an app, and puts back the focus and the windows the moment the app takes either, so it
+  // hardly shows and what the user types meanwhile stays theirs. `pid` is asked each time, since an app that is starting
+  // has none at first. The thread runs on a locked screen too, where it does nothing, since the user may unlock it.
+  func keptClear<T>(of pid: @escaping @Sendable () -> pid_t?, _ body: () throws -> T) rethrows -> T {
+    let connection = currentConnection()
+    let isOver = DispatchSemaphore(value: 0), ended = DispatchSemaphore(value: 0)
+    Thread.detachNewThread { [self] in
+      repeat {
+        if let pid = pid() { look(at: pid, hasActed: hasActed(connection)) }
+      } while isOver.wait(timeout: .now() + watchGapSeconds) == .timedOut
+      ended.signal()
+    }
+    defer {
+      isOver.signal()
+      ended.wait()
+      if let pid = pid(), hasActed(connection) { finish(pid) }
+    }
+    return try body()
+  }
+
+  // The same for a change that is not reported through `acting`.
+  static func keeping(from app: AppIdentity, _ body: () throws -> JSON) throws -> JSON {
+    let view = UsersView.now()
+    return try view.keptClear(of: { app.pid }) {
+      // Also after a change that failed, such as a window that asks about unsaved work instead of closing.
+      defer { view.restore(from: app.pid) }
+      var result = try body()
+      if view.restore(from: app.pid) { result["focus_returned"] = true }
+      return result
+    }
+  }
+
+  // What the user agreed to have in front, such as a click with foreground: true, is not covered while it lasts.
+  private static let comingForward = Mutex(0)
+
+  static func whileForward<T>(_ body: () throws -> T) rethrows -> T {
+    comingForward.withLock { $0 += 1 }
+    defer { comingForward.withLock { $0 -= 1 } }
+    return try body()
+  }
+
+  // Whether the user went to the app themselves since the action began.
+  var isLeftToUser: Bool { state.withLock { $0.keeper?.isLeft == true } }
+
+  // A script can bring its app's windows up also when it only reads, which is no effect.
+  func noteScript() { state.withLock { $0.scriptRuns = true } }
+
+  // A refusal before dispatch cannot have moved a window or taken the focus.
+  private func hasActed(_ connection: Connection?) -> Bool { connection?.effectBegan != false || state.withLock { $0.scriptRuns } }
+
+  // Nothing is moved while the user is in the app themselves.
+  private func look(at pid: pid_t, hasActed: Bool) {
+    guard !isScreenLocked() || Configuration.actsLocked, Self.comingForward.withLock({ $0 }) == 0 else { return }
+    state.withLock { state in
+      let time = ProcessInfo.processInfo.systemUptime
+      state.isSwitching = CGEventSource.flagsState(.hidSystemState).contains(.maskCommand)
+        && (state.isSwitching || CGEventSource.keyState(.hidSystemState, key: tabKey))
+      if state.isSwitching { state.switchedAt = time }
+      if state.keeper?.app != pid { begin(pid, &state) }
+      var active = onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+      let switchedAt = state.switchedAt
+      let users = state.keeper?.appToReturnTo(front: active) {
+        !hasActed || time - switchedAt < switchSeconds || PointerActivity.wentTo(pid, within: switchSeconds)
+      }
+      if let users, let app = NSRunningApplication(processIdentifier: users), bringForward(app) {
+        Self.ownMoveAt.withLock { $0 = ProcessInfo.processInfo.systemUptime }
+        (state.returnedFocus, active) = (true, users)
+      }
+      let now = WindowOrder.now()
+      follow(now, of: pid, &state)
+      guard hasActed, let active, active != pid else { return }
+      let raised = state.order.toRaise(over: pid, in: now, front: active)
+      if raised.isEmpty, time - state.movedAt >= stillSeconds { state.raises = 0 }
+      guard !raised.isEmpty, state.raises < maxRaises else { return }
+      state.raises += 1
+      Self.raise(raised, over: pid, front: active)
+      Self.ownMoveAt.withLock { $0 = ProcessInfo.processInfo.systemUptime }
+    }
+  }
+
+  private func begin(_ pid: pid_t, _ state: inout State) {
+    // An action that began on a locked screen found the lock screen in front, which is no place to return to.
+    let users = front?.bundleIdentifier == "com.apple.loginwindow" ? nil : front
+    state.keeper = FocusKeeper(app: pid, users: users?.processIdentifier)
+    state.seen = state.order.others(than: pid)
+  }
+
+  // Takes over what the user changed: another window in front, one more, or one less.
+  private func follow(_ now: WindowOrder, of pid: pid_t, _ state: inout State) {
+    if now != state.latest { (state.latest, state.movedAt) = (now, ProcessInfo.processInfo.systemUptime) }
+    let others = now.others(than: pid)
+    guard others != state.seen else { return }
+    let isOwn = ProcessInfo.processInfo.systemUptime - Self.ownMoveAt.withLock { $0 } < ownMoveSeconds
+    state.order = isOwn ? state.order.adding(now, apartFrom: pid) : state.order.adopting(now, apartFrom: pid)
+    state.seen = others
+  }
+
+  // Before the reply goes out: what the app put up last.
+  private func finish(_ pid: pid_t) {
+    for _ in 0..<maxFinalPasses {
+      let before = state.withLock { $0.raises }
+      look(at: pid, hasActed: true)
+      if state.withLock({ $0.raises }) == before { break }
+    }
+  }
+
+  // Not through the effect gate: like the focus, this is given back after a stop too. Raising activates nothing.
+  // Each window is waited for, since many apps only show it a little later and would come over the next one.
+  static func raise(_ list: [WindowOrder.Window], over pid: pid_t? = nil, front: pid_t?) {
+    var elements: [pid_t: [CGWindowID: AXUIElement]] = [:]
+    // Looked up before the first is raised, so the windows move in one go.
+    for pid in Set(list.map(\.pid)) where pid != getpid() {
+      let application = AXUIElementCreateApplication(pid)
+      AXUIElementSetMessagingTimeout(application, raiseTimeoutSeconds)
+      elements[pid] = Dictionary(windows(of: application).compactMap { element in windowNumber(of: element).map { ($0, element) } }) { first, _ in first }
+    }
+    for window in list where !isShown(window, front: front) {
+      // Accessibility calls on the own process run right here, and AppKit ends a process that touches a window off the
+      // main thread.
+      guard window.pid != getpid() else {
+        onMain { NSApplication.shared.window(withWindowNumber: Int(window.number))?.orderFrontRegardless() }
+        continue
+      }
+      if let element = elements[window.pid]?[window.number] {
+        AXUIElementSetMessagingTimeout(element, raiseTimeoutSeconds)
+        AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+      }
+      let end = Date().addingTimeInterval(raiseShowSeconds)
+      while !isShown(window, front: front), Date() < end {
+        // The app came over the user's own window meanwhile, which comes first.
+        if window.pid != front, let pid, pid == WindowOrder.now().windows.first?.pid { return }
+        sleep(seconds: raisePollSeconds)
+      }
+    }
+  }
+
+  private static func isShown(_ window: WindowOrder.Window, front: pid_t?) -> Bool { WindowOrder.now().isNext(window, to: front) }
+}

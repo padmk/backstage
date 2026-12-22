@@ -3,7 +3,9 @@
 
 import AppKit
 
-let logPath = CommandLine.arguments.last ?? "/dev/null"
+// Beside the app when it is started without one, as Backstage starts it.
+let logPath = CommandLine.arguments.count > 1 ? CommandLine.arguments.last!
+  : Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("fixture.jsonl").path
 
 func log(_ event: String, _ detail: String = "") {
   let entry: [String: Any] = [
@@ -38,6 +40,8 @@ final class RawClickView: NSView {
   override func draw(_ dirtyRect: NSRect) {
     NSColor.systemTeal.setFill()
     bounds.fill()
+    // Only drawn, so it is found in the picture of the window or not at all.
+    ("Canvas" as NSString).draw(at: NSPoint(x: 12, y: 20), withAttributes: [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: NSColor.black])
   }
 }
 
@@ -49,9 +53,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
   let secure = NSSecureTextField(string: "")
   let slider = NSSlider(value: 10, minValue: 0, maxValue: 100, target: nil, action: nil)
   let otherField = NSTextField(string: "")
+  let result = NSButton(title: "Take Result", target: nil, action: nil)
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    let main = NSWindow(contentRect: NSRect(x: 200, y: 300, width: 420, height: 420), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    let main = NSWindow(contentRect: NSRect(x: 200, y: 300, width: 420, height: 520), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     main.title = "Fixture Main"
     let stack = NSStackView()
     stack.orientation = .vertical
@@ -83,8 +88,21 @@ final class Controller: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     text.string = (1...200).map { "line \($0)" }.joined(separator: "\n")
     text.isEditable = false
     scroll.documentView = text
+    scroll.contentView.postsBoundsChangedNotifications = true
+    NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
 
-    for view in [press, pressLabel, field, secure, slider, sheet, modal, raw, scroll] as [NSView] { stack.addArrangedSubview(view) }
+    // A control that shows only a while after the press that asks for it, and three that share one title.
+    let later = NSButton(title: "Load Later", target: self, action: #selector(loadLater))
+    result.target = self
+    result.action = #selector(tookResult)
+    result.isHidden = true
+    let rows = NSStackView(views: ["Alpha", "Beta", "Gamma"].map { name in
+      let remove = NSButton(title: "Remove", target: self, action: #selector(removed))
+      remove.identifier = NSUserInterfaceItemIdentifier("remove-\(name.lowercased())")
+      return NSStackView(views: [NSTextField(labelWithString: name), remove])
+    })
+
+    for view in [press, pressLabel, field, secure, slider, sheet, modal, raw, scroll, later, result, rows] as [NSView] { stack.addArrangedSubview(view) }
     main.contentView = stack
 
     let second = NSWindow(contentRect: NSRect(x: 660, y: 300, width: 300, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
@@ -94,13 +112,33 @@ final class Controller: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     let secondStack = NSStackView(views: [otherField])
     secondStack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
     second.contentView = secondStack
-    second.orderFront(nil)
-    // Last, so the main window is window 0 for the driver.
-    main.orderFront(nil)
+    // On whatever Space the person switches to meanwhile; macOS gives out no elements of windows on another one.
+    for window in [main, second] { window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary] }
+    // Not a text field: on macOS 27.3 one that has the focus as the app starts can bring up an empty AutoFill panel over
+    // the windows of every app.
+    main.initialFirstResponder = raw
+    second.initialFirstResponder = secondStack
     windows = [main, second]
+    // Behind everything, so a test covers nothing the person at the Mac looks at. The main window is window 0 for the driver.
+    for window in windows { window.alphaValue = 0 }
+    main.orderBack(nil)
+    second.orderBack(nil)
+    // A starting app's windows come right behind the front one, whatever it asked for.
+    // On macOS 27.3 the main one comes to the very front some 0.2 s later, or 0.5 s on a busy Mac, so they show nothing
+    // until that is over.
+    for delay in stride(from: 0, through: 1, by: 0.05) {
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+        main.orderBack(nil)
+        second.orderBack(nil)
+      }
+    }
     main.contentView?.layoutSubtreeIfNeeded()
     let center = raw.convert(NSPoint(x: raw.bounds.midX, y: raw.bounds.midY), to: nil)
-    log("ready", "\(Int(center.x)),\(Int(main.frame.height - center.y))")
+    // After the last of these, so no test mistakes them for Backstage putting the windows back.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+      for window in [main, second] { window.alphaValue = 1 }
+      log("ready", "\(Int(center.x)),\(Int(main.frame.height - center.y))")
+    }
   }
 
   @objc func pressed() {
@@ -108,6 +146,23 @@ final class Controller: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     pressLabel.stringValue = "presses: \(presses)"
     log("press", String(presses))
   }
+
+  @objc func scrolled(_ notification: Notification) {
+    guard let clip = notification.object as? NSClipView else { return }
+    log("scrolled", String(Int(clip.bounds.origin.y)))
+  }
+
+  @objc func loadLater() {
+    log("load_later")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [result] in
+      result.isHidden = false
+      log("result_shown")
+    }
+  }
+
+  @objc func tookResult() { log("result_taken") }
+
+  @objc func removed(_ sender: NSButton) { log("removed", sender.identifier?.rawValue ?? "") }
 
   @objc func sliderMoved() { log("slider", String(slider.doubleValue)) }
 

@@ -26,7 +26,7 @@ private func selectedRange(of element: AXUIElement) -> CFRange? {
   return AXValueGetValue(value, .cfRange, &range) ? range : nil
 }
 
-func selectText(app: AppIdentity, params: JSON, session: ApprovalSession, elements: ActionElements) throws -> JSON {
+func selectText(app: AppIdentity, params: JSON, session: AgentSession, elements: ActionElements) throws -> JSON {
   let element = try elements.element(params)
   let text = try nonEmptyString(params, "text")
   let prefix = params["prefix"] as? String ?? ""
@@ -35,7 +35,7 @@ func selectText(app: AppIdentity, params: JSON, session: ApprovalSession, elemen
   guard ["select", "before", "after"].contains(place) else {
     throw HelperError(code: "invalid_request", message: "place must be select, before or after.")
   }
-  guard stringAttribute(element, kAXSubroleAttribute) != "AXSecureTextField" else {
+  guard !isSecureField(role: stringAttribute(element, kAXRoleAttribute), subrole: readAttribute(element, kAXSubroleAttribute)) else {
     throw HelperError(code: "invalid_request", message: "Text in a secure field cannot be selected.")
   }
   // A one-line field has a selection only while it has the app's focus. Focusing it inside the app does not bring
@@ -78,9 +78,9 @@ func selectText(app: AppIdentity, params: JSON, session: ApprovalSession, elemen
 // as select_text reports them.
 private let maxReadLength = 50_000
 
-func readText(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
+func readText(app: AppIdentity, params: JSON, session: AgentSession) throws -> JSON {
   let element = try session.table.element(integer(params, "element"), pid: app.pid)
-  guard stringAttribute(element, kAXSubroleAttribute) != "AXSecureTextField" else {
+  guard !isSecureField(role: stringAttribute(element, kAXRoleAttribute), subrole: readAttribute(element, kAXSubroleAttribute)) else {
     throw HelperError(code: "invalid_request", message: "A secure field's value is never shown.")
   }
   // An element without a text value, such as a message bubble that carries its text as the label, gives its label,

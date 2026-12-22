@@ -1,7 +1,8 @@
-// Text recognized in a screenshot, on this Mac with Vision, for views that show no elements. It only describes the
-// image: nothing clicks by it, and a recognized change does not prove that an action worked.
+// Text recognized in a screenshot, on this Mac with Vision, for views that show no elements. A press by name can click
+// where the picture says the name; a recognized change does not prove that an action worked.
 
 import CoreGraphics
+import CoreText
 import Foundation
 import Vision
 
@@ -12,6 +13,47 @@ private let recognitionTimeoutSeconds: TimeInterval = 30
 // Left of the request's deadline for encoding and sending the reply.
 private let recognitionReserveSeconds: TimeInterval = 1
 private let minRecognitionSeconds: TimeInterval = 0.5
+
+let warmRecognitionArgument = "--warm-recognition"
+// Nobody waits for the preparation, and on a busy Mac it takes longer than a request may.
+private let warmRecognitionSeconds: TimeInterval = 300
+
+// The first recognition of a new build has Vision compile its models, which takes up to half a minute; macOS keeps the
+// result for that executable. So a short-lived copy of the app does one ahead of time, once per build and at low
+// priority, and the agent that needs it first does not wait.
+func prepareRecognition() {
+  guard Preferences.isInstalledCopy, let executable = Bundle.main.executableURL else { return }
+  let marker = Configuration.stateHome + "/recognition-build"
+  let build = Configuration.build
+  // try?: without a readable marker it is only done once more.
+  guard (try? String(contentsOfFile: marker, encoding: .utf8)) != build else { return }
+  let process = Process()
+  process.executableURL = executable
+  process.arguments = [warmRecognitionArgument]
+  process.qualityOfService = .utility
+  process.terminationHandler = { ended in
+    guard ended.terminationStatus == 0 else { return }
+    // try?: see above.
+    try? writePrivateFile(Data(build.utf8), to: marker)
+  }
+  do {
+    try process.run()
+  } catch {
+    appLog.error("Text recognition could not be prepared: \(error.localizedDescription, privacy: .public)")
+  }
+}
+
+// Recognizes a drawn word, and ends with a failure when that fails.
+func warmRecognition() {
+  guard let context = CGContext(data: nil, width: 240, height: 60, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { exit(1) }
+  context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+  context.fill(CGRect(x: 0, y: 0, width: 240, height: 60))
+  context.textPosition = CGPoint(x: 20, y: 20)
+  CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: "Backstage", attributes: [.init(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, 28, nil)])), context)
+  // try?: any failure only leaves the preparation for the next start.
+  guard let image = context.makeImage(), let lines = try? recognizedLines(in: image, within: warmRecognitionSeconds), !lines.isEmpty else { exit(1) }
+}
 
 struct RecognizedLine: Equatable {
   let text: String
@@ -59,16 +101,27 @@ func readingOrder(_ lines: [RecognizedLine]) -> [RecognizedLine] {
   return rows.flatMap { $0.sorted { $0.frame.minX < $1.frame.minX } }
 }
 
-// Adds the recognized lines to a screenshot reply. Recognition runs off the request's thread and within its
-// deadline; when it fails or runs out of time, the image still comes back, with text_error.
+// Adds the recognized lines to a screenshot reply; when recognition fails or runs out of time, the image still comes
+// back, with text_error.
 func addingRecognizedText(to reply: JSON, image: CGImage) -> JSON {
   var reply = reply
-  let timeLeft = currentConnection()?.deadline.map { $0.timeIntervalSinceNow - recognitionReserveSeconds }
-  let limit = min(recognitionTimeoutSeconds, timeLeft ?? recognitionTimeoutSeconds)
-  guard limit >= minRecognitionSeconds else {
-    reply["text_error"] = "timeout: No time was left to recognize text."
-    return reply
+  do {
+    let lines = try recognizedLines(in: image)
+    reply["text"] = lines.prefix(maxRecognizedLines).map(\.json)
+    if lines.count > maxRecognizedLines { reply["text_truncated"] = true }
+  } catch let error as HelperError {
+    reply["text_error"] = "\(error.code): \(error.message)"
+  } catch {
+    reply["text_error"] = "action_failed: Text recognition failed: \(error.localizedDescription)"
   }
+  return reply
+}
+
+// Recognition runs off the request's thread and within its deadline.
+func recognizedLines(in image: CGImage, within seconds: TimeInterval = recognitionTimeoutSeconds) throws -> [RecognizedLine] {
+  let timeLeft = currentConnection()?.deadline.map { $0.timeIntervalSinceNow - recognitionReserveSeconds }
+  let limit = min(seconds, timeLeft ?? seconds)
+  guard limit >= minRecognitionSeconds else { throw HelperError(code: "timeout", message: "No time was left to recognize text.") }
   let outcome = AsyncOutcome<[RecognizedLine]>()
   let task = Task.detached {
     do {
@@ -85,18 +138,7 @@ func addingRecognizedText(to reply: JSON, image: CGImage) -> JSON {
   defer { stopWatching?() }
   guard let result = outcome.wait(until: .now() + limit) else {
     task.cancel()
-    reply["text_error"] = "timeout: Text recognition did not finish in time."
-    return reply
+    throw HelperError(code: "timeout", message: "Text recognition did not finish in time.")
   }
-  switch result {
-  case .success(let lines):
-    reply["text"] = lines.prefix(maxRecognizedLines).map(\.json)
-    if lines.count > maxRecognizedLines { reply["text_truncated"] = true }
-  case .failure(let error as HelperError):
-    reply["text_error"] = "\(error.code): \(error.message)"
-  case .failure(let error):
-    reply["text_error"] = "action_failed: Text recognition failed: \(error.localizedDescription)"
-  }
-  return reply
+  return try result.get()
 }
-

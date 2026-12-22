@@ -6,7 +6,6 @@
 import AppKit
 import ApplicationServices
 
-private let defaultMaxCommands = 300
 private let maxDepth = 6
 private let listSeconds = 3.0
 
@@ -18,6 +17,13 @@ private let namedKeys: [Int: String] = [
   36: "return", 48: "tab", 49: "space", 51: "delete", 53: "escape", 117: "forward_delete", 115: "home", 119: "end",
   116: "page_up", 121: "page_down", 123: "left", 124: "right", 125: "down", 126: "up",
   122: "f1", 120: "f2", 99: "f3", 118: "f4", 96: "f5", 97: "f6", 98: "f7", 100: "f8", 101: "f9", 109: "f10", 103: "f11", 111: "f12",
+]
+
+// Keys AppKit stores as a character no font draws, by the character's code.
+private let unprintableKeys: [UInt32: String] = [
+  0x08: "delete", 0x09: "tab", 0x0D: "return", 0x1B: "escape", 0x20: "space", 0x7F: "delete",
+  0xF700: "up", 0xF701: "down", 0xF702: "left", 0xF703: "right", 0xF728: "forward_delete", 0xF729: "home", 0xF72B: "end",
+  0xF72C: "page_up", 0xF72D: "page_down",
 ]
 
 // What a menu item's line in the list and its number need, asked for in one call per item.
@@ -47,6 +53,13 @@ struct MenuBarRead {
 // `reading` gives an attribute's value; the menu check passes one that throws when the app cannot answer.
 func shortcutText(of item: AXUIElement, reading value: (AXUIElement, String) throws -> AnyObject?) rethrows -> String? {
   var key = (try value(item, "AXMenuItemCmdChar") as? String)?.lowercased() ?? ""
+  if let scalar = key.unicodeScalars.first, key.unicodeScalars.count == 1 {
+    if let name = unprintableKeys[scalar.value] {
+      key = name
+    } else if (0xF704...0xF70F).contains(scalar.value) {
+      key = "f\(scalar.value - 0xF703)"
+    }
+  }
   if key.isEmpty, let code = (try value(item, "AXMenuItemCmdVirtualKey") as? NSNumber)?.intValue { key = namedKeys[code] ?? "" }
   guard !key.isEmpty else { return nil }
   let modifiers = (try value(item, "AXMenuItemCmdModifiers") as? NSNumber)?.intValue ?? 0
@@ -60,21 +73,33 @@ func shortcutText(of item: AXUIElement, reading value: (AXUIElement, String) thr
 
 // Every command in the app's menu bar, depth first, without opening a menu: items AppKit fills only while a menu
 // is open (Open Recent, some Window lists) can be missing, and those the app validates on opening can show a
-// stale enabled state. The Apple menu and the Services and Share menus are left out, since they are never
-// available. `topMenu` reads only the menu bar's menus with that title, when there is one.
-func menuCommands(app: AppIdentity, topMenu: String? = nil) throws -> MenuBarRead {
+// stale enabled state. `topMenu` reads only the menu bar's menus with that title, when there is one. The Apple menu and
+// the Services submenu are the same in every app, so they are read only when `everything` asks for them.
+func menuCommands(app: AppIdentity, topMenu: String? = nil, everything: Bool = false) throws -> MenuBarRead {
   let application = try applicationElement(app)
-  guard let bar = elementAttribute(application, kAXMenuBarAttribute) else {
+  let read = readAttribute(application, kAXMenuBarAttribute)
+  guard case .value(let value) = read, let bar = cfCast(value, to: AXUIElement.self, typeID: AXUIElementGetTypeID()) else {
+    try requireNotTurnedAway(read, isTrusted: AXIsProcessTrusted())
     throw HelperError(code: "window_not_found", message: "\(app.name) has no menu bar.")
   }
-  return menuCommands(bar: bar, topMenu: topMenu, reader: MenuReader(appName: app.name, seconds: listSeconds)) {
+  return menuCommands(bar: bar, topMenu: topMenu, everything: everything, reader: MenuReader(appName: app.name, seconds: listSeconds)) {
     ElementAttributes(of: $0, names: menuItemAttributeNames)
   }
 }
 
-func menuCommands(bar: AXUIElement, topMenu: String?, reader: MenuReader, attributesOf: (AXUIElement) -> ElementAttributes) -> MenuBarRead {
+// AppKit's own table gives the title of the Services menu in every language, since the app and Backstage can run in
+// different ones.
+private let servicesTitles: Set<String> = {
+  guard let appKit = Bundle(identifier: "com.apple.AppKit") else { return ["Services"] }
+  return Set(["Services"] + appKit.localizations.map {
+    appKit.localizedString(forKey: "Services", value: nil, table: "Services", localizations: [.init(identifier: $0)])
+  })
+}()
+
+func menuCommands(bar: AXUIElement, topMenu: String?, everything: Bool = false, reader: MenuReader,
+                  attributesOf: (AXUIElement) -> ElementAttributes) -> MenuBarRead {
   var read = MenuBarRead()
-  func walk(_ menus: [AXUIElement], path: [String], topIndex: Int, submenuTitles: [String], depth: Int) throws {
+  func walk(_ menus: [AXUIElement], path: [String], depth: Int) throws {
     guard depth < maxDepth else {
       read.truncated = true
       return
@@ -96,10 +121,9 @@ func menuCommands(bar: AXUIElement, topMenu: String?, reader: MenuReader, attrib
         let itemPath = path + [title]
         let kids = try itemReader.elements(item)
         let submenu = try kids.contains { try itemReader.string($0, kAXRoleAttribute) == kAXMenuRole }
-        let titles = submenu ? submenuTitles + [title] : submenuTitles
-        if refusedMenu(topIndex: topIndex, submenuTitles: titles) != nil { continue }
         if submenu {
-          try walk(kids, path: itemPath, topIndex: topIndex, submenuTitles: titles, depth: depth + 1)
+          if !everything, servicesTitles.contains(title) { continue }
+          try walk(kids, path: itemPath, depth: depth + 1)
         } else {
           read.commands.append(MenuCommand(path: itemPath, element: item, attributes: attributes))
         }
@@ -107,15 +131,11 @@ func menuCommands(bar: AXUIElement, topMenu: String?, reader: MenuReader, attrib
     }
   }
   do {
-    var tops: [(index: Int, element: AXUIElement, title: String)] = []
-    for (index, top) in try reader.elements(bar).enumerated() {
-      if refusedMenu(topIndex: index, submenuTitles: []) != nil { continue }
-      tops.append((index, top, try reader.string(top, kAXTitleAttribute) ?? ""))
-    }
+    let tops = try reader.elements(bar).dropFirst(everything ? 0 : 1).map { (element: $0, title: try reader.string($0, kAXTitleAttribute) ?? "") }
     let titled = topMenu.map { wanted in tops.filter { normalized($0.title) == wanted } } ?? []
     for top in titled.isEmpty ? tops : titled {
       guard !read.truncated else { break }
-      try walk(reader.elements(top.element), path: [top.title], topIndex: top.index, submenuTitles: [], depth: 1)
+      try walk(reader.elements(top.element), path: [top.title], depth: 1)
     }
   } catch {
     read.truncated = true
@@ -123,45 +143,22 @@ func menuCommands(bar: AXUIElement, topMenu: String?, reader: MenuReader, attrib
   return read
 }
 
-private func checked(_ item: AXUIElement) -> Bool? {
-  guard let mark = attribute(item, "AXMenuItemMarkChar") as? String else { return false }
-  return !mark.isEmpty
+// Nil when the app does not say, which is no evidence that the mark came or went.
+func isChecked(_ mark: AttributeRead) -> Bool? {
+  switch mark {
+  case .value(let value): (value as? String).map { !$0.isEmpty } ?? false
+  case .absent: false
+  case .unreadable: nil
+  }
 }
+
+private func checked(_ item: AXUIElement) -> Bool? { isChecked(readAttribute(item, "AXMenuItemMarkChar")) }
 
 private func appIsActive(_ app: AppIdentity) -> Bool {
   onMain { NSRunningApplication(processIdentifier: app.pid)?.isActive ?? false }
 }
 
 private let keyWindowNote = "Commands that act on the current document or selection are disabled while the app is in the background, because it has no key window."
-
-func listMenuCommands(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
-  let max = min(Swift.max(params["max"] as? Int ?? defaultMaxCommands, 1), 2000)
-  let query = (params["query"] as? String)?.lowercased()
-  let enabledOnly = params["enabled_only"] as? Bool == true
-  let read = try menuCommands(app: app)
-  var listed: [JSON] = []
-  var more = read.truncated
-  for command in read.commands {
-    let enabled = command.enabled
-    if enabledOnly, !enabled { continue }
-    let shortcut = command.shortcut
-    if let query, !command.joinedPath.lowercased().contains(query), shortcut?.contains(query) != true { continue }
-    guard listed.count < max else {
-      more = true
-      break
-    }
-    guard let number = session.table.number(for: command.element, pid: app.pid, shownToAgent: true, attributes: command.attributes) else {
-      throw HelperError(code: "action_failed", message: "The commands cannot be numbered: " + usedUpNumbers + ".")
-    }
-    var entry: JSON = ["path": command.joinedPath, "enabled": enabled, "element": number]
-    if let shortcut { entry["shortcut"] = shortcut }
-    if command.checked { entry["checked"] = true }
-    listed.append(entry)
-  }
-  var result: JSON = ["app": app.name, "commands": listed, "truncated": more, "omitted": ["Apple menu", "Services", "Share"]]
-  if !appIsActive(app) { result["note"] = keyWindowNote + " Enabled states are as the app last set them." }
-  return result
-}
 
 private func normalized(_ text: String) -> String {
   text.lowercased().replacingOccurrences(of: "...", with: "…").trimmingCharacters(in: .whitespaces)
@@ -171,9 +168,12 @@ private func normalized(_ text: String) -> String {
 func resolveCommand(_ all: [MenuCommand], params: JSON) throws -> MenuCommand {
   let matches: [MenuCommand]
   let asked: String
-  if let path = params["command"] as? String {
+  if let path = params["menu"] as? String {
     asked = path
-    let wanted = path.split(separator: ">").map { normalized(String($0)) }
+    let wanted = path.split(separator: ">", omittingEmptySubsequences: false).map { normalized(String($0)) }
+    guard !wanted.isEmpty, !wanted.contains("") else {
+      throw HelperError(code: "invalid_request", message: "menu names no command. Give a path such as File > Export…, or the last title alone.")
+    }
     matches = all.filter { command in
       let titles = command.path.map(normalized)
       return titles.count >= wanted.count && Array(titles.suffix(wanted.count)) == wanted
@@ -192,7 +192,7 @@ func resolveCommand(_ all: [MenuCommand], params: JSON) throws -> MenuCommand {
       return shortcut.flatMap { try? KeyCombination.parse($0) } == wanted
     }
   } else {
-    throw HelperError(code: "invalid_request", message: "Give command (a path such as File > Export…) or shortcut (such as cmd+shift+s).")
+    throw HelperError(code: "invalid_request", message: "Give menu (a path such as File > Export…) or shortcut (such as cmd+shift+s).")
   }
   if matches.count == 1 { return matches[0] }
   if matches.isEmpty {
@@ -201,26 +201,54 @@ func resolveCommand(_ all: [MenuCommand], params: JSON) throws -> MenuCommand {
     let titleWords = { (command: MenuCommand) in Set(command.joinedPath.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)) }
     let close = all.map { ($0, words.intersection(titleWords($0)).count) }.filter { $0.1 > 0 && $0.1 * 2 >= words.count }
       .sorted { $0.1 > $1.1 }.prefix(5).map { $0.0.joinedPath }
-    throw HelperError(code: "not_found", message: "No menu command matches \(asked)." + (close.isEmpty ? " list_menu_commands lists them." : " Closest: \(close.joined(separator: "; ")).") )
+    throw HelperError(code: "not_found", message: "No menu command matches \(asked)." + (close.isEmpty ? " describe_app lists them." : " Closest: \(close.joined(separator: "; ")).") )
   }
   throw HelperError(code: "ambiguous", message: "\(matches.count) commands match \(asked): \(matches.prefix(8).map(\.joinedPath).joined(separator: "; ")). Give more of the path.")
 }
 
 // Read again just before pressing, so a command disabled since the list is refused rather than pressed in vain.
-func runMenuCommand(app: AppIdentity, params: JSON, session: ApprovalSession) throws -> JSON {
+func runMenuCommand(app: AppIdentity, params: JSON, beforeRunning check: () throws -> Void) throws -> JSON {
   // A path that starts with a menu's title is looked for in that menu alone, which reads less.
-  let path = (params["command"] as? String)?.split(separator: ">").map { normalized(String($0)) }
-  let read = try menuCommands(app: app, topMenu: (path?.count ?? 0) > 1 ? path?.first : nil)
-  // A path or shortcut that looks unique in part of the menus may not be; the command runs only from all of them.
-  guard !read.truncated else {
-    throw HelperError(code: "timeout", message: "\(app.name)'s menus could not be read in full, so the command did not run. Try the full path, such as File > Export…, to narrow the search, or use press with an element number from get_window_state with menu_bar.")
+  let path = (params["menu"] as? String)?.split(separator: ">").map { normalized(String($0)) }
+  let topMenu = (path?.count ?? 0) > 1 ? path?.first : nil
+  func find(everything: Bool) throws -> MenuCommand {
+    let read = try menuCommands(app: app, topMenu: topMenu, everything: everything)
+    // A path or shortcut that looks unique in part of the menus may not be; the command runs only from all of them.
+    guard !read.truncated else {
+      throw HelperError(code: "timeout", message: "\(app.name)'s menus could not be read in full, so the command did not run. Try the full path, such as File > Export…, to narrow the search, or press an element number from get_window_state with menu_bar.")
+    }
+    return try resolveCommand(read.commands, params: params)
   }
-  let all = read.commands
-  let command = try resolveCommand(all, params: params)
-  try requireAllowedMenu(command.element, app: app)
+  let command: MenuCommand
+  do {
+    command = try find(everything: false)
+  } catch let error as HelperError where error.code == "not_found" {
+    // It may be one of the commands every app has, in the Apple menu or under Services.
+    command = try find(everything: true)
+  }
   guard boolAttribute(command.element, kAXEnabledAttribute) else {
     throw HelperError(code: "disabled", message: "\(command.joinedPath) is disabled now." + (appIsActive(app) ? "" : " " + keyWindowNote))
   }
+  try check()
+  return try run(command)
+}
+
+// The command a shortcut belongs to, run while the app is in the background; nil when the keys are to be sent instead:
+// the app is in front, no menu shows the shortcut, or its command is disabled, as Copy is without a key window.
+func runShortcut(_ key: KeyCombination, app: AppIdentity, beforeRunning check: () throws -> Void) throws -> JSON? {
+  guard key.isShortcut, !appIsActive(app) else { return nil }
+  // try?: without a menu bar, or one command with the shortcut, the keys are all there is.
+  // A menu read only in part could hide a second command with the same shortcut.
+  let read = try? menuCommands(app: app)
+  guard let read, !read.truncated else { return nil }
+  // try?: see above.
+  let command = try? resolveCommand(read.commands, params: ["shortcut": key.text])
+  guard let command, boolAttribute(command.element, kAXEnabledAttribute) else { return nil }
+  try check()
+  return try run(command)
+}
+
+private func run(_ command: MenuCommand) throws -> JSON {
   let before = checked(command.element)
   let outcome = try performAXAction(command.element, kAXPressAction)
   var result = try pressReply(outcome, "running \(command.joinedPath)", ["path": command.joinedPath, "delivery": "accessibility"])

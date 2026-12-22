@@ -47,8 +47,8 @@ private func text(_ value: Any??) -> String? {
   return text
 }
 
-// Messages keeps no names for people; Messages shows the names in Contacts, which label chats here while Contacts is
-// on the app list and macOS allows it. Business senders, such as "Orange", are named by their handle and are not looked up.
+// Messages keeps no names for people; Messages shows the names in Contacts, which label chats here while agents may
+// use Contacts and macOS allows it. Business senders, such as "Orange", are named by their handle and are not looked up.
 private func person(_ handle: String?, _ contacts: ContactLookup?) throws -> HandleContact? {
   guard let contacts, let handle, let parsed = ContactHandle(handle) else { return nil }
   return try contacts(parsed)
@@ -180,7 +180,7 @@ func messagesChatList(_ database: ReadOnlyDatabase, query: String?, limit: Int, 
   }
   var result: JSON = ["total": total, "has_more": total > shown.count, "chats": shown, "source": "database"]
   if wanted != nil, total == 0, contacts == nil {
-    result["note"] = "Messages keeps no names for people; it shows the names in Contacts. Backstage matches names once the user allows Contacts on the Setup tab (after adding Contacts on the Apps tab); until then, search by phone number or email address."
+    result["note"] = "Messages keeps no names for people; it shows the names in Contacts. Backstage matches names once the user allows Contacts under Settings; until then, search by phone number or email address."
   }
   return result
 }

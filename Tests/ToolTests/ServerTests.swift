@@ -57,12 +57,28 @@ private func statelessMeta(_ protocolVersion: String = "2026-07-28") -> Object {
     #expect((setup.helper.first("hello")?["params"] as? Object)?["client_name"] as? String == "modern-client")
   }
 
-  @Test func listsToolsWithSchemasThatRejectUnknownArguments() throws {
+  // The list is sent to the model with every conversation, so its size is a cost each agent pays before it does anything.
+  @Test func listsToolsInFewCharacters() throws {
     let setup = try Setup()
     let listed = try #require(try setup.server.request("tools/list")["result"] as? Object)
     let tools = try #require(listed["tools"] as? [Object])
-    #expect(tools.map { $0["name"] as? String } == ["list_apps", "launch_app", "list_operations", "run_operation", "get_window_state", "read_text", "screenshot", "press", "set_value", "type_text", "select_text", "press_key", "scroll", "drag", "click_at", "list_windows", "set_window", "set_app_state", "close", "list_menu_commands", "run_menu_command", "wait_for", "record_audio", "run_actions"])
-    for tool in tools { #expect((tool["inputSchema"] as? Object)?["additionalProperties"] as? Bool == false) }
+    #expect(tools.map { $0["name"] as? String } == ["list_apps", "describe_app", "launch_app", "run_operation", "get_window_state", "read_text", "screenshot", "press", "set_value", "type_text", "select_text", "press_key", "scroll", "drag", "click_at", "wait_for", "run_actions", "list_windows", "set_window", "close", "record_audio", "note"])
+    #expect(try JSONSerialization.data(withJSONObject: tools).count < 15_000)
+  }
+
+  @Test func aPlansWindowTextFollowsAsItsOwnPart() throws {
+    let setup = try Setup { _ in ["result": ["completed": 1, "steps": [["tool": "get_window_state", "tree": "1 Window \"A\""] as Object]] as Object] }
+    let result = try setup.server.call("run_actions", ["app": "Notes", "steps": [["tool": "get_window_state"]] as [Object]])
+    let parts = (result["content"] as? [Object] ?? []).compactMap { $0["text"] as? String }
+    #expect(parts.count == 2)
+    #expect(!parts[0].contains("tree"))
+    #expect(parts.last == "Step 1, get_window_state:\n1 Window \"A\"")
+  }
+
+  @Test func namesWhatReplacedARemovedTool() throws {
+    let setup = try Setup()
+    let answer = try setup.server.request("tools/call", ["name": "run_menu_command", "arguments": ["app": "Notes"] as Object])
+    #expect(String(describing: answer).contains("press"))
   }
 
   @Test func answersPingAndRefusesUnknownMethods() throws {
@@ -89,7 +105,12 @@ private func statelessMeta(_ protocolVersion: String = "2026-07-28") -> Object {
   }
 
   @Test(.serialized, arguments: [
-    ("press", #"{"app":"Notes"}"#, "element is required"),
+    ("press", #"{"app":"Notes"}"#, "name"),
+    ("run_actions", #"{"app":"Notes","steps":[{"tool":"press","name":"Save"},{"tool":"press_key"}]}"#, "2"),
+    ("run_actions", #"{"steps":[{"tool":"press","name":"Save"}]}"#, "app"),
+    ("press", #"{"app":"Notes","name":"Save","window":1e300}"#, "window"),
+    ("record_audio", #"{"app":"Notes","near":"Row"}"#, "near goes with name"),
+    ("run_actions", #"{"app":"Notes","steps":[{"tool":"run_actions","steps":[]}]}"#, "one of"),
     ("press", #"{"app":"Notes","element":"5"}"#, "element must be a whole number"),
     ("press", #"{"app":"Notes","element":0}"#, "at least 1"),
     ("press", #"{"app":5,"element":1}"#, "app must be a string"),
@@ -228,7 +249,7 @@ private func statelessMeta(_ protocolVersion: String = "2026-07-28") -> Object {
     let helper = try FakeHelper(home: home) { $0["method"] as? String == "press" ? nil : ["result": ["ok": true]] }
     let server = try ServerProcess(home: home, environment: ["HELPER_TEST_TIMEOUT": "1"])
     let result = try server.call("press", ["app": "Notes", "element": 1])
-    #expect(textOf(result).hasPrefix("timeout:"))
+    #expect(textOf(result).hasPrefix("outcome_unknown:"))
     #expect(textOf(result).contains("may or may not have run"))
     #expect(textOf(try until { () -> Object? in
       // A call while the helper restarts fails and is tried again.

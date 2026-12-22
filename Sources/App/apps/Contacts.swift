@@ -140,7 +140,6 @@ private let add = Operation(
 
 let contactsKnowledge = AppKnowledge(
   bundleId: "com.apple.AddressBook", name: "Contacts", summary: "Find, read and add contacts",
-  access: "Read and add contacts in every account, even while Contacts is closed",
   pitfalls: ["A person linked across accounts appears once, with the details of every linked card."],
   operations: [search, read, add])
 
@@ -203,8 +202,8 @@ private var nameKeys: [CNKeyDescriptor] {
 // request and follow the list.
 func contactLookup() -> ContactLookup? {
   guard CNContactStore.authorizationStatus(for: .contacts) == .authorized,
-    // Contacts missing or unreadable as an app is not on the list, so no names are looked up.
-    let contacts = try? installedIdentity(installedApp(contactsKnowledge.bundleId)), ApprovalGate.access(contacts) == .allowed
+    // Contacts missing or unreadable as an app counts as not allowed, so no names are looked up.
+    let contacts = try? installedIdentity(installedApp(contactsKnowledge.bundleId)), AccessGate.access(contacts) == .allowed
   else { return nil }
   var known: [ContactHandle: HandleContact?] = [:]
   return { handle in

@@ -1,13 +1,11 @@
 // Calls with `computer`, through a stand-in for ssh that runs a second command against a fake helper of its own, as
-// the installed app on another Mac would answer: the list of Macs, one connection per Mac, reconnecting, cancelling
+// the installed app on another Mac would answer: one connection per Mac, reconnecting, cancelling
 // and a connection lost during a call.
 
 import Darwin
 import Foundation
 import Testing
 @testable import Tool
-
-private var notApproved: Object { ["error": ["code": "computer_not_approved", "message": "mbp is not on the list"] as Object] }
 
 // This Mac's helper and command, and the other Mac's helper, reached through the ssh stand-in.
 private final class RemoteSetup {
@@ -19,12 +17,10 @@ private final class RemoteSetup {
   let sshLog: String
   let remotePidFile: String
 
-  init(allowed: Bool = true, timeout: String = "", remote respond: @escaping @Sendable (Object) -> Object? = { _ in ["result": ["apps": [] as [Any]] as Object] }) throws {
+  init(settings: String? = nil, timeout: String = "", remote respond: @escaping @Sendable (Object) -> Object? = { _ in ["result": ["apps": [] as [Any]] as Object] }) throws {
     let home = self.home
-    helper = try FakeHelper(home: home) { request in
-      guard request["method"] as? String == "require_computer" else { return ["result": [:] as Object] }
-      return allowed ? ["result": ["allowed": true] as Object] : notApproved
-    }
+    try settings?.write(toFile: home.path + "/settings.json", atomically: true, encoding: .utf8)
+    helper = try FakeHelper(home: home) { _ in ["result": [:] as Object] }
     remoteHelper = try FakeHelper(home: remoteHome, respond: respond)
     sshLog = home.path + "/ssh.log"
     remotePidFile = home.path + "/remote.pid"
@@ -216,20 +212,21 @@ private final class RemoteSetup {
     #expect(calls.write(ends[1], Data("on time\n".utf8), deadline: Date().addingTimeInterval(5)))
   }
 
-  @Test func refusesAMacThatIsNotOnTheListWithoutRunningSsh() throws {
-    let setup = try RemoteSetup(allowed: false)
+  // After an update from a version that kept a list of Macs, only those are reached until the user agrees.
+  @Test func anEarlierListOfMacsDecidesUntilConfirmed() throws {
+    let setup = try RemoteSetup(settings: #"{"allowedComputers":["studio"]}"#)
     let result = try setup.server.call("list_apps", ["computer": "mbp"])
     #expect(result["isError"] as? Bool == true)
-    #expect(textOf(result).contains("computer_not_approved"))
-    #expect((setup.helper.first("require_computer")?["params"] as? Object)?["computer"] as? String == "mbp")
+    #expect(textOf(result).hasPrefix("not_confirmed"))
     #expect(setup.sshRuns.isEmpty)
+    let listed = try RemoteSetup(settings: #"{"allowedComputers":["mbp"]}"#)
+    #expect(try listed.server.call("list_apps", ["computer": "mbp"])["isError"] as? Bool != true)
   }
 
   @Test func refusesANameSshCouldReadAsAnOption() throws {
     let setup = try RemoteSetup()
     let result = try setup.server.call("list_apps", ["computer": "-oProxyCommand=x"])
     #expect(textOf(result).contains("invalid_arguments"))
-    #expect(setup.helper.first("require_computer") == nil)
     #expect(setup.sshRuns.isEmpty)
   }
 

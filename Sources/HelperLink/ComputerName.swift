@@ -1,5 +1,5 @@
 // The names another of the user's Macs goes by in `computer`: what `ssh` reaches it under, checked the same way by
-// the command, which runs ssh, and by the app, which keeps the list of Macs agents may reach.
+// the command, which runs ssh, before anything is sent.
 
 import Foundation
 

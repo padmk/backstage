@@ -17,7 +17,7 @@ let telegramKnowledge = AppKnowledge(
   bundleId: "ru.keepcoder.Telegram", name: "Telegram", summary: "Hints for Telegram's window",
   hints: [
     "The chat list and the messages are lists that show no rows to get_window_state; read them with a screenshot.",
-    "Telegram > Quick Search (cmd+k) and Edit > Global Search are in the menu bar; run_menu_command opens them.",
+    "Telegram > Quick Search (cmd+k) and Edit > Global Search are in the menu bar; press with menu opens them.",
   ],
   pitfalls: [
     "Before typing into a chat, check in a screenshot that the right chat is open; names repeat and labels follow the system language.",

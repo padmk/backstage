@@ -39,8 +39,6 @@ struct AppKnowledge: Sendable {
   // Whether an operation sends Apple events and so needs the app running; one that reads the app's data does not.
   var usesScripting: @Sendable (String) -> Bool = { _ in true }
   let summary: String
-  // Shown under the app on the list when its operations reach the app's data without its window.
-  var access: String? = nil
   var hints: [String] = []
   var pitfalls: [String] = []
   var operations: [Operation] = []
@@ -57,44 +55,19 @@ func knowledge(forBundleId bundleId: String) -> AppKnowledge? {
   appCatalog.first { $0.bundleIds.contains(bundleId) }
 }
 
-private func knowledge(matching query: String) -> AppKnowledge? {
+func knowledge(matching query: String) -> AppKnowledge? {
   let lowered = query.lowercased()
   return appCatalog.first { $0.bundleIds.contains { $0.lowercased() == lowered } || $0.name.lowercased() == lowered }
 }
 
-private func describe(_ argument: Argument) -> JSON {
-  var result: JSON = ["name": argument.name, "type": argument.kind.rawValue, "required": argument.required, "description": argument.description]
-  if let allowed = argument.allowed { result["allowed"] = allowed }
-  if let minimum = argument.minimum { result["minimum"] = minimum }
-  if let maximum = argument.maximum { result["maximum"] = maximum }
-  return result
-}
-
-func listOperations(_ params: JSON) throws -> JSON {
-  guard let query = params["app"] as? String else {
-    return ["apps": appCatalog.map { app -> JSON in
-      ["app": app.name, "bundle_id": app.bundleId, "summary": app.summary, "operations": app.operations.map(\.name)]
-    }]
-  }
-  guard let app = knowledge(matching: query) else {
-    throw HelperError(code: "unknown_app", message: "There is no definition for \(query). Apps with one: \(appCatalog.map(\.name).joined(separator: ", ")).")
-  }
-  var result: JSON = ["app": app.name, "bundle_id": app.bundleId, "summary": app.summary]
-  result["operations"] = app.operations.map { operation -> JSON in
-    ["name": operation.name, "summary": operation.summary, "effect": operation.effect.rawValue, "arguments": operation.arguments.map(describe)]
-  }
-  if !app.hints.isEmpty { result["hints"] = app.hints }
-  if !app.pitfalls.isEmpty { result["pitfalls"] = app.pitfalls }
-  return result
-}
-
 // The lines get_window_state adds under its header for an app with a definition.
 func knowledgeLines(forBundleId bundleId: String) -> [String] {
-  guard let app = knowledge(forBundleId: bundleId) else { return [] }
+  let notes = AppNotes.of(bundleId).map { "note from an earlier session: \($0.text)" }
+  guard let app = knowledge(forBundleId: bundleId) else { return notes }
   let operations = app.operations.isEmpty ? [] : [
-    "hint: Faster than the window: run_operation (\(app.operations.map(\.name).joined(separator: ", "))). list_operations app=\"\(app.name)\" gives their arguments.",
+    "hint: Faster than the window: run_operation (\(app.operations.map(\.name).joined(separator: ", "))). describe_app gives their arguments.",
   ]
-  return operations + app.hints.map { "hint: \($0)" } + app.pitfalls.map { "pitfall: \($0)" }
+  return operations + app.hints.map { "hint: \($0)" } + app.pitfalls.map { "pitfall: \($0)" } + notes
 }
 
 // Refuses unknown, missing and mistyped arguments, so an operation receives only what it declares.
@@ -107,13 +80,16 @@ func validated(_ arguments: Any?, for operation: Operation) throws -> JSON {
   }
 }
 
-private func usage(of operation: Operation) -> String {
-  guard !operation.arguments.isEmpty else { return "\(operation.name) takes no arguments." }
-  let parts = operation.arguments.map { argument in
+func usage(of operation: Operation) -> String {
+  argumentList(of: operation).map { "\(operation.name) takes: \($0)." } ?? "\(operation.name) takes no arguments."
+}
+
+func argumentList(of operation: Operation) -> String? {
+  guard !operation.arguments.isEmpty else { return nil }
+  return operation.arguments.map { argument in
     let kind = argument.allowed.map { $0.joined(separator: "|") } ?? argument.kind.rawValue
     return "\(argument.name) (\(kind)\(argument.required ? ", required" : "")): \(argument.description)"
-  }
-  return "\(operation.name) takes: " + parts.joined(separator: "; ") + "."
+  }.joined(separator: "; ")
 }
 
 private func checkedArguments(_ arguments: Any?, for operation: Operation) throws -> JSON {
@@ -156,21 +132,26 @@ private func checkedArguments(_ arguments: Any?, for operation: Operation) throw
   return given
 }
 
-// Resolves the app by its definition, then passes the same gate as every other tool. The operation is looked
-// up in that app's catalog only, so approving one app never reaches another's operations.
-func runOperation(_ params: JSON, session: ApprovalSession, connection: Connection) throws -> JSON {
+func knownOperation(_ params: JSON) throws -> (app: AppKnowledge, operation: Operation) {
   let query = try string(params, "app")
   let name = try string(params, "operation")
   guard let app = knowledge(matching: query) else {
-    throw HelperError(code: "unknown_app", message: "There is no definition for \(query). Use list_operations.")
+    throw HelperError(code: "unknown_app", message: "There is no definition for \(query). describe_app shows what else works in it.")
   }
   guard let operation = app.operations.first(where: { $0.name == name }) else {
     let names = app.operations.map(\.name)
     throw HelperError(code: "unknown_operation", message: "\(app.name) has no operation \(name)." + (names.isEmpty ? " It has hints only." : " It has: \(names.joined(separator: ", "))."))
   }
+  return (app, operation)
+}
+
+// Resolves the app by its definition, then passes the same gate as every other tool. The operation is looked
+// up in that app's catalog only, so an excluded app's operations are never reached through another.
+func runOperation(_ params: JSON, session: AgentSession, connection: Connection) throws -> JSON {
+  let (app, operation) = try knownOperation(params)
   let arguments = try validated(params["arguments"], for: operation)
   let target = try operationTarget(app)
-  try ApprovalGate.require(target, session: session)
+  try AccessGate.require(target, session: session)
   try connection.throwIfStopped()
   // One request at a time per app, as for the window tools, also while an operation starts a closed app.
   var locked = target.bundleId
@@ -184,10 +165,10 @@ func runOperation(_ params: JSON, session: ApprovalSession, connection: Connecti
         locked = target.bundleId
         return nil
       }
-      try ApprovalGate.require(target, session: session)
+      try AccessGate.require(target, session: session)
       if target.pid > 0 { try requireSameProcess(target) }
       // A change while the user works in the app could overwrite their edits or close their document.
-      if operation.effect == .changes, target.pid > 0 { try requireUserNotWorking(in: target) }
+      if operation.effect == .changes, target.pid > 0 { try waitForUser(in: target, connection: connection) }
       return try execute(operation, of: app, target: target, arguments: arguments, connection: connection)
     }
     if let outcome { return outcome }
@@ -196,24 +177,30 @@ func runOperation(_ params: JSON, session: ApprovalSession, connection: Connecti
 }
 
 private func execute(_ operation: Operation, of app: AppKnowledge, target: AppIdentity, arguments: JSON, connection: Connection) throws -> JSON {
-  let frontBefore = onMain { NSWorkspace.shared.frontmostApplication }
+  let view = UsersView.now()
   // An app started by the operation would show its windows above the user's other apps, so it starts hidden.
   let scripted = app.scripted && app.usesScripting(operation.name)
   let started = scripted && target.pid == 0 ? try startHidden(app, at: target.path) : nil
   // Runs after the operation whether it worked or not, so a started app never stays visible.
-  var scriptDispatched = false
   let tidyUp = { () -> Bool in
-    // EventKit reads cannot bring the app forward. A user who switched to it keeps focus.
-    // Apple events can activate the app even on a read, without starting a change.
-    let returned = (connection.effectBegan || scriptDispatched) && returnFocus(to: frontBefore, fromBundleId: target.bundleId, wasRunning: target.pid > 0)
+    guard let pid = started?.processIdentifier ?? (target.pid > 0 ? target.pid : runningPid(target.bundleId)) else { return false }
+    // Apple events can activate the app even on a read. One that just started can come forward a moment after the script has
+    // returned, so it is watched for a second. A user who went to it meanwhile keeps the focus and the app as it is.
+    var returned = view.restore(from: pid)
+    for _ in 0..<(target.pid > 0 ? 0 : launchWatchChecks) where !view.isLeftToUser {
+      sleep(seconds: launchWatchInterval)
+      returned = view.restore(from: pid) || returned
+    }
     // Some apps show themselves when they open a document. Nothing of the user's is in an app this started.
-    if let started, onMain({ !started.isHidden }) { _ = onMain { started.hide() } }
+    if let started, !view.isLeftToUser, onMain({ !started.isHidden }) { _ = onMain { started.hide() } }
     return returned
   }
   var result: JSON
   do {
     // Nothing has acted yet: a failure here leaves no change.
     try requireGrant(for: operation.name, of: target.bundleId)
+    // Starting the app took a moment, in which the user may have excluded it.
+    if started != nil { try AccessGate.require(target, session: connection.session) }
     try connection.throwIfStopped()
   } catch {
     _ = tidyUp()
@@ -221,8 +208,13 @@ private func execute(_ operation: Operation, of app: AppKnowledge, target: AppId
   }
   do {
     // Operations that address the app by id get the one actually chosen.
-    scriptDispatched = scripted
-    result = try operation.run(arguments.merging(["app_id": target.bundleId]) { $1 })
+    if scripted {
+      view.noteScript()
+      if operation.effect == .changes { try beginEffect() }
+    }
+    let run = { try operation.run(arguments.merging(["app_id": target.bundleId]) { $1 }) }
+    let pid = started?.processIdentifier ?? target.pid
+    result = pid > 0 ? try view.keptClear(of: { pid }, run) : try run()
   } catch let error as HelperError where ["timeout", "interrupted"].contains(error.code) && operation.effect == .changes {
     // The child was running, so the change may have been made; a cancel before any work stays `cancelled`.
     _ = tidyUp()
@@ -266,23 +258,8 @@ private func startHidden(_ app: AppKnowledge, at path: String?) throws -> NSRunn
 private let launchWatchChecks = 10
 private let launchWatchInterval = 0.1
 
-// An app that a script launched or woke may come forward; the app the user was in gets the focus back. An app
-// that was already running is checked once. One that the operation started can come forward a moment after the
-// script has returned, so it is watched for a second; an operation that never started it costs nothing.
-private func returnFocus(to previous: NSRunningApplication?, fromBundleId bundleId: String, wasRunning: Bool) -> Bool {
-  guard let previous, previous.bundleIdentifier != bundleId, !previous.isTerminated else { return false }
-  let bringBack = {
-    guard onMain({ NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) == bundleId else { return false }
-    return bringForward(previous)
-  }
-  let startedNow = !wasRunning && onMain { !NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).isEmpty }
-  guard startedNow else { return bringBack() }
-  var returned = false
-  for _ in 0..<launchWatchChecks {
-    returned = bringBack() || returned
-    sleep(seconds: launchWatchInterval)
-  }
-  return returned
+private func runningPid(_ bundleId: String) -> pid_t? {
+  onMain { NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first { !$0.isTerminated }?.processIdentifier }
 }
 
 // MARK: Shared argument helpers

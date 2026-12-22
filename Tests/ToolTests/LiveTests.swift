@@ -1,11 +1,11 @@
 // The real command and the installed app operating a real app in the background, with LIVE=1. They need the app
-// installed with Accessibility (`make install`) and the fixture app on the list: the fixture is signed with this
-// Mac's Backstage certificate, so the list keeps it across builds once the user has added it in the Backstage
-// window, which the first run asks for. Results come from the fixture's own log, never from the reply.
-// The steps share one fixture and run in order, as one test. BENCH=1 measures latency instead (see bench/README.md).
+// installed with Accessibility (`make install`). Results come from the fixture's own log, never from the reply.
+// The steps of a test share one fixture and run in order. BENCH=1 measures latency instead (see bench/README.md).
 
+import AppKit
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 
 let fixtureBundleId = "app.foreverbeta.backstage.fixture"
@@ -13,13 +13,23 @@ let fixtureName = "Test Fixture"
 private let fixtureSource = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
   .appendingPathComponent("Fixtures/target/main.swift").path
 
-// The fixture app, built into a bundle of its own and opened in the background, logging to a file.
+private let buildFolder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+  .appendingPathComponent(".build").path
+private let register = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+// The fixture app, built into a bundle of its own and opened in the background, logging to a file. With `isOpened: false`
+// it is only installed for macOS, under a bundle id of its own, so that Backstage starts this copy.
 final class Fixture {
-  let directory = TemporaryHome()
+  let directory: TemporaryHome
   var bundle: String { directory.path + "/\(fixtureName).app" }
   var logPath: String { directory.path + "/fixture.jsonl" }
 
-  init() throws {
+  let bundleId: String
+
+  init(isOpened: Bool = true) throws {
+    bundleId = isOpened ? fixtureBundleId : fixtureBundleId + ".started"
+    // macOS finds no apps in the temporary folders.
+    directory = isOpened ? TemporaryHome() : TemporaryHome(in: buildFolder)
     let macOS = bundle + "/Contents/MacOS"
     try FileManager.default.createDirectory(atPath: macOS, withIntermediateDirectories: true)
     try run("/usr/bin/swiftc", [fixtureSource, "-o", macOS + "/fixture"])
@@ -27,13 +37,17 @@ final class Fixture {
     <?xml version="1.0" encoding="UTF-8"?>
     <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
     <plist version="1.0"><dict>
-    <key>CFBundleIdentifier</key><string>\(fixtureBundleId)</string>
+    <key>CFBundleIdentifier</key><string>\(bundleId)</string>
     <key>CFBundleName</key><string>\(fixtureName)</string>
     <key>CFBundleExecutable</key><string>fixture</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     </dict></plist>
     """.write(toFile: bundle + "/Contents/Info.plist", atomically: true, encoding: .utf8)
     try sign(bundle)
+    guard isOpened else {
+      try run(register, ["-f", bundle])
+      return
+    }
     try run("/usr/bin/open", ["-g", "-j", "-n", bundle, "--args", logPath])
     _ = try until(timeout: 15) { events("ready").count == 1 ? true : nil }
   }
@@ -49,10 +63,12 @@ final class Fixture {
   deinit {
     // A fixture that is not running has nothing to stop.
     _ = try? run("/usr/bin/pkill", ["-f", bundle + "/Contents/MacOS/fixture"])
+    // One that macOS does not know needs no forgetting.
+    if bundleId != fixtureBundleId { _ = try? run(register, ["-u", bundle]) }
   }
 }
 
-// With this Mac's Backstage signing identity when there is one, so the app list knows the fixture by that
+// With this Mac's Backstage signing identity when there is one, so macOS knows the fixture by that
 // certificate across builds; ad hoc otherwise.
 private func sign(_ bundle: String) throws {
   let data = NSHomeDirectory() + "/.local/share/backstage"
@@ -64,14 +80,6 @@ private func sign(_ bundle: String) throws {
   } else {
     try run("/usr/bin/codesign", ["--force", "--sign", "-", bundle])
   }
-}
-
-// The fixture on the list, or a request for the user to add it, which the run then stops for.
-func requireFixtureOnList(_ server: LiveServer) throws {
-  let state = parseLine(textOf(try server.call("list_apps", ["app": fixtureBundleId], app: nil))) ?? [:]
-  guard ((state["app"] as? Object)?["access"] as? String) != "allowed" else { return }
-  try realCli("approvals", "add", fixtureBundleId)
-  throw TestFailure("Add \(fixtureName) in the Backstage window, on the Apps tab, then run this again. Once added, it stays.")
 }
 
 @discardableResult
@@ -101,7 +109,9 @@ final class LiveServer: @unchecked Sendable {
   // Signalled for each reply, so a wait ends as soon as its answer arrives rather than at the next poll.
   private let arrived = NSCondition()
 
-  init(command: String = ProcessInfo.processInfo.environment["LIVE_COMMAND"] ?? commandBinary) throws {
+  // With `home`, the development build that serves there instead of the installed app.
+  init(command: String = ProcessInfo.processInfo.environment["LIVE_COMMAND"] ?? commandBinary, home: TemporaryHome? = nil) throws {
+    if let home { process.environment = ProcessInfo.processInfo.environment.merging(["HELPER_TEST_HOME": home.path]) { $1 } }
     process.executableURL = URL(fileURLWithPath: command)
     process.arguments = ["mcp"]
     let output = Pipe()
@@ -148,6 +158,12 @@ final class LiveServer: @unchecked Sendable {
     }
   }
 
+  // A plan's reply without the window texts that follow it.
+  func plan(_ steps: [Object]) throws -> Object {
+    let content = try call("run_actions", ["steps": steps])["content"] as? [Object] ?? []
+    return parseLine(content.first?["text"] as? String ?? "") ?? [:]
+  }
+
   func call(_ name: String, _ arguments: Object = [:], app: String? = fixtureBundleId) throws -> Object {
     var given = arguments
     if let app { given["app"] = app }
@@ -175,15 +191,44 @@ func frontApp() throws -> String {
   return try run("/usr/bin/lsappinfo", ["info", "-only", "bundleid", front]).trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-// The command against the user's real files, for the app list.
-func realCli(_ arguments: String...) throws {
-  let process = Process()
-  process.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LIVE_COMMAND"] ?? commandBinary)
-  process.arguments = arguments
-  process.standardOutput = FileHandle.nullDevice
-  process.standardError = FileHandle.nullDevice
-  try process.run()
-  process.waitUntilExit()
+// Every ordinary window on the screen, front to back, with its position.
+private func windowsInOrder() -> [String] {
+  (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [Object] ?? [])
+    .filter { $0[kCGWindowLayer as String] as? Int == 0 }
+    .map { "\($0[kCGWindowOwnerName as String] ?? "") \($0[kCGWindowNumber as String] ?? 0) \(($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .null)" }
+}
+
+// What shows on the screen, on a grid of points: the number of the window on top, or 0 where it is one of the fixture's.
+private func picture() -> [Int] {
+  let all = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [Object] ?? [])
+    .filter { $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }
+    .map { window in
+      (number: window[kCGWindowOwnerName as String] as? String == fixtureName ? 0 : window[kCGWindowNumber as String] as? Int ?? -1,
+       bounds: (window[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .null)
+    }
+  // The fixture's windows and its sheet, which lies in the main one.
+  return stride(from: 180, to: 980, by: 20).flatMap { x in
+    stride(from: 100, to: 1000, by: 20).map { y in all.first { $0.bounds.contains(CGPoint(x: x, y: y)) }?.number ?? -1 }
+  }
+}
+
+// Where the fixture shows now and another app's window did before.
+private func covered(since before: [Int]) -> Int { zip(before, picture()).count { $0 > 0 && $1 == 0 } }
+
+// Whether a window of the fixture came on the screen at any moment until `stop`.
+private final class ScreenWatch: Sendable {
+  private let state = Mutex((isOver: false, seen: Set<String>()))
+  init() {
+    Thread.detachNewThread { [self] in
+      while !state.withLock({ $0.isOver }) {
+        let shown = windowsInOrder().filter { $0.hasPrefix(fixtureName) }
+        state.withLock { $0.seen.formUnion(shown) }
+        usleep(3_000)
+      }
+    }
+  }
+
+  func stop() -> Set<String> { state.withLock { $0.isOver = true; return $0.seen } }
 }
 
 private let live = ProcessInfo.processInfo.environment["LIVE"] == "1"
@@ -194,14 +239,12 @@ struct LiveTests {
   func operatesTheFixtureInTheBackground() throws {
     let fixture = try Fixture()
     let server = try LiveServer()
-    try requireFixtureOnList(server)
     let state = parseLine(textOf(try server.call("list_apps", app: nil))) ?? [:]
     try #require(state["screen_locked"] as? Bool != true, "The screen is locked: unlock it to run the live test.")
-    let frontBefore = try frontApp()
     var findings: [String] = []
     defer { print("Delivery findings:\n" + findings.joined(separator: "\n")) }
 
-    // Reads the window of an app on the list, and numbers stay the same across reads.
+    // Reads a window, and numbers stay the same across reads.
     let first = try server.read()
     #expect(first.contains("app=\"\(fixtureName)\""))
     #expect(first.contains("Press Me"))
@@ -213,13 +256,14 @@ struct LiveTests {
     #expect(pressed["delivery"] as? String == "accessibility")
     #expect((pressed["state"] as? Object)?["changed"] as? Bool == true)
     #expect(fixture.events("press")[0]["active"] as? Bool == false)
-    #expect(try frontApp() == frontBefore)
+    #expect(try frontApp() != fixtureBundleId)
 
     // set_value reaches a text field and a slider, and refuses what is not a number for the slider.
     _ = try server.call("set_value", ["element": try number(of: #"placeholder="Plain""#, in: try server.read()), "value": "hello"])
     #expect(try server.read().contains(#"value="hello""#))
     let slider = try number(of: #"^\s*\d+ Slider"#, in: try server.read())
     _ = try server.call("set_value", ["element": slider, "value": "75"])
+    #expect(textOf(try server.call("set_value", ["element": slider, "value": "75"])).contains(#""delivery":"unchanged""#))
     #expect(try server.read().range(of: #"Slider[^\n]*value="75"#, options: .regularExpression) != nil)
     #expect(try server.call("set_value", ["element": slider, "value": "abc"])["isError"] as? Bool == true)
     #expect(try server.read().range(of: #"Slider[^\n]*value="75"#, options: .regularExpression) != nil)
@@ -255,11 +299,11 @@ struct LiveTests {
     _ = try server.call("press", ["element": try number(of: "Open Sheet", in: try server.read(["window": 0]))])
     _ = try until { fixture.events("sheet_opened").count == 1 ? true : nil }
     let open = try server.read(["window": 0])
-    #expect(open.split(separator: "\n")[0].contains("modal=sheet"))
+    #expect(open.split(separator: "\n")[0].contains("+sheet"))
     _ = try server.call("press", ["element": try number(of: "Close Sheet", in: open)])
     _ = try until { fixture.events("sheet_closed").count == 1 ? true : nil }
     Thread.sleep(forTimeInterval: 0.5)
-    #expect(try frontApp() == frontBefore)
+    #expect(try frontApp() != fixtureBundleId)
 
     // A blocking modal reports an unknown outcome instead of a failure to retry.
     let modal = try server.call("press", ["element": try number(of: "Open Modal", in: try server.read(["window": 0]))])
@@ -278,7 +322,7 @@ struct LiveTests {
     // The timeout is the finding.
     if (try? until(timeout: 8) { fixture.events("modal_closed").count == 1 ? true : nil }) == nil { findings.append("Could not close the modal in the background.") }
     Thread.sleep(forTimeInterval: 0.5)
-    #expect(try frontApp() == frontBefore)
+    #expect(try frontApp() != fixtureBundleId)
 
     // A screenshot's size matches window coordinates.
     let shot = try server.call("screenshot", ["window": 0])
@@ -307,11 +351,157 @@ struct LiveTests {
       let scrolled = try server.call("scroll", ["element": Int(area.trimmingCharacters(in: .whitespaces).split(separator: " ")[0])!, "direction": "down"])
       findings.append("scroll: \(textOf(scrolled).prefix(80))")
     }
-    #expect(try frontApp() == frontBefore)
+    #expect(try frontApp() != fixtureBundleId)
 
     // The point outside a window is refused.
     let outside = try server.call("click_at", ["x": 100000, "y": 1])
     #expect(outside["isError"] as? Bool == true)
     #expect(textOf(outside).contains("out_of_window"))
+  }
+
+  @Test(.timeLimit(.minutes(2)))
+  func actsByNameAndInPlans() throws {
+    let fixture = try Fixture()
+    let server = try LiveServer()
+    try #require(parseLine(textOf(try server.call("list_apps", app: nil)))?["screen_locked"] as? Bool != true, "The screen is locked: unlock it to run the live test.")
+
+    // Without any read before it, a press by name still reports what it changed.
+    let pressed = parseLine(textOf(try server.call("press", ["name": "press me"]))) ?? [:]
+    #expect((pressed["state"] as? Object)?["changed"] as? Bool == true, "\(pressed)")
+    #expect(fixture.events("press").count == 1)
+
+    // A whole form, a control that shows up later and one of three equal buttons, in one call.
+    let plan = try server.plan([
+      ["tool": "set_value", "name": "Plain", "value": "Warsaw"],
+      ["tool": "press", "name": "Load Later"],
+      ["tool": "press", "name": "Take Result"],
+      ["tool": "press", "name": "No Such Button", "timeout": 0, "optional": true],
+      ["tool": "press", "name": "Remove", "near": "Beta"],
+      ["tool": "set_value", "role": "Slider", "value": "75"],
+      ["tool": "type_text", "name": "Other", "text": "behind"],
+      ["tool": "get_window_state", "window": "fixture other"],
+    ])
+    #expect(plan["completed"] as? Int == 8, "\(plan)")
+    #expect(fixture.events("slider").last?["detail"] as? String == "75.0")
+    #expect(fixture.events("other_text").last?["detail"] as? String == "behind")
+    #expect(plan["failed"] == nil)
+    // An element keeps its number through the plan, so its new value is told as a change of the same one.
+    let updated = (plan["state"] as? Object)?["updated"] as? [String] ?? []
+    #expect(updated.contains { $0.contains("Slider value=\"75\"") }, "\(plan)")
+    _ = try until { fixture.events("result_taken").count == 1 ? true : nil }
+    #expect(fixture.events("removed").map { $0["detail"] as? String } == ["remove-beta"])
+    #expect(fixture.events("text").last?["detail"] as? String == "Warsaw")
+
+    // The numbers of a window read inside a plan, which the reply shows, work in the next call.
+    let shown = textOf(try server.call("run_actions", ["steps": [["tool": "press", "name": "Press Me"], ["tool": "get_window_state", "window": "Fixture Other", "full": true]] as [Object]]))
+    let line = try #require(shown.split(separator: "\n").first { $0.contains("placeholder=\"Other\"") }, "\(shown)")
+    let number = try #require(line.split(separator: " ").first.flatMap { Int($0) })
+    _ = try server.call("set_value", ["element": number, "value": "again"])
+    #expect(fixture.events("other_text").last?["detail"] as? String == "again")
+
+    // Several that fit are listed rather than guessed at, and nothing is pressed.
+    let several = try server.call("press", ["name": "Remove"])
+    #expect(textOf(several).hasPrefix("ambiguous"), "\(textOf(several))")
+    #expect(fixture.events("removed").count == 1)
+
+    // A part of a name is only listed, and a control in another window is said to be there.
+    let part = textOf(try server.call("press", ["name": "Press", "timeout": 0.5]))
+    #expect(part.hasPrefix("not_found") && part.contains("\"Press Me\""), "\(part)")
+    #expect(fixture.events("press").count == 2)
+    let elsewhere = textOf(try server.call("set_value", ["name": "Other", "value": "there", "timeout": 0]))
+    #expect(elsewhere.contains("Fixture Other"), "\(elsewhere)")
+    #expect(fixture.events("other_text").last?["detail"] as? String == "there")
+
+    // What is only drawn has no element and is found in the window's picture.
+    let drawn = textOf(try server.call("press", ["name": "Canvas"]))
+    #expect(drawn.contains("picture"), "\(drawn)")
+    _ = try until { fixture.events("raw_click").count == 1 ? true : nil }
+
+    // A plan stops at the first step that fails.
+    let stopped = try server.plan([
+      ["tool": "press", "name": "No Such Button", "timeout": 0], ["tool": "press", "name": "Press Me"],
+    ])
+    #expect((stopped["failed"] as? Object)?["step"] as? Int == 1, "\(stopped)")
+    #expect(fixture.events("press").count == 2)
+    #expect(try frontApp() != fixtureBundleId)
+  }
+
+  // An app that is open is used where it is. A dialog comes up over the other apps' windows by itself; what the user saw
+  // of them shows again before the reply.
+  @Test(.timeLimit(.minutes(1)))
+  func keepsTheUsersWindowsOnTop() throws {
+    let fixture = try Fixture()
+    let server = try LiveServer()
+    try #require(parseLine(textOf(try server.call("list_apps", app: nil)))?["screen_locked"] as? Bool != true, "The screen is locked: unlock it to run the live test.")
+    let order = windowsInOrder(), before = picture()
+    _ = try server.call("press", ["name": "Press Me"])
+    #expect(windowsInOrder() == order)
+    let plan = try server.plan([["tool": "press", "name": "Open Sheet"], ["tool": "press", "name": "Close Sheet"]])
+    #expect(plan["completed"] as? Int == 2, "\(plan)")
+    #expect(fixture.events("sheet_opened").count == 1)
+    // The sheet comes up again when its animation ends, also after the reply.
+    Thread.sleep(forTimeInterval: 0.6)
+    #expect(covered(since: before) == 0)
+  }
+
+  // An app Backstage starts never shows, and works all the same.
+  @Test(.timeLimit(.minutes(1)))
+  func startsAppsHidden() throws {
+    let fixture = try Fixture(isOpened: false)
+    let server = try LiveServer()
+    try #require(parseLine(textOf(try server.call("list_apps", app: nil)))?["screen_locked"] as? Bool != true, "The screen is locked: unlock it to run the live test.")
+    let app = fixture.bundleId
+    let watch = ScreenWatch()
+    let answer = textOf(try server.call("launch_app", app: app)), started = parseLine(answer) ?? [:]
+    #expect(started["hidden"] as? Bool == true, "\(answer)")
+    _ = try until(timeout: 5) { fixture.events("ready").count == 1 ? true : nil }
+    for (tool, arguments) in [("press", ["name": "Press Me"]), ("press", ["name": "Open Sheet"]), ("press", ["name": "Close Sheet"]),
+                              ("set_value", ["name": "Plain", "value": "Warsaw"])] {
+      let reply = textOf(try server.call(tool, arguments.merging(["window": "Fixture Main"]) { $1 }, app: app))
+      #expect(parseLine(reply) != nil, "\(tool) \(arguments): \(reply)")
+    }
+    #expect(fixture.events("press").count == 1)
+    #expect(fixture.events("sheet_opened").count == 1)
+    #expect(fixture.events("text").last?["detail"] as? String == "Warsaw")
+    #expect(parseLine(textOf(try server.call("launch_app", app: app)))?["already_running"] as? Bool == true)
+    // What is only drawn takes a click at a point, which a hidden app never gets, so the agent is told to show it.
+    let drawn = textOf(try server.call("press", ["name": "Canvas", "window": "Fixture Main"], app: app))
+    #expect(drawn.hasPrefix("point_covered") && drawn.contains("shown"), "\(drawn)")
+    #expect(watch.stop().isEmpty)
+    #expect(try !frontApp().contains(app))
+  }
+
+  // The routes of a locked screen, in a development build that acts as if it were locked, so the Mac stays usable. It
+  // has the grants of the terminal that runs the test.
+  @Test(.timeLimit(.minutes(4)), .enabled(if: AXIsProcessTrusted() && CGPreflightScreenCaptureAccess(), "The terminal needs Accessibility and Screen Recording"))
+  func worksFromPicturesWhileLocked() throws {
+    // The installed app does this by itself after an update; for a new development build it takes up to a minute.
+    try run(appBinary, ["--warm-recognition"])
+    let fixture = try Fixture()
+    let home = TemporaryHome()
+    let helper = try RealHelper(home: home, "--locked")
+    defer { withExtendedLifetime(helper) {} }
+    let server = try LiveServer(home: home)
+
+    let read = try server.read(["window": "Fixture Main"])
+    #expect(read.contains("screen=locked") && read.contains("\"Press Me\" "), "\(read)")
+    let pressed = parseLine(textOf(try server.call("press", ["name": "Press Me"]))) ?? [:]
+    #expect((pressed["state"] as? Object)?["changed"] as? Bool == true, "\(pressed)")
+    #expect(fixture.events("press").count == 1)
+
+    let plan = try server.plan([
+      ["tool": "press", "name": "Load Later"], ["tool": "press", "name": "Take Result"], ["tool": "press", "name": "Remove", "near": "Beta"],
+      ["tool": "click_at", "name": "Plain"], ["tool": "type_text", "text": "Warsaw"], ["tool": "wait_for", "text": "Warsaw"],
+      ["tool": "scroll", "name": "line 3", "direction": "down"],
+    ])
+    #expect(plan["completed"] as? Int == 7, "\(plan)")
+    #expect(fixture.events("result_taken").count == 1)
+    #expect(fixture.events("removed").map { $0["detail"] as? String } == ["remove-beta"])
+    #expect(fixture.events("text").last?["detail"] as? String == "Warsaw")
+    #expect(!fixture.events("scrolled").isEmpty)
+
+    #expect(textOf(try server.call("press", ["name": "Remove"])).hasPrefix("ambiguous"))
+    #expect(textOf(try server.call("set_value", ["name": "Plain", "value": "x"])).hasPrefix("screen_locked"))
+    #expect(textOf(try server.call("press", ["element": 1])).hasPrefix("screen_locked"))
   }
 }

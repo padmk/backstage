@@ -187,6 +187,20 @@ import Testing
     #expect(!ran)
   }
 
+  // What setup does once it has replaced the app: whoever connects next must meet a new process.
+  @Test func quittingTheHelperWaitsUntilItIsGone() throws {
+    let home = TemporaryHome()
+    let helper = try RealHelper(home: home)
+    func client() -> HelperClient { HelperClient(directories: Directories(testHome: home.path), managesHelper: false, expectedBuild: nil) }
+    _ = try client().request("status")
+    client().quitHelper()
+    #expect(!FileManager.default.fileExists(atPath: home.socketPath))
+    _ = try until { helper.process.isRunning ? nil : true }
+    // With none running there is nothing to end, and none is started.
+    client().quitHelper()
+    #expect(!FileManager.default.fileExists(atPath: home.socketPath))
+  }
+
   // Each round starts from a lock a setup that was killed left behind; one setup at a time all the same.
   @Test func oneSetupHoldsTheLockAtATime() throws {
     let home = TemporaryHome()

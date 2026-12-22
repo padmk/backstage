@@ -29,7 +29,7 @@ func attachedMenus(_ control: AXUIElement, reader: MenuReader) throws -> [AXUIEl
 
 // Only an explicit foreground request can open a menu. A background request acts on an
 // already exposed item or returns before dispatch, even when the menu is populated lazily.
-func selectPopUpValue(_ title: String, control: AXUIElement, app: AppIdentity, session: ApprovalSession, foreground: Bool) throws -> JSON {
+func selectPopUpValue(_ title: String, control: AXUIElement, app: AppIdentity, session: AgentSession, foreground: Bool) throws -> JSON {
   let application = try applicationElement(app)
   try requirePopUpOwner(control, app: app)
   guard !title.isEmpty, stringAttribute(control, kAXRoleAttribute) == kAXPopUpButtonRole,
@@ -37,7 +37,7 @@ func selectPopUpValue(_ title: String, control: AXUIElement, app: AppIdentity, s
         let running = try runningApplication(app) else {
     throw HelperError(code: "invalid_request", message: "Selection requires a window's PopUpButton and a nonempty item title.")
   }
-  try requireNoMenuShown(by: application, appName: app.name)
+  try requireNoMenuShown(by: application, reader: MenuReader(appName: app.name))
   guard boolAttribute(control, kAXEnabledAttribute) else {
     throw HelperError(code: "disabled", message: "The pop-up is not enabled.")
   }
@@ -49,7 +49,7 @@ func selectPopUpValue(_ title: String, control: AXUIElement, app: AppIdentity, s
     guard bringForward(running) else { throw HelperError(code: "action_failed", message: "The app did not come forward.") }
   }
   func checkTarget() throws {
-    try ApprovalGate.require(app, session: session)
+    try AccessGate.require(app, session: session)
     try requireSameProcess(app)
     try requireScreenUnlocked("set_value", params: [:], app: app, session: session)
     try requireUserNotWorking(in: app, sinceActivation: activationStart)
@@ -57,7 +57,6 @@ func selectPopUpValue(_ title: String, control: AXUIElement, app: AppIdentity, s
           let owner = elementAttribute(control, kAXWindowAttribute), CFEqual(owner, window) else {
       throw HelperError(code: "app_changed", message: "The app lost focus or the pop-up moved to another window.")
     }
-    try requireAllowedMenu(control, app: app, activating: false)
   }
   try checkTarget()
   let result = foreground ? try performAXAction(control, kAXPressAction) : nil
@@ -83,9 +82,14 @@ func selectPopUpValue(_ title: String, control: AXUIElement, app: AppIdentity, s
     // Cancel only the menu opened here. The app can already have dismissed it.
     if foreground && !selected { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
   }
-  let item = try popUpChoice(title, in: menu, reader: reader)
+  let item: AXUIElement
+  do {
+    item = try popUpChoice(title, in: menu, reader: reader)
+  } catch let error as HelperError where foreground && error.code == "not_found" {
+    // The app came forward and its menu opened, so this is no step that did nothing.
+    throw HelperError(code: "action_failed", message: error.message + " The menu was opened and closed again.")
+  }
   try requirePopUpOwner(item, app: app)
-  try requireAllowedMenu(item, app: app)
   let attachedMenusNow = try attachedMenus(control, reader: reader)
   guard attachedMenusNow.count == 1, CFEqual(attachedMenusNow[0], menu),
         try CFEqual(popUpChoice(title, in: menu, reader: reader), item),

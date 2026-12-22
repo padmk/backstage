@@ -129,7 +129,6 @@ private let create = Operation(
 
 let notesKnowledge = AppKnowledge(
   bundleId: "com.apple.Notes", name: "Notes", scripted: true, summary: "Find, read and create notes",
-  access: "Read and change your notes, even while Notes is closed",
   hints: [
     "The sidebar lists folders by account; the note list and the editor are to its right. A note's first line is its title.",
   ],

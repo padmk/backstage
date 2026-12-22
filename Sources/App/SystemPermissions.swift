@@ -133,7 +133,7 @@ enum PermissionRequests {
 
   static var all: [PermissionRequest] { waitingRequests.withLock { $0 } }
 
-  // Returns whether the request is new, so the window comes forward only once for it.
+  // Returns whether the request is new, so the window opens only once for it.
   static func add(_ permission: SystemPermission, client: String?) -> Bool {
     waitingRequests.withLock { waiting in
       if waiting.contains(where: { $0.permission == permission }) { return false }
@@ -162,11 +162,11 @@ func requirePermission(_ permission: SystemPermission, for use: String) throws {
   let session = currentConnection()?.session
   let client = session.flatMap { session in session.lock.withLock { session.clientName } }
   if PermissionRequests.add(permission, client: client) {
-    DispatchQueue.main.async { showControlWindow() }
+    DispatchQueue.main.async { showControlWindowBehind() }
   }
   throw HelperError(
     code: "permission_missing",
-    message: "\(use) needs \(permission.name), which is off. The Backstage window now shows the user a button to allow it; tell them to click it, then try again.")
+    message: "\(use) needs \(permission.name), which is off. Ask the user to open Backstage from the Dock and click Allow there, then try again.")
 }
 
 // MARK: Restarting for a new grant

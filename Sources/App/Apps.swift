@@ -7,6 +7,8 @@ private let launchTimeoutSeconds = 20
 // How long a starting app is watched for taking the focus, and how long it must leave it alone once started.
 private let launchFocusWatchSeconds = 8.0
 private let launchQuietSeconds = 1.5
+// About one frame, so a window an app puts up as it starts hardly shows before the app is hidden again.
+private let launchLookSeconds = 0.016
 // How long an app started hidden for an operation may take to finish starting.
 private let startSeconds = 20.0
 
@@ -78,33 +80,49 @@ func installedIdentity(_ url: URL) throws -> AppIdentity {
 
 // With files, the app opens them, started if it is not running. Apps often come forward to show a file they were
 // handed, so the app the user was in gets the focus back then too.
-func launch(_ query: String, files paths: [String] = [], session: ApprovalSession, connection: Connection) throws -> JSON {
+func launch(_ query: String, files paths: [String] = [], session: AgentSession, connection: Connection) throws -> JSON {
   let url = try installedApp(query)
   guard let bundle = Bundle(url: url), let bundleId = bundle.bundleIdentifier else {
     throw HelperError(code: "app_not_found", message: "\(query) has no bundle identifier.")
   }
   let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
     ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? url.deletingPathExtension().lastPathComponent
-  let approved = AppIdentity(pid: 0, bundleId: bundleId, name: name, processStart: nil, path: url.path)
-  try ApprovalGate.require(approved, session: session)
-  // Paths are looked at only for an allowed app, so a refusal says nothing about which files exist.
-  let files = try paths.map(openableFile)
+  let target = AppIdentity(pid: 0, bundleId: bundleId, name: name, processStart: nil, path: url.path)
+  try AccessGate.require(target, session: session)
+  let files = try paths.map { try openableFile($0) }
+  for file in files { try requireOpenable(file, in: target, session: session) }
   guard !files.isEmpty else {
     // Opening a running app sends it a reopen event, which can show a window and take the focus, so it is left as it is.
-    if let running = runningApp(bundleId) {
-      var result = describe(running)
-      result["already_running"] = true
-      return result
+    func alreadyRunning() -> JSON? { runningApp(bundleId).map { describe($0).merging(["already_running": true]) { $1 } } }
+    if let reply = alreadyRunning() { return reply }
+    // In turn with other requests too, so one that shows the app comes after the start, which keeps it hidden.
+    return try AppLocks.with(bundleId, connection: connection) {
+      try AccessGate.require(target, session: session)
+      // Another request may have started it meanwhile.
+      return try alreadyRunning() ?? openInApp(url, files: [], bundleId: bundleId, name: name)
     }
-    return try openInApp(url, files: [], bundleId: bundleId, name: name)
   }
   // Files reach the app in turn with other requests for it, so a document does not open under another agent's typing.
   return try AppLocks.with(bundleId, connection: connection) {
-    try ApprovalGate.require(approved, session: session)
+    try AccessGate.require(target, session: session)
     // Files arriving while the user works in the app would mix with what they do there.
-    if let running = runningApp(bundleId) { try requireUserNotWorking(in: identity(of: running)) }
+    if let running = runningApp(bundleId) { try waitForUser(in: identity(of: running), connection: connection) }
     try connection.throwIfStopped()
     return try openInApp(url, files: files, bundleId: bundleId, name: name)
+  }
+}
+
+// Opening a file must not start or change what the agent could not reach directly: an app is held to its own access, and
+// Finder passes everything but a plain folder on to another app.
+func requireOpenable(_ file: URL, in target: AppIdentity, session: AgentSession) throws {
+  try requireNotOwnFile(file.path)
+  let values = try file.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+  let isPackage = values.isPackage == true
+  if isPackage, let bundleId = Bundle(url: file)?.bundleIdentifier {
+    try AccessGate.require(AppIdentity(pid: 0, bundleId: bundleId, name: file.deletingPathExtension().lastPathComponent, processStart: nil, path: file.path), session: session)
+  }
+  if target.bundleId.caseInsensitiveCompare("com.apple.finder") == .orderedSame, values.isDirectory != true || isPackage {
+    throw HelperError(code: "invalid_arguments", message: "Finder only opens folders here. Pass \(file.lastPathComponent) to the app that should open it, start an app by its name, or show the file with Finder's operation reveal.")
   }
 }
 
@@ -129,11 +147,21 @@ private func launchResult(_ result: Result<NSRunningApplication, any Error>?, na
   return try result.get()
 }
 
-// Starts the app, or hands a running one the files, and keeps the focus where it was.
+// Whether an app Backstage starts stays hidden, where it works the same and covers nothing. Chromium draws no page
+// while hidden, so its apps start behind the user's windows.
+func startsHidden(path: String) -> Bool { !isChromiumApp(path: path) }
+
+// Starts the app, or hands a running one the files where it is, and keeps the focus where it was.
 private func openInApp(_ url: URL, files: [URL], bundleId: String, name: String) throws -> JSON {
-  let frontBefore = onMain { NSWorkspace.shared.frontmostApplication }
+  let view = UsersView.now()
+  return try view.keptClear(of: { runningApp(bundleId)?.processIdentifier }) { try openInApp(url, files: files, bundleId: bundleId, name: name, view: view) }
+}
+
+private func openInApp(_ url: URL, files: [URL], bundleId: String, name: String, view: UsersView) throws -> JSON {
+  let staysHidden = runningApp(bundleId).map { running in onMain { running.isHidden } } ?? startsHidden(path: url.path)
   let configuration = NSWorkspace.OpenConfiguration()
   configuration.activates = false
+  configuration.hides = staysHidden
   configuration.addsToRecentItems = false
   let outcome = AsyncOutcome<NSRunningApplication>()
   let opened = launchHandler(outcome, name: name)
@@ -143,43 +171,55 @@ private func openInApp(_ url: URL, files: [URL], bundleId: String, name: String)
   } else {
     NSWorkspace.shared.open(files, withApplicationAt: url, configuration: configuration, completionHandler: opened)
   }
-  // The app can take the focus before the launch is reported, so it is watched while waiting too.
   let launchDeadline = Date().addingTimeInterval(TimeInterval(launchTimeoutSeconds))
-  var returnedEarly = false
-  var result = outcome.wait(until: .now() + 0.05)
+  var result = outcome.wait(until: .now() + launchLookSeconds)
   while result == nil {
-    if let frontBefore, frontBefore.bundleIdentifier != bundleId,
-       onMain({ NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) == bundleId {
-      returnedEarly = bringForward(frontBefore) || returnedEarly
+    if staysHidden, let starting = runningApp(bundleId) { keepHidden(starting, view: view) }
+    guard Date() < launchDeadline else {
+      // Files handed over may still open, and handing them over again would open them twice.
+      throw files.isEmpty ? HelperError(code: "timeout", message: "\(name) did not start in time.")
+        : HelperError(code: "outcome_unknown", message: "\(name) did not say in time whether it opened the files. Look at its windows before trying again.")
     }
-    guard Date() < launchDeadline else { throw HelperError(code: "timeout", message: "\(name) did not start in time.") }
-    result = outcome.wait(until: .now() + 0.05)
+    result = outcome.wait(until: .now() + launchLookSeconds)
   }
   let launched = try launchResult(result, name: name)
-  let focusReturned = keepFocusWhileStarting(launched, previous: frontBefore) || returnedEarly
+  waitWhileStarting(launched, staysHidden: staysHidden, view: view)
+  let focusReturned = view.restore(from: launched.processIdentifier)
   var reply = describe(launched)
   if focusReturned { reply["focus_returned"] = true }
   if !files.isEmpty { reply["opened"] = files.map(\.path) }
   return reply
 }
 
-// Many apps activate themselves as they start, despite the request not to. While it starts, the app the user
-// was in gets the focus back each time, which also leaves the new app's windows behind it. Returns whether it had to.
-private func keepFocusWhileStarting(_ launched: NSRunningApplication, previous: NSRunningApplication?) -> Bool {
-  guard let previous, previous.processIdentifier != launched.processIdentifier else { return false }
+// Many apps activate or show themselves as they start, despite the request not to. Until that is over, `view` gives the
+// app the user was in the focus back each time, and the new app is hidden again.
+private func waitWhileStarting(_ launched: NSRunningApplication, staysHidden: Bool, view: UsersView) {
+  guard staysHidden || view.front.map({ $0.processIdentifier != launched.processIdentifier }) == true else { return }
   let deadline = Date().addingTimeInterval(launchFocusWatchSeconds)
   var quietSince = Date()
-  var returned = false
-  while Date() < deadline, !launched.isTerminated {
-    if onMain({ NSWorkspace.shared.frontmostApplication?.processIdentifier }) == launched.processIdentifier {
-      returned = bringForward(previous) || returned
+  while Date() < deadline, !launched.isTerminated, !view.isLeftToUser {
+    let isFront = onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier } == launched.processIdentifier
+    if isFront || (staysHidden && keepHidden(launched, view: view)) {
       quietSince = Date()
     } else if launched.isFinishedLaunching, Date().timeIntervalSince(quietSince) >= launchQuietSeconds {
       break
     }
-    sleep(seconds: 0.05)
+    sleep(seconds: launchLookSeconds)
   }
-  return returned
+}
+
+// Hides the app when it shows itself, unless the user went to it. Returns whether it had to.
+@discardableResult
+private func keepHidden(_ app: NSRunningApplication, view: UsersView) -> Bool {
+  guard !view.isLeftToUser, onMain({ !app.isHidden }) else { return false }
+  _ = onMain { app.hide() }
+  return true
+}
+
+// A hidden app never gets an event at a point, while its elements, menus and keys work.
+func requireShown(_ app: AppIdentity) throws {
+  guard onMain({ NSRunningApplication(processIdentifier: app.pid)?.isHidden }) == true else { return }
+  throw HelperError(code: "point_covered", message: "\(app.name) is hidden, and clicks, drags and scrolling at a point do not reach a hidden app, so nothing was done. Show it behind the user's windows with set_window and state: shown, then try again.")
 }
 
 // Starts an app hidden and behind the user's work, without the windows it had open when it last quit, and waits

@@ -123,6 +123,8 @@ enum Configuration {
     }
     return Directories(testHome: arguments[index + 1])
   }()
+  // A bare test build can be told to act as on a locked screen, so the live test covers that without locking the Mac.
+  static let actsLocked = Bundle.main.bundleIdentifier == nil && CommandLine.arguments.contains("--locked")
   // A home of its own for one test, seen only by the code that test runs in its task.
   @TaskLocal static var testDirectories: Directories?
   static var directories: Directories { testDirectories ?? startDirectories }

@@ -62,8 +62,53 @@ func requireUserNotWorking(in app: AppIdentity, sinceActivation: TimeInterval? =
     if activated != nil {
       throw HelperError(code: "user_active", message: "Input was detected in \(app.name) after Backstage brought it forward, so nothing more was sent there. Read the state again before going on, or ask the user.")
     }
-    throw HelperError(code: "user_active", message: "The user is working in \(app.name) right now, so nothing was done there. Try again in a few seconds, or ask the user.")
+    throw HelperError(code: "user_active", message: "The user is working in \(app.name) right now, so nothing was done there. Do something else first, or ask the user.")
   }
+}
+
+// Waits for a pause in the user's work in the app, since most last a moment. Not after the request brought the app
+// forward itself: input there then is the user taking over. After a wait, access and the process are checked again, since
+// the user may have excluded or quit the app in it.
+func waitForUser(in app: AppIdentity, connection: Connection, seconds: TimeInterval = userWaitSeconds,
+                 check: (AppIdentity) throws -> Void = { try requireUserNotWorking(in: $0) }) throws {
+  let deadline = Date().addingTimeInterval(seconds)
+  var waited = false
+  while true {
+    do {
+      try check(app)
+      guard waited else { return }
+      try AccessGate.require(app, session: connection.session)
+      return try requireSameProcess(app)
+    } catch let error as HelperError where error.code == "user_active" {
+      guard Date() < deadline, connection.activation(of: app.pid) == nil else { throw error }
+      try connection.throwIfStopped()
+      waited = true
+      sleep(seconds: 0.25)
+    }
+  }
+}
+
+private let userWaitSeconds: TimeInterval = 10
+
+// How long the Mac must have had no input before the user counts as away.
+let awaySeconds = 120.0
+
+// Whether agents may use the screen itself now, bringing an app forward and moving the pointer: the user allows it while
+// away, and nobody has touched the Mac for a while. Backstage's own clicks do not count as the user's.
+func screenIsFree() -> Bool {
+  screenIsFree(isAllowed: Preferences.usesScreenWhenAway, isLocked: isScreenLocked(), idleSeconds: secondsSinceUserInput(directedInput + pointerInput))
+}
+
+func screenIsFree(isAllowed: Bool, isLocked: Bool, idleSeconds: Double) -> Bool {
+  isAllowed && !isLocked && idleSeconds >= awaySeconds
+}
+
+// The user may come back between list_apps and the action it led to. Refused once: an agent that then has their consent
+// asks again.
+func requireScreenStillFree(_ params: JSON, session: AgentSession, isFree: () -> Bool = { screenIsFree() }) throws {
+  guard params["foreground"] as? Bool == true, session.lock.withLock({ session.wasToldScreenIsFree }), !isFree() else { return }
+  session.lock.withLock { session.wasToldScreenIsFree = false }
+  throw HelperError(code: "user_active", message: "The user is back at the Mac, so nothing was brought in front of them. Go on without foreground, or ask them first.")
 }
 
 // While the screen is locked, macOS keeps the windows out of the accessibility tree (the app stands in for each of
@@ -72,23 +117,24 @@ func requireUserNotWorking(in app: AppIdentity, sinceActivation: TimeInterval? =
 // through scripting and EventKit, not windows, and are not stopped.
 func isScreenLocked() -> Bool {
   let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-  return session?["CGSSessionScreenIsLocked"] as? Bool == true
+  return session?["CGSSessionScreenIsLocked"] as? Bool == true || Configuration.actsLocked
 }
 
-func requireScreenUnlocked(_ method: String, params: JSON, app: AppIdentity, session: ApprovalSession) throws {
+// `byPicture` false for a route that needs the window's elements, which has nothing to go on with once the screen locks.
+func requireScreenUnlocked(_ method: String, params: JSON, app: AppIdentity, session: AgentSession, byPicture: Bool = true) throws {
   guard isScreenLocked(), !worksWhileLocked(method, params: params, app: app, session: session),
-    !worksOnLockedWindows(method, params: params) else { return }
+    !(byPicture && worksOnLockedWindows(method, params: params)) else { return }
   let windows = Preferences.worksInWindowsWhileLocked
-    ? " The user also allows screenshot, click_at with x and y, and press_key and type_text without an element; they work from screenshots and are never verified."
+    ? " In windows, work by the text in their pictures: get_window_state lists it with points, press, scroll and drag take name, click_at x and y, and press_key and type_text go to the focused field, so click a field before typing. Element numbers, role, set_value and other window tools do not work."
     : ""
   throw HelperError(
     code: "screen_locked",
-    message: "The Mac's screen is locked, so app windows cannot be read until the user unlocks it. Still available: ready operations (list_operations), and the app's menu bar: get_window_state with menu_bar: true, then press on its menu items.\(windows) Do not try to unlock it; wait or tell the user.")
+    message: "The Mac's screen is locked, so app windows cannot be read until the user unlocks it. Still available: ready operations (run_operation) and menu commands (press with menu).\(windows) Do not try to unlock it.")
 }
 
 private let menuRoles: Set<String> = ["AXMenuBar", "AXMenuBarItem", "AXMenu", "AXMenuItem"]
 
-private func worksWhileLocked(_ method: String, params: JSON, app: AppIdentity, session: ApprovalSession) -> Bool {
+private func worksWhileLocked(_ method: String, params: JSON, app: AppIdentity, session: AgentSession) -> Bool {
   func isMenu(_ number: Any?) -> Bool {
     // An element that cannot be found is not a menu, so the request stays refused while locked.
     guard let number = number as? Int, let element = try? session.table.element(number, pid: app.pid) else { return false }
@@ -99,16 +145,13 @@ private func worksWhileLocked(_ method: String, params: JSON, app: AppIdentity, 
     if let root = params["root"] { return isMenu(root) }
     return params["menu_bar"] as? Bool == true || params["menu_extras"] as? Bool == true
   case "press":
-    return isMenu(params["element"])
+    return params["menu"] != nil || params["shortcut"] != nil || isMenu(params["element"])
   // Sound needs no window; only a press on a window's element does.
   case "record_audio":
-    return params["press"] == nil || isMenu(params["press"])
+    return (params["press"] == nil && params["name"] == nil) || isMenu(params["press"])
   // Hiding and showing go through the app, and menus stay readable and usable while locked.
-  case "set_app_state", "list_menu_commands", "run_menu_command":
-    return true
-  case "run_actions":
-    guard let steps = params["steps"] as? [JSON], !steps.isEmpty else { return false }
-    return steps.allSatisfy { $0["tool"] as? String == "press" && isMenu($0["element"]) }
+  case "set_window":
+    return params["state"] != nil
   default:
     return false
   }

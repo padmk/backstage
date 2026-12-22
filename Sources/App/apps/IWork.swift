@@ -50,15 +50,11 @@ private func run(_ body: String, app: String, _ arguments: JSON, name: String, t
   try dictionary(runScript(prelude + body, arguments: arguments.merging(["app_id": app]) { current, _ in current }, target: name, timeout: timeout), from: name)
 }
 
-// A document's file as the script read it, checked by the path rule in UserPaths.swift: its path, or "" for a
-// document without a file. A document open from elsewhere, such as /tmp or Library, is refused, and so is one
-// whose place the app did not give, since it could be anywhere.
-func reachableDocumentPath(_ value: Any?, home: String = resolvedHome) throws -> String {
+// A document's file as the script read it: its path, or "" for a document without a file. One whose place the app did
+// not give is refused, since the script that acts on it checks that the document is still the same file.
+func documentPath(_ value: Any?) throws -> String {
   guard let path = value as? String else {
     throw HelperError(code: "action_failed", message: "The app did not say where this document is saved, so operations do not touch it. Try again in a moment.")
-  }
-  guard path.isEmpty || reportablePath(path, home: home) != nil else {
-    throw HelperError(code: "not_allowed", message: "This document is not in your home folder outside Library, in iCloud Drive or on an external volume, so operations cannot reach it.")
   }
   return path
 }
@@ -69,7 +65,7 @@ private func checkedDocumentArguments(_ arguments: JSON, app: String, name: Stri
   let found = try run("const document = documentNamed(args.document); return { id: document.id(), path: fileOf(document) };",
                       app: app, ["document": try string(arguments, "document"), "app_id": arguments["app_id"] ?? app], name: name)
   guard let id = found["id"] as? String, !id.isEmpty else { throw HelperError(code: "action_failed", message: "\(name) gave no id for the document.") }
-  return arguments.merging(["document_id": id, "document_path": try reachableDocumentPath(found["path"])]) { $1 }
+  return arguments.merging(["document_id": id, "document_path": try documentPath(found["path"])]) { $1 }
 }
 
 private let documentArgument = Argument(name: "document", kind: .string, required: true, description: "Document id or name from list_documents")
@@ -79,18 +75,12 @@ private let pathArgument = Argument(name: "path", kind: .string, required: true,
 private func documentOperations(app: String, name: String) -> [Operation] {
   let list = Operation(name: "list_documents", summary: "List open documents with their files", effect: .reads, arguments: []) { arguments in
     var result = try run("return { documents: App.documents().map(describe) };", app: app, arguments, name: name)
-    // A document from outside the reachable set is listed without its path, and so is one whose place the app did
-    // not give.
+    // A document whose place the app did not give is marked.
     result["documents"] = (result["documents"] as? [JSON] ?? []).map { document in
       var entry = document
-      guard let path = document["path"] as? String else {
+      if !(document["path"] is String) {
         entry["path"] = ""
         entry["path_unknown"] = true
-        return entry
-      }
-      if !path.isEmpty, reportablePath(path) == nil {
-        entry["path"] = ""
-        entry["outside_reach"] = true
       }
       return entry
     }
@@ -185,7 +175,6 @@ private let readText = Operation(name: "read_text", summary: "Read a document's 
 
 let pagesKnowledge = AppKnowledge(
   bundleId: pagesId, otherBundleIds: [earlierPagesId], name: "Pages", scripted: true, summary: "Open, read, export as PDF and close documents",
-  access: "Open, read, export and close your Pages documents",
   pitfalls: [
     "Pages starts if it is not running, to answer an operation.",
     "close with save: false discards unsaved changes.",
@@ -326,7 +315,6 @@ private let setCells = Operation(
 
 let numbersKnowledge = AppKnowledge(
   bundleId: numbersId, otherBundleIds: [earlierNumbersId], name: "Numbers", scripted: true, summary: "Open, read tables, set cells, export as PDF and close documents",
-  access: "Open, read, change, export and close your Numbers documents",
   pitfalls: [
     "Numbers starts if it is not running, to answer an operation.",
     "A new or imported document is named from its content and saved to iCloud Drive once it changes, so its name changes; refer to it by id.",

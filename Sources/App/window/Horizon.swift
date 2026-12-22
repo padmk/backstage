@@ -3,6 +3,8 @@ import SwiftUI
 // A folded pointer above the ridges. The Dock artwork and the sidebar share this 100-unit drawing.
 struct Horizon: View {
   var landscapeOnly = false
+  // How far the sun has risen over the landscape, 0 to 1.
+  var sunrise: CGFloat = 0
 
   static var pointer: Path {
     Path { p in
@@ -17,17 +19,32 @@ struct Horizon: View {
     }
   }
 
+  // The sun is a view of its own, so SwiftUI can move it between the sky and the ridges without redrawing either.
   var body: some View {
+    GeometryReader { geometry in
+      let side = geometry.size.height * (landscapeOnly ? 0.3 : 0.26)
+      sky
+      Circle().fill(LinearGradient(colors: [rgb(0xFFF9C9), rgb(0xFFB05D)], startPoint: .top, endPoint: .bottom))
+        .frame(width: side, height: side)
+        .position(x: geometry.size.width * (landscapeOnly ? 0.8 : 0.71), y: geometry.size.height * (landscapeOnly ? 0.66 - 0.36 * sunrise : 0.33))
+      ridges
+    }
+  }
+
+  private var sky: some View {
     Canvas { context, size in
       context.scaleBy(x: size.width / 100, y: size.height / 100)
-      let top = CGPoint(x: 50, y: 0), bottom = CGPoint(x: 50, y: 100)
+      let top = CGPoint(x: 50, y: 0)
       let sky = landscapeOnly ? [Color.clear, rgb(0x3E458B), rgb(0xFFAB86)] : [rgb(0x292377), rgb(0x626BEC), rgb(0xED97AA), rgb(0xFFCB85)]
       let frame = Path(CGRect(x: 0, y: 0, width: 100, height: 100))
       context.fill(frame, with: .linearGradient(Gradient(colors: sky), startPoint: top, endPoint: CGPoint(x: 50, y: 70)))
-      let sun = landscapeOnly ? CGRect(x: 57, y: 45, width: 21, height: 21) : CGRect(x: 58, y: 20, width: 26, height: 26)
-      context.fill(Path(ellipseIn: sun), with: .linearGradient(Gradient(colors: [rgb(0xFFF9C9), rgb(0xFFB05D)]),
-        startPoint: sun.origin, endPoint: CGPoint(x: sun.midX, y: sun.maxY)))
+    }
+  }
 
+  private var ridges: some View {
+    Canvas { context, size in
+      context.scaleBy(x: size.width / 100, y: size.height / 100)
+      let top = CGPoint(x: 50, y: 0), bottom = CGPoint(x: 50, y: 100)
       func ridge(_ start: CGFloat, _ end: CGFloat, _ right: Bool, _ color: Int, _ shade: Int) {
         var p = Path()
         p.move(to: CGPoint(x: 0, y: start))

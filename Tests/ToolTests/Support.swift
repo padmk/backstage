@@ -19,8 +19,8 @@ let appBinary = productsDirectory.appendingPathComponent("Backstage").path
 final class TemporaryHome {
   let path: String
 
-  init() {
-    var template = Array("/tmp/bk-XXXXXX".utf8CString)
+  init(in folder: String = "/tmp") {
+    var template = Array("\(folder)/bk-XXXXXX".utf8CString)
     path = template.withUnsafeMutableBufferPointer { String(cString: mkdtemp($0.baseAddress!)) }
   }
 
