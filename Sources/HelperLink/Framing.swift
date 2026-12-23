@@ -18,15 +18,18 @@ public struct LineFramer: Sendable {
   // The complete lines in `chunk` and those before it, without the newline and a trailing `\r`; blank lines are
   // skipped. A frame without its newline waits for the next chunk.
   public mutating func lines(in chunk: Data) -> [String] {
-    pending.append(chunk)
     var lines: [String] = []
-    while let end = pending.firstIndex(of: 0x0A) {
-      var line = pending[pending.startIndex..<end]
+    var rest = chunk[...]
+    // Only what is new is searched: a picture comes in hundreds of chunks of one line.
+    while let end = rest.withUnsafeBytes({ bytes in bytes.firstIndex(of: 0x0A) }) {
+      var line = pending + rest.prefix(end)
+      pending = Data()
+      rest = rest.dropFirst(end + 1)
       if line.last == 0x0D { line = line.dropLast() }
-      pending = Data(pending[pending.index(after: end)...])
       let text = String(decoding: line, as: UTF8.self)
       if !text.trimmingCharacters(in: .whitespaces).isEmpty { lines.append(text) }
     }
+    pending.append(rest)
     return lines
   }
 }
