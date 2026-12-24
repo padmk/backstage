@@ -24,7 +24,7 @@ Backstage tells agents to send, buy, publish or delete only what you asked for, 
 
 ### Access
 
-- The helper app holds the macOS permissions and decides every request (`Sources/App/Access.swift`). The `backstage` command only checks arguments and forwards requests; it holds no permission.
+- The helper app holds the macOS permissions and decides every request (`Sources/App/service/Access.swift`). The `backstage` command only checks arguments and forwards requests; it holds no permission.
 - Never available are, by bundle id and without regard to case: Passwords and its helpers, Keychain Access, `loginwindow`, `SecurityAgent`, the Local Authentication and permission prompt agents, the prompt for a server's password, the user notification center (except that an agent may put away its notice that an app crashed), Backstage, and families of other makers' password managers (such as 1Password, Bitwarden, LastPass, Dashlane, Keeper, KeePassXC, Strongbox, Proton Pass and Enpass), authenticators (Yubico Authenticator, Ente Auth) and wallets (such as Ledger Live, Trezor Suite, Sparrow, Electrum and Bitcoin Core). An app of that kind that is not in the list in the source can be excluded in the window.
 - When the settings file or its list of excluded apps cannot be read, no app is available until the user corrects or deletes the file.
 - Excluding an app, allowing it again and the switches change only in the window. The socket offers no request for them, and the window ignores every pointer event the helper itself posted, so an agent cannot click there through Backstage.

@@ -140,21 +140,3 @@ private func postKeyRecords(window: CGWindowID, serial: [UInt8], input: ProcessI
   }
   return posted
 }
-
-private let chromiumApps = Mutex<[String: Bool]>([:])
-
-// Chromium browsers keep their engine in a framework with helper apps inside it; Electron apps ship
-// Electron Framework. AppKit apps are left alone: there the key records made the app report itself active.
-func isChromiumApp(path: String?) -> Bool {
-  guard let path else { return false }
-  if let known = chromiumApps.withLock({ $0[path] }) { return known }
-  let frameworks = path + "/Contents/Frameworks"
-  // Frameworks that cannot be listed count as not Chromium's, which only leaves out the key records.
-  let names = (try? FileManager.default.contentsOfDirectory(atPath: frameworks)) ?? []
-  let found = names.contains("Electron Framework.framework") || names.contains { name in
-    name.hasSuffix(" Framework.framework")
-      && FileManager.default.fileExists(atPath: "\(frameworks)/\(name)/Versions/Current/Helpers")
-  }
-  chromiumApps.withLock { $0[path] = found }
-  return found
-}

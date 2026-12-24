@@ -11,7 +11,7 @@ included:
   - Sources
   - Tests
 
-# A cast to a Core Foundation type cannot be checked by Swift; cfCast in Sources/App/Accessibility.swift compares
+# A cast to a Core Foundation type cannot be checked by Swift; cfCast in Sources/App/reading/Accessibility.swift compares
 # the type ids first and is the one place that force-casts.
 force_cast: error
 

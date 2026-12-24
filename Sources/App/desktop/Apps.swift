@@ -185,9 +185,6 @@ private func launchResult(_ result: Result<NSRunningApplication, any Error>?, na
 // A Flutter app can take it for being put away and stays without a window, as LocalSend does.
 func startsHidden(path: String) -> Bool { !isChromiumApp(path: path) && !isFlutterApp(path: path) }
 
-// Flutter draws its window itself, and only its picture is used.
-func isFlutterApp(path: String?) -> Bool { path.map { FileManager.default.fileExists(atPath: $0 + "/Contents/Frameworks/FlutterMacOS.framework") } ?? false }
-
 // Chromium builds no page in a window that others cover whole, and shows no change of one it built. This switch of its own
 // makes it go on as in a window that shows, so a page that works while nobody looks gets on. Reads do not rely on it: once the app
 // was hidden it stops all the same (Chrome for Testing, macOS 27.3.1).

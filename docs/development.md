@@ -35,11 +35,11 @@ Every target, the tests included, builds in the Swift 6 language mode, so the co
 Shared mutable state follows these rules, which the compiler holds the code to:
 
 - State behind a lock lives in one `Mutex<State>` (`Synchronization`) holding all of it, so a check and the change it allows happen in one `withLock`.
-- A framework object that is not `Sendable`, such as a contact or event store, is reached only through `Exclusive` (`Sources/App/Common.swift`), and nothing of it is kept past the closure.
+- A framework object that is not `Sendable`, such as a contact or event store, is reached only through `Exclusive` (`Sources/App/service/Common.swift`), and nothing of it is kept past the closure.
 - `@unchecked Sendable` and `nonisolated(unsafe)` appear only with a comment that says what guards the value. JSON handed to another thread goes in `SharedJSON` (`Sources/HelperLink/SharedJSON.swift`), which checks in debug builds that it holds only JSON values.
 - AppKit code is `@MainActor`; work from another thread reaches it through `onMain` or `DispatchQueue.main`.
 
-SwiftLint (`.swiftlint.yml`) enables only `force_cast`, `file_length` and `function_body_length` (800 and 200 lines), and `try_without_reason`: a `try?` says in a comment on its line or the line above why dropping the error is right. Casts to Core Foundation types go through `cfCast` in `Sources/App/Accessibility.swift`, which compares type ids first and is the one force cast. CI and the pre-commit hook run `swiftlint lint --strict`.
+SwiftLint (`.swiftlint.yml`) enables only `force_cast`, `file_length` and `function_body_length` (800 and 200 lines), and `try_without_reason`: a `try?` says in a comment on its line or the line above why dropping the error is right. Casts to Core Foundation types go through `cfCast` in `Sources/App/reading/Accessibility.swift`, which compares type ids first and is the one force cast. CI and the pre-commit hook run `swiftlint lint --strict`.
 
 The app writes failures no request hears about, such as a write to the activity log or the settings that did not happen, to the unified log through `appLog`: `log show --last 1h --predicate 'subsystem == "app.foreverbeta.backstage"'`.
 
@@ -102,36 +102,36 @@ The tag starts `.github/workflows/release.yml`. It builds the app and runs the t
 | `Sources/Tool/Handoff.swift` | Handing a running MCP session to the installed command after an update |
 | `Sources/Tool/RemoteComputers.swift` | Calls with `computer`: one SSH connection per Mac to its `backstage mcp` |
 | `Sources/Tool/Processes.swift` | Running other programs; naming the command and its app in messages |
-| `Sources/App/HelperMain.swift`, `Server.swift` | The app's start, the Unix socket, connections and sessions |
-| `Sources/App/Requests.swift` | The request router |
-| `Sources/App/Common.swift` | Types and small helpers the app's modules share |
-| `Sources/App/Access.swift` | Which apps agents may use, checked by every request |
-| `Sources/App/AgentSession.swift`, `ActivityLog.swift`, `AppNotes.swift` | What the app keeps for a session; the activity log and who is working where now; the notes agents leave |
-| `Sources/App/SystemPermissions.swift` | Screen Recording and System Audio Recording, asked for only from the window |
-| `Sources/App/Apps.swift` | Finding apps, starting them in the background and handing them files |
-| `Sources/App/ProcessIdentity.swift` | Kernel process start times and checking that a resolved process is still the same one |
-| `Sources/App/Accessibility.swift`, `Tree.swift` | Reading apps and numbering elements; rendering windows as lines |
-| `Sources/App/Targets.swift`, `OtherWindowSearch.swift` | Finding a control by what it says, and waiting for it; the app's windows behind the front one |
-| `Sources/App/WebContent.swift`, `FormattedText.swift` | Pages of Chromium and WebKit, and input into them; putting text into formatted text |
-| `Sources/App/CoveredPages.swift`, `HiddenApps.swift`, `OtherSpaces.swift` | Pages in windows others cover, and the window that shows its edge so that they draw; what hidden apps cannot do; windows on other Spaces |
-| `Sources/App/SystemDialogs.swift` | What macOS itself asks or tells over everything, and putting away a crash notice |
-| `Sources/App/AppCard.swift` | `describe_app` and `note` |
-| `Sources/App/Actions.swift`, `Pressing.swift`, `PopUpValue.swift`, `VisibleClick.swift`, `Typing.swift`, `TextSelection.swift` | Acting on windows; choosing a title in a pop-up button; clicks in JUCE windows, which take them only on top; putting text at the cursor and checking what arrived; reading and selecting text by what it says |
-| `Sources/App/Observation.swift`, `Sequences.swift` | Change reports after actions, the per-app lock, and `run_actions` |
-| `Sources/App/Input.swift`, `BackgroundEvents.swift`, `Capture.swift` | Key and pointer events, background delivery through private calls, screenshots |
-| `Sources/App/Effects.swift` | The gate every effect of a request passes: its cancel and deadline checked right before the effect, and `outcome_unknown` for a stop after one began |
-| `Sources/App/Presence.swift`, `PointerActivity.swift`, `UsersView.swift`, `LockedWindows.swift`, `LockedText.swift` | The user working in the target app, from the system's input times and the app each click, scroll and drag went to; keeping their windows on top; the locked screen, and working in windows from their pictures while it is |
-| `Sources/App/WindowManagement.swift` | `list_windows`, `set_window`, `close`: displays, frames, layouts |
-| `Sources/App/TextRecognition.swift` | The text recognized in a screenshot with Vision, in reading order |
-| `Sources/App/MenuCommands.swift`, `MenuOpeners.swift` | Menu commands with their shortcuts; the actions refused because they would open a menu over the user's work |
-| `Sources/App/WaitFor.swift` | `wait_for` |
-| `Sources/App/AudioRecording.swift` | `record_audio`: a muted Core Audio tap of an app and its helper processes |
-| `Sources/App/MenuBar.swift`, `LaunchAtLogin.swift`, `Preferences.swift` | The menu bar item, starting at login, and the settings in `settings.json` |
-| `Sources/App/window/`, `Theme.swift` | The Backstage window: one file per tab, the waiting section, the drag panel for Full Disk Access, its model, texts and look, and drawing the tabs into the pictures of the documentation (`WindowRendering.swift`) |
-| `Sources/App/apps/Catalog.swift` | The catalog of app knowledge and `run_operation` |
-| `Sources/App/apps/AppAccess.swift` | The macOS grants ready operations need, as the window shows them |
-| `Sources/App/apps/Scripting.swift`, `EventStore.swift`, `ReadOnlyDatabase.swift`, `Typedstream.swift`, `UserPaths.swift` | The routes operations share: the `osascript` runner, EventKit, read-only SQLite, the reader for Messages' archived text, and the rule for which files operations may touch |
-| `Sources/App/apps/` (the other files) | One file per app: Notes, Reminders, Calendar (`CalendarApp.swift`), Contacts, Mail, Messages and its history (`MessagesHistory.swift`), Music, Finder, Pages and Numbers (`IWork.swift`), Shortcuts, System Settings (`Settings.swift`), WhatsApp, Photos, Home, and the hint-only apps (`HintsOnly.swift`) |
+| `Sources/App/service/` | The app itself and what a request passes |
+| `HelperMain.swift`, `Server.swift`, `Requests.swift`, `Sequences.swift` | The app's start, the Unix socket, connections and sessions; the request router; `run_actions`, which calls it for each step |
+| `Common.swift`, `AgentSession.swift`, `ActivityLog.swift` | Types and small helpers all of the app shares; what the app keeps for a session; the activity log and who is working where now |
+| `Access.swift`, `Effects.swift`, `ProcessIdentity.swift` | Which apps agents may use, checked by every request; the gate every effect passes: its cancel and deadline checked right before the effect, and `outcome_unknown` for a stop after one began; kernel process start times and checking that a resolved process is still the same one |
+| `Preferences.swift`, `LaunchAtLogin.swift`, `SystemPermissions.swift` | The settings in `settings.json`, starting at login, and Screen Recording and System Audio Recording, asked for only from the window |
+| `Sources/App/reading/` | What a window says |
+| `Accessibility.swift`, `Tree.swift` | Reading apps and numbering elements; rendering windows as lines |
+| `Targets.swift`, `OtherWindowSearch.swift`, `WaitFor.swift` | Finding a control by what it says, and waiting for it; the app's windows behind the front one; `wait_for` |
+| `Observation.swift` | Change reports after actions, and the per-app lock |
+| `Capture.swift`, `TextRecognition.swift` | Screenshots, and the text recognized in one with Vision, in reading order |
+| `Sources/App/acting/` | Acting on a window |
+| `Actions.swift`, `Pressing.swift`, `VisibleClick.swift` | Presses, keys, scrolls, clicks and drags; clicks in JUCE windows, which take them only on top |
+| `SettingValues.swift`, `PopUpValue.swift`, `Typing.swift`, `TextSelection.swift` | Setting a value and watching what the app makes of it; choosing a title in a pop-up button; putting text at the cursor and checking what arrived; reading and selecting text by what it says |
+| `Input.swift`, `BackgroundEvents.swift` | Key and pointer events, and their background delivery through private calls |
+| `MenuCommands.swift`, `MenuOpeners.swift` | Menu commands with their shortcuts; the actions refused because they would open a menu over the user's work |
+| `AudioRecording.swift` | `record_audio`: a muted Core Audio tap of an app and its helper processes |
+| `Sources/App/engines/` | What Chromium, WebKit, Qt and others do their own way |
+| `Engines.swift` | Telling what an app, or an element of its window, is made with. New conditions on an engine ask here |
+| `WebPages.swift`, `WebInput.swift`, `FormattedText.swift` | Having an app build its page, and finding it; clicks, sliders, lists of options and text in a page; putting text into formatted text |
+| `CoveredPages.swift` | Pages in windows others cover, and the window that shows its edge so that they draw |
+| `Sources/App/desktop/` | Apps and windows on the user's screen, and staying out of the way |
+| `Apps.swift`, `HiddenApps.swift`, `OtherSpaces.swift` | Finding apps, starting them in the background and handing them files; what hidden apps cannot do; windows on other Spaces |
+| `WindowManagement.swift`, `SystemDialogs.swift` | `list_windows`, `set_window`, `close`: displays, frames, layouts; what macOS itself asks or tells over everything, and putting away a crash notice |
+| `Presence.swift`, `PointerActivity.swift`, `UsersView.swift` | The user working in the target app, from the system's input times and the app each click, scroll and drag went to; keeping their windows on top |
+| `LockedWindows.swift`, `LockedText.swift` | The locked screen, and working in windows from their pictures while it is |
+| `Sources/App/window/` | The Backstage window: one file per tab, the waiting section, the drag panel for Full Disk Access, its model, texts and look (`Theme.swift`), the menu bar item (`MenuBar.swift`), and drawing the tabs into the pictures of the documentation (`WindowRendering.swift`) |
+| `Sources/App/apps/` | Knowledge of single apps |
+| `AppCard.swift`, `AppNotes.swift`, `Catalog.swift`, `AppAccess.swift` | `describe_app` and `note`; the notes agents leave; the catalog of app knowledge and `run_operation`; the macOS grants ready operations need, as the window shows them |
+| `Scripting.swift`, `EventStore.swift`, `ReadOnlyDatabase.swift`, `Typedstream.swift`, `UserPaths.swift` | The routes operations share: the `osascript` runner, EventKit, read-only SQLite, the reader for Messages' archived text, and the rule for which files operations may touch |
+| The other files | One file per app: Notes, Reminders, Calendar (`CalendarApp.swift`), Contacts, Mail, Messages and its history (`MessagesHistory.swift`), Music, Finder, Pages and Numbers (`IWork.swift`), Shortcuts, System Settings (`Settings.swift`), WhatsApp, Photos, Home, and the hint-only apps (`HintsOnly.swift`) |
 | `Tests/ToolTests/` | Protocol tests against a fake helper (`ServerTests`), app tests against a bare build (`HelperTests`), access as clients meet it (`AccessTests`), the shell commands (`CallTests`), calls to another Mac through a stand-in for ssh (`RemoteComputerTests`), the command's socket, cancels and setup lock called directly (`ClientTests`), the live test and the benchmark |
 | `Tests/AppTests/` | The app's pure functions through `@testable import App`: ready operations' paths, values, scripts and databases, access rules, finding controls by name, menu openers and key combinations, change reports, recording and window rules, and text recognition (`TextRecognitionTests`) |
 | `bench/apps/` | The trial of the installed app on apps of every kind, and the survey of this Mac's apps ([bench/apps/README.md](../bench/apps/README.md)) |

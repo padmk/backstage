@@ -71,26 +71,6 @@ func confirmField(_ field: AXUIElement, app: AppIdentity) throws -> JSON? {
   return try press(field, app: app, name: kAXConfirmAction)
 }
 
-// Qt names its elements by the classes they are in, from the application down.
-func isQtElement(_ element: AXUIElement, named type: String = "") -> Bool {
-  stringAttribute(element, kAXIdentifierAttribute).map { $0.hasPrefix("QApplication.") && ($0.hasSuffix(type)) } ?? false
-}
-
-// A secure field cannot be read back. A SwiftUI one shows a value set without the focus and keeps it from the app (macOS 27.3.1).
-func setSecret(_ element: AXUIElement, to text: String, inPage: Bool) throws -> JSON {
-  var isSure = inPage || boolAttribute(element, kAXFocusedAttribute)
-  if !isSure {
-    // Taken at its word: the first time in an app's life the field has the focus and does not say so.
-    isSure = try setAXAttribute(element, kAXFocusedAttribute, kCFBooleanTrue) == .success
-    sleep(seconds: 0.05)
-  }
-  let outcome = try setAXAttribute(element, kAXValueAttribute, text as NSString)
-  guard outcome == .success else { throw axFailure(outcome, "setting the value") }
-  var reply: JSON = ["delivery": "accessibility", "verified": false]
-  if !isSure { reply["note"] = "The field did not take the focus, and without it some apps show a password they never got. Check that the app has it." }
-  return reply
-}
-
 private let keysBetweenQuestions = 16
 private let letterToldSeconds = 0.3
 
