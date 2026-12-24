@@ -158,7 +158,25 @@ func appIsActive(_ app: AppIdentity) -> Bool {
   onMain { NSRunningApplication(processIdentifier: app.pid)?.isActive ?? false }
 }
 
-private let keyWindowNote = "Commands that act on the current document or selection are disabled while the app is in the background, because it has no key window."
+private func appIsHidden(_ app: AppIdentity) -> Bool { onMain { NSRunningApplication(processIdentifier: app.pid)?.isHidden ?? false } }
+
+private let menuUpdateSeconds = 0.3
+
+// Whether the command can run. Those of the current document or selection, such as Save, are on only while the app has a key
+// window, which one in the background has not until its front window is made the key one inside it.
+private func isEnabled(_ command: MenuCommand, in app: AppIdentity) throws -> Bool {
+  let isOn = { boolAttribute(command.element, kAXEnabledAttribute) }
+  if isOn() { return true }
+  let application = AXUIElementCreateApplication(app.pid)
+  guard !appIsActive(app), let window = elementAttribute(application, kAXMainWindowAttribute) ?? windows(of: application).first, let number = windowNumber(of: window), ShownForRequest.showForKeyWindow(app) else { return false }
+  // An app that is busy with something else drops the records.
+  for _ in 0..<3 where !isOn() {
+    _ = try makeKeyInApp(window: number, app: app, try beginEffect())
+    let deadline = Date().addingTimeInterval(menuUpdateSeconds)
+    while !isOn(), Date() < deadline { sleep(seconds: 0.02) }
+  }
+  return isOn()
+}
 
 private func normalized(_ text: String) -> String {
   text.lowercased().replacingOccurrences(of: "...", with: "…").trimmingCharacters(in: .whitespaces)
@@ -226,15 +244,13 @@ func runMenuCommand(app: AppIdentity, params: JSON, beforeRunning check: () thro
     // It may be one of the commands every app has, in the Apple menu or under Services.
     command = try find(everything: true)
   }
-  guard boolAttribute(command.element, kAXEnabledAttribute) else {
-    throw HelperError(code: "disabled", message: "\(command.joinedPath) is disabled now." + (appIsActive(app) ? "" : " " + keyWindowNote))
-  }
   try check()
+  guard try isEnabled(command, in: app) else { throw HelperError(code: "disabled", message: "\(command.joinedPath) is disabled now." + (appIsHidden(app) ? " The app is hidden, where commands on the current document stay off. Show it behind the user's windows with set_window, state: shown." : "")) }
   return try run(command)
 }
 
 // The command a shortcut belongs to, run while the app is in the background; nil when the keys are to be sent instead:
-// the app is in front, no menu shows the shortcut, or its command is disabled, as Copy is without a key window.
+// the app is in front, no menu shows the shortcut, or its command is disabled.
 func runShortcut(_ key: KeyCombination, app: AppIdentity, beforeRunning check: () throws -> Void) throws -> JSON? {
   guard key.isShortcut, !appIsActive(app) else { return nil }
   // try?: without a menu bar, or one command with the shortcut, the keys are all there is.
@@ -243,8 +259,9 @@ func runShortcut(_ key: KeyCombination, app: AppIdentity, beforeRunning check: (
   guard let read, !read.truncated else { return nil }
   // try?: see above.
   let command = try? resolveCommand(read.commands, params: ["shortcut": key.text])
-  guard let command, boolAttribute(command.element, kAXEnabledAttribute) else { return nil }
+  guard let command else { return nil }
   try check()
+  guard try isEnabled(command, in: app) else { return nil }
   return try run(command)
 }
 

@@ -83,7 +83,7 @@ struct AwayForm: View {
 }
 
 @MainActor
-final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate {
+final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate {
   var windows: [NSWindow] = []
   var item: NSStatusItem?
   let popover = NSPopover()
@@ -105,7 +105,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let bar = NSMenu()
     for (title, items) in [("Backstage Native Trial", [("Quit", #selector(NSApplication.terminate(_:)), "q")]),
-                           ("Trial", [("Run Command", #selector(command), "r"), ("Save Trial…", #selector(save), "s")])] as [(String, [(String, Selector, String)])] {
+                           ("Trial", [("Run Command", #selector(command), "r"), ("Save Trial…", #selector(save), "s"), ("Keep Document", #selector(keep), "k")])] as [(String, [(String, Selector, String)])] {
       let menu = NSMenu(title: title), holder = NSMenuItem()
       for (name, action, key) in items { menu.addItem(withTitle: name, action: action, keyEquivalent: key) }
       holder.submenu = menu
@@ -194,6 +194,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
   func tableViewSelectionDidChange(_ notification: Notification) { log("file", "\(table.selectedRow + 1)") }
 
   @objc func command() { log("menu") }
+  @objc func keep() { log("kept") }
+  // Like the commands of a document, it is on only while the app has a key window.
+  func validateMenuItem(_ item: NSMenuItem) -> Bool { item.action != #selector(keep) || NSApp.keyWindow != nil }
   @objc func statusCommand() { log("status") }
   @objc func pressSmall(_ sender: NSButton) { log("small_pressed", "\(sender.window?.isMiniaturized == true)") }
   @objc func tellLater() { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.told.stringValue = "Told At Last" } }

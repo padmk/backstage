@@ -57,6 +57,8 @@ func giveKeysToPanel(of app: AppIdentity) throws -> Bool {
   let isHosted = { host(of: $0, in: app) != nil }
   guard children(of: panel).contains(where: isHosted), let number = windowNumber(of: panel) else { return false }
   if elementAttribute(application, kAXFocusedUIElementAttribute).map(isHosted) == true { return true }
+  // The keys go out all the same: some panels take them hidden too.
+  _ = ShownForRequest.showForKeyWindow(app)
   _ = try makeKeyInApp(window: number, app: app, try beginEffect())
   let deadline = Date().addingTimeInterval(panelFocusSeconds)
   while elementAttribute(application, kAXFocusedUIElementAttribute).map(isHosted) != true, Date() < deadline { sleep(seconds: 0.02) }

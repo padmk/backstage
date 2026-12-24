@@ -15,6 +15,7 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 - A text of several lines goes into an empty chat or editor in Chrome and Electron or replaces what is there, and a long one goes in at once instead of letter by letter. A line break there never sends the message.
 - `get_window_state` and `screenshot` start an app that is not running, in the background, instead of failing.
 - Keys and typing in the panels for opening and saving files, while the app stays in the background: a name and Return, Escape, Cmd-Shift-G with a folder's path.
+- Menu commands and shortcuts of the current document, such as Save and Duplicate, while the app stays in the background. They were refused as disabled, or the keys did nothing.
 - Date pickers: their date is told, and `set_value` sets it.
 - `get_window_state` says what text is selected, and `read_text` gives a link's address.
 - A command of an app's own item in the menu bar runs by its name.
@@ -29,6 +30,7 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 **Better**
 
 - A picture of a large window comes in 0.4 s instead of 2 s, and its small text is recognized: 131 lines instead of 2 in a 3440x1410 window of Blender.
+- A panel for opening or saving files is read in 0.4 s instead of 12 s when a folder it shows holds many files.
 - A long table is read in 0.1 s instead of up to 18 s: it shows the rows in view and says how many there are.
 - The first look at a page in a browser window that others cover takes about 3.3 s instead of up to 3.8.
 - `wait_for` finds text in the app's other windows too: within about 2 s when it comes up there, and at the end it mentions an older window that may have said it all along.

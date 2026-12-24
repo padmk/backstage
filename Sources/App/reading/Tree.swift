@@ -27,13 +27,18 @@ struct RenderedTree {
 // not say which rows it shows. Besides being long to read, rows out of view cost the app: AppKit builds each row's view
 // anew whenever one is asked about, and gets slower each time (200 rows took from 0.8 to 18 s on macOS 27.3.1).
 func rowsInView(of element: AXUIElement, role: String) -> (shown: Set<AXUIElement>, all: Set<AXUIElement>)? {
-  guard longListRoles.contains(role), let all = attribute(element, kAXRowsAttribute) as? [AXUIElement], all.count > shortListRows,
-        let visible = attribute(element, kAXVisibleRowsAttribute) as? [AXUIElement], !visible.isEmpty else { return nil }
-  let shown = Set(visible).union(attribute(element, kAXSelectedRowsAttribute) as? [AXUIElement] ?? [])
+  guard let names = longLists[role], let all = attribute(element, names.all) as? [AXUIElement], all.count > shortListRows,
+        let visible = attribute(element, names.visible) as? [AXUIElement], !visible.isEmpty || role == kAXListRole else { return nil }
+  // The lists of a page are part of its text; one of AppKit scrolls on its own, as the columns of a panel for saving do, of
+  // which most are out of view themselves.
+  if role == kAXListRole, elementAttribute(element, kAXParentAttribute).flatMap({ stringAttribute($0, kAXRoleAttribute) }) != kAXScrollAreaRole { return nil }
+  let shown = Set(visible).union(attribute(element, names.selected) as? [AXUIElement] ?? [])
   return all.count - shown.count > shortListRows ? (shown, Set(all)) : nil
 }
 
-private let longListRoles: Set<String> = [kAXTableRole, kAXOutlineRole]
+private let rowNames = (all: kAXRowsAttribute, visible: kAXVisibleRowsAttribute, selected: kAXSelectedRowsAttribute)
+private let longLists = [kAXTableRole: rowNames, kAXOutlineRole: rowNames,
+                         kAXListRole: (all: kAXChildrenAttribute, visible: kAXVisibleChildrenAttribute, selected: kAXSelectedChildrenAttribute)]
 private let shortListRows = 20
 
 // FNV-1a over the UTF-8 bytes, the same in every run.

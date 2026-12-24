@@ -7,7 +7,7 @@ func requireTextForKeys(_ text: String) throws {
   // Return may submit a form and Tab moves the focus, so these never go out as a side effect of text. AppKit takes other control
   // characters for commands too, such as U+0003 for Enter and U+001B for Escape.
   if text.contains(where: \.isNewline) || text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
-    throw HelperError(code: "invalid_request", message: "This route sends keys, so line breaks, tabs and other control characters are refused. Use press_key for them.")
+    throw HelperError(code: "invalid_request", message: "This route sends keys, so line breaks, tabs and other control characters are refused. Give the field, as role: TextArea or its name, which takes several lines, or use press_key for them.")
   }
 }
 

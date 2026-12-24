@@ -179,17 +179,23 @@ private func matchingLines(_ query: String, app: AppIdentity, params: JSON, sess
   let mintedFrom = session.table.nextFreeNumber
   var shown = Set<Int>()
   defer { session.table.forget(numbersFrom: mintedFrom, pid: app.pid, keeping: shown) }
-  var read = try readTree(app: app, params: params, session: session, shownToAgent: false, allRows: true)
-  if read.tree.cutAtLimit, params["max_elements"] == nil {
-    read = try readTree(app: app, params: params.merging(["max_elements": 5000]) { $1 }, session: session, shownToAgent: false, allRows: true)
-  }
   let wanted = plain(query)
-  let found = read.tree.lines.filter { plain($0).contains(wanted) }
+  func look(allRows: Bool) throws -> (read: WindowRead, found: [String]) {
+    var read = try readTree(app: app, params: params, session: session, shownToAgent: false, allRows: allRows)
+    if read.tree.cutAtLimit, params["max_elements"] == nil {
+      read = try readTree(app: app, params: params.merging(["max_elements": 5000]) { $1 }, session: session, shownToAgent: false, allRows: allRows)
+    }
+    return (read, read.tree.lines.filter { plain($0).contains(wanted) })
+  }
+  // Rows out of view can take many seconds, so they are read only when nothing else has the text.
+  var (read, found) = try look(allRows: false)
+  if found.isEmpty, !read.tree.shortLists.isEmpty { (read, found) = try look(allRows: true) }
   let lines = found.prefix(maxQueryLines)
   shown = Set(lines.compactMap(number(ofLine:)))
   session.table.acknowledge(read.tree.fingerprints.filter { shown.contains($0.key) })
   var text = [read.header] + (lines.isEmpty ? ["Nothing contains \"\(query)\"."] : lines.map { $0.trimmingCharacters(in: .whitespaces) })
   if found.count > lines.count { text.append("[\(found.count - lines.count) more]") }
+  if !read.tree.shortLists.isEmpty { text.append("[Long lists were searched only in their rows in view; give a list as root to search all of it]") }
   if let reason = read.tree.partialReason { text.append("[Partial: \(reason)]") }
   if read.mayBeOld { text.append(oldTreeNote) }
   return ["tree": text.joined(separator: "\n")]

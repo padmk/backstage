@@ -84,7 +84,7 @@ While locked, the header of a read lists the app's windows from the window serve
 app="Test Fixture" windows=[0:"Fixture Other" 1:"Fixture Main"] screen=locked
 ```
 
-Menu commands that act on the current document (Save, Duplicate) are disabled while the app has no key window, locked or not; see [What works in the background](architecture.md#what-works-in-the-background).
+Menu commands that act on the current document (Save, Duplicate) need a key window inside the app, locked or not, and get one; see [What works in the background](architecture.md#what-works-in-the-background).
 
 ### Window requests
 

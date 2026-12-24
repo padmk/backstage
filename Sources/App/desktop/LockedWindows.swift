@@ -94,12 +94,24 @@ final class ShownForRequest: Sendable {
   func beginForAction(_ tool: String, app: AppIdentity) {
     guard let running = NSRunningApplication(processIdentifier: pid), onMain({ running.isHidden }), needsShownApp(tool, app: app) else { return }
     if StartedHidden.has(pid) {
-      Self.show(running)
-      waitUntilShown()
+      showToStay(running)
     } else {
       isForAction.withLock { $0 = true }
       show(running)
     }
+  }
+
+  private func showToStay(_ running: NSRunningApplication) {
+    Self.show(running)
+    waitUntilShown()
+  }
+
+  // No window of a hidden app becomes the key one. Whether the app shows now; one the user hid stays as it is.
+  static func showForKeyWindow(_ app: AppIdentity) -> Bool {
+    guard let running = NSRunningApplication(processIdentifier: app.pid), onMain({ running.isHidden }) else { return true }
+    guard StartedHidden.has(app.pid) else { return false }
+    ShownForRequest(app).showToStay(running)
+    return true
   }
 
   // Asked before each action too, since the screen can lock while a plan runs.

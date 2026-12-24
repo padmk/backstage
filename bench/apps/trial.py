@@ -704,6 +704,8 @@ TRIALS = [
     ("scroll", ("scroll", {"name": "Row 3", "direction": "down"}), said("scrolled"), WEB),
     ("scroll", ("scroll", {"name": "Row 40", "direction": "up"}), said("scrolled"), {"qt"}),
     ("menu command", ("press", {"menu": "Trial > Run Command"}), said("menu"), {"native", "electron", "webkit", "qt"}),
+    ("menu command of the document", ("press", {"menu": "Trial > Keep Document"}), said("kept"), {"native"}),
+    ("menu command of the document by its shortcut", ("press_key", {"key": "cmd+k"}), said("kept"), {"native"}),
     ("picture", ("screenshot", {"text": True}), says("Press Me"), ALL),
     ("picture of what has just changed", drawn_since, None, ALL),
     ("picture of a hidden window", drawn_hidden, None, {"native", "qt"}),

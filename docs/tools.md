@@ -117,7 +117,7 @@ Calls from one agent or terminal, also from scripts it runs, share a session for
 
 A menu that opens while the user types in another app catches the keys. So background actions never open one:
 
-- Commands in the menu bar run by `menu` or `shortcut` without showing the menu. Commands on the current document (Save, Duplicate) can be disabled while the app is in the background, because it has no key window.
+- Commands in the menu bar run by `menu` or `shortcut` without showing the menu. Commands on the current document (Save, Duplicate) work in the background too.
 - The notice that an app crashed is the one system dialog an agent can put away: `press` with `app: "UserNotificationCenter"` and the name of its Ignore button. Everything else macOS asks is the user's to answer.
 - `ShowMenu` is left out of reads and refused. Pop-up buttons, menu buttons, combo boxes, menu titles, right-clicks and Control-clicks are refused in the background with `menu_requires_user`, and so are Return and Space while one of them has the focus.
 - For a pop-up button, `set_value` with the item's exact title works in the background when the app exposes the menu. When it does not, `menu_requires_user` means nothing was sent: with the user's consent, or while `screen_free`, `foreground: true` opens it, selects the item and closes it.

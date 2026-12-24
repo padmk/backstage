@@ -94,7 +94,7 @@ private func menuLines(app: AppIdentity, fits: (String) -> Bool, everything: Boo
     guard everything else { return [] }
     return [read.truncated ? "The menus could not be read in full, and nothing in the part read fits." : "No menu command fits."]
   }
-  var lines = ["Menus, for press with menu \"File > \u{2026}\" (off: disabled now; commands on the current document often are while the app is in the background):"]
+  var lines = ["Menus, for press with menu \"File > \u{2026}\" (off: disabled now; those of the current document, such as Save, come on when pressed):"]
   lines += runs(of: items[...], at: 0).map { "  \($0.title): \(menuText($0.items, at: 1))" }
   if read.truncated || commands.count > maxCardCommands { lines.append("  There are more; narrow them with query.") }
   return lines
