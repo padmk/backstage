@@ -161,11 +161,15 @@ struct WindowOrder: Equatable {
   func others(than pid: pid_t) -> [CGWindowID] { windows.filter { $0.pid != pid }.map(\.number) }
 
   // This order with the other apps' windows as the user has them `now`, and each of the app's own still in front of the
-  // window it was in front of.
+  // window it was in front of, apart from those the user brought up, which do not take it along.
   func adopting(_ now: WindowOrder, apartFrom pid: pid_t) -> WindowOrder {
     var result = now.windows.filter { $0.pid != pid }
+    let users = result, place = Dictionary(windows.enumerated().map { ($1.number, $0) }) { first, _ in first }
+    let broughtUp = Set(users.enumerated().filter { offset, window in
+      place[window.number].map { was in users[offset...].contains { place[$0.number].map { $0 < was } == true } } == true
+    }.map(\.element.number))
     for (offset, window) in windows.enumerated().reversed() where window.pid == pid {
-      let behind = windows[(offset + 1)...].first { next in result.contains { $0.number == next.number } }
+      let behind = windows[(offset + 1)...].first { next in !broughtUp.contains(next.number) && result.contains { $0.number == next.number } }
       result.insert(window, at: behind.flatMap { next in result.firstIndex { $0.number == next.number } } ?? result.count)
     }
     return WindowOrder(windows: result)

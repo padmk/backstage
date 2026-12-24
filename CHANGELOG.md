@@ -44,6 +44,7 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 
 **Fixed**
 
+- When you brought up a window while an agent worked, and the agent's app lay in front of that one, the app could then stay over your other windows for as long as the agent used it.
 - Backstage checks which process really draws a part of a window, so a sign-in or permission view of macOS inside an app is recognized also where Accessibility tells it as the app's own.
 - The arrow keys could open the list of a pop-up button over your work, as space no longer could.
 - An app you brought forward with a link or notice in another app while an agent worked in it was sent back behind.

@@ -118,8 +118,18 @@ import Testing
     let before = order((1, 1, left), (2, 2, left), (9, 9, left), (3, 3, left))
     // They went to 3 and opened 4.
     let now = order((9, 9, left), (4, 4, left), (3, 3, left), (1, 1, left), (2, 2, left))
-    #expect(numbers(before.adopting(now, apartFrom: agentsApp)) == [4, 9, 3, 1, 2])
+    #expect(numbers(before.adopting(now, apartFrom: agentsApp)) == [4, 3, 1, 2, 9])
     #expect(numbers(before.adding(now, apartFrom: agentsApp)) == [1, 2, 9, 4, 3])
+  }
+
+  // On another display they brought up a window the app's was in front of, and then the app came over the others.
+  @Test func aWindowTheUserBringsUpDoesNotTakeTheAppsAlong() {
+    let before = order((1, 1, left), (2, 2, left), (9, 9, left), (3, 3, right), (4, 4, left))
+    let kept = before.adopting(order((3, 3, right), (1, 1, left), (2, 2, left), (9, 9, left), (4, 4, left)), apartFrom: agentsApp)
+    #expect(numbers(kept) == [3, 1, 2, 9, 4])
+    #expect(raised(kept, order((3, 3, right), (9, 9, left), (1, 1, left), (2, 2, left), (4, 4, left))) == [1])
+    // They left the app itself for the last one.
+    #expect(numbers(order((9, 9, left), (1, 1, left), (3, 3, left)).adopting(order((3, 3, left), (1, 1, left)), apartFrom: agentsApp)) == [3, 9, 1])
   }
 
   @Test func theFocusGoesBackAtOnceToTheAppTheUserWasInLast() {
