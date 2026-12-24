@@ -124,8 +124,31 @@ func describeValue(_ value: AnyObject?) -> String? {
   switch value {
   case let text as String: return text.isEmpty ? nil : clamped(text)
   case let number as NSNumber: return number.stringValue
+  case let date as Date: return localTime(date, "yyyy-MM-dd HH:mm:ss")
   default: return nil
   }
+}
+
+// A date picker's value, in this Mac's time zone, as set_value takes it back.
+private func localTime(_ date: Date, _ format: String) -> String { dateFormatter(format).string(from: date) }
+
+private func dateFormatter(_ format: String) -> DateFormatter {
+  let formatter = DateFormatter()
+  formatter.locale = Locale(identifier: "en_US_POSIX")
+  formatter.dateFormat = format
+  return formatter
+}
+
+// A date with a time, or one of them alone, which leaves the other as it is in `current`. Nil for any other text.
+func date(from text: String, keeping current: Date) -> Date? {
+  let text = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "T", with: " ")
+  let day = localTime(current, "yyyy-MM-dd"), time = localTime(current, "HH:mm:ss")
+  for whole in [text, "\(text) \(time)", "\(day) \(text)"] {
+    for format in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm"] {
+      if let date = dateFormatter(format).date(from: whole) { return date }
+    }
+  }
+  return nil
 }
 
 func axFailure(_ result: AXError, _ doing: String) -> HelperError {
@@ -354,8 +377,7 @@ struct ElementAttributes {
 // macOS puts views of other processes into an app's window, such as an open panel or a sign-in. One of a process that is
 // never operated stays the user's there too.
 func requireNoSecretOwner(_ element: AXUIElement, in host: pid_t) throws {
-  var owner = pid_t(0)
-  guard AXUIElementGetPid(element, &owner) == .success, owner != host, let path = executablePath(of: owner), let bundle = bundleAround(path),
+  guard let owner = drawingProcess(of: element), owner != host, let path = executablePath(of: owner), let bundle = bundleAround(path),
         isNeverAvailable(bundle) else { return }
   throw HelperError(code: "not_allowed", message: "This part of the window belongs to macOS (\(bundle)), which asks for a sign-in, a payment or a permission here. Leave it to the user.")
 }

@@ -241,6 +241,7 @@ func isWindowPoint(_ point: CGPoint, target: PointerTarget, pid: pid_t, screens:
 // `aim` is what the click is for; what lies at the point is looked at again right before the press, since a page can
 // change while the click is prepared, or as the pointer comes over it.
 func postCheckedClick(at point: CGPoint, app: AppIdentity, target: PointerTarget, count: Int, style: ClickStyle = ClickStyle(), for aim: Aim? = nil) throws {
+  try requireNoPanel(at: point, in: app)
   try requireNoMenuOpener(at: point, app: app, target: target)
   guard style.uncounted, try usesCustomWindowRuntime(app) else {
     return try withPagePointer(at: [point], app: app, target: target) {
@@ -263,6 +264,7 @@ func postCheckedClick(at point: CGPoint, app: AppIdentity, target: PointerTarget
 }
 
 func postCheckedDrag(from start: CGPoint, to end: CGPoint, app: AppIdentity, target: PointerTarget, for aims: [Aim] = []) throws {
+  try requireNoPanel(at: start, in: app)
   try requireNoMenuOpener(at: start, app: app, target: target)
   try requireNoMenuOpener(at: end, app: app, target: target)
   try withPagePointer(at: [start, end], app: app, target: target) {

@@ -456,6 +456,16 @@ def picture_with_a_sheet(app, call, _):
     return {"status": not good, "out": f"moved by {shift}: {seen['out'][:500]}", "error": opened["error"] + seen["error"] + closed["error"]}
 
 
+def panel_point(app, call, _):
+    """A click at a point of a panel macOS draws would raise the app, so it is refused, and the panel stays."""
+    window = {"window": "Trial AppKit"}
+    opened = call("press", {"name": "Save Trial…", **window})
+    clicked = call("click_at", {"name": "Cancel"})
+    closed = call("press", {"name": "Cancel"})
+    good = not (opened["status"] or closed["status"]) and "needs_foreground" in clicked["error"]
+    return {"status": not good, "out": clicked["out"], "error": opened["error"] + clicked["error"] + closed["error"]}
+
+
 def interrupted(app, call, _):
     """A plan whose agent goes away in the middle: what was to come after must not happen, and the app is free at once."""
     steps = plan(("set_value", {"name": "Plain", "value": "before"}), ("wait_for", {"text": "never there", "timeout": 4, "optional": True}), ("set_value", {"name": "Plain", "value": "after"}))
@@ -705,6 +715,7 @@ TRIALS = [
     ("a second click on what the first has changed", ("click_at", {"name": "Go On", "count": 2}), stopped_after_one, WEB),
     ("a second click on what the first has changed", ("click_at", {"name": "Go On", "count": 2, "window": "Trial AppKit"}), stopped_after_one, {"native"}),
     ("drawn control, native", ("press", {"name": "Drawing", "window": "Trial AppKit"}), said("canvas"), {"native"}),
+    ("date", ("set_value", {"name": "Day", "value": "2026-02-01 09:15", "window": "Trial AppKit"}), says("2026-02-01 09:15"), {"native"}),
     ("table row", ("press", {"name": "File 5", "window": "Trial AppKit"}), said("file", "5"), {"native"}),
     ("popover", plan(("press", {"name": "Show Popover", "window": "Trial AppKit"}), ("press", {"name": "Inside Popover"})), said("popover"), {"native"}),
     ("menu bar item, read", ("get_window_state", {"menu_extras": True}), says("Status Command"), {"native"}),
@@ -721,6 +732,10 @@ TRIALS = [
     ("wait for what an older window says anew", plan(("press", {"name": "Tell Later", "window": "Trial AppKit"}), ("wait_for", {"text": "Told At Last", "timeout": 15})),
      lambda app, reply: '"completed":2' in reply["out"] and '"window":"Trial AppKit"' in reply["out"] and 3 <= reply["seconds"] < 9, {"native"}),
     ("save panel", plan(("press", {"name": "Save Trial…", "window": "Trial AppKit"}), ("press", {"name": "Save", "timeout": 8})), lambda app, reply: reply["status"] == 0 and app.events("saved")[-1:] != [] and app.events("saved")[-1].endswith("/trial"), {"native"}),
+    ("save panel, a name typed and Return", plan(("press", {"name": "Save Trial…", "window": "Trial AppKit"}), ("type_text", {"text": "typed name"}), ("press_key", {"key": "return"})),
+     lambda app, reply: reply["status"] == 0 and app.events("saved")[-1:] != [] and app.events("saved")[-1].endswith("/typed name"), {"native"}),
+    ("save panel, Escape", plan(("press", {"name": "Save Trial…", "window": "Trial AppKit"}), ("press_key", {"key": "escape"})), said("saved", "cancelled"), {"native"}),
+    ("save panel, a click at a point is refused", panel_point, None, {"native"}),
     ("picture of a window with a sheet", picture_with_a_sheet, None, {"native"}),
     ("open panel", plan(("press", {"name": "Open Trial…", "window": "Trial AppKit"}), ("press", {"name": "Cancel", "timeout": 8})), said("opened", "cancelled"), {"native"}),
     ("hidden app", hidden, None, ALL),
@@ -746,7 +761,7 @@ QUICK = {
              "address of a link", "what is selected is told", "read a text", "select in", "secret ", "another secret", "a secret", "two fields", "two selections", "a key after", "a text ",
              "window on another Space", "hidden app", "put away in the Dock"),
     "controls": ("show behind", "custom control", "checkbox", "radio button", "pop-up", "slider", "control that",
-                 "same name", "dialog", "tab", "list row", "row out", "scroll", "table row", "popover", "drawn control"),
+                 "same name", "dialog", "tab", "list row", "row out", "scroll", "table row", "popover", "drawn control", "date"),
     "pointer": ("show behind", "list row", "row out", "scroll", "drawn control", "drag", "click", "what takes", "a second click", "window on another Space"),
     "pictures": ("picture", "show behind", "window on another Space", "type at the end", "replace part", "read a text in the picture", "drawn control"),
     "menus": ("menu ", "pop-up", "save panel", "open panel"),

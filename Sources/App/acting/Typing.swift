@@ -27,6 +27,7 @@ func typeText(app: AppIdentity, params: JSON, session: AgentSession, elements: A
     if params["window"] != nil { try requireFocus(in: selectWindow(applicationElement(app), params: params), app: app) }
     try prepareInput(app: app, window: nil)
     try postCheckedText(text, app: app, check: secretCheck(for: focusedElement(of: app), app: app))
+    waitForPanel(of: app, toShow: text)
     return ["delivery": "key_events", "verified": false]
   }
   let element = try elements.element(params)

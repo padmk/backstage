@@ -25,7 +25,7 @@ private let windowOfElement = lookUp("_AXUIElementGetWindow", as: WindowOfElemen
 func privateCallAvailability() -> JSON {
   ["post_to_pid": postToPid != nil, "set_window_location": setEventWindowLocation != nil, "window_of_element": windowOfElement != nil,
    "post_event_record": postEventRecord != nil, "windows_on_other_spaces": OtherSpaces.areReachable, "capture_locked_window": lockedCaptureAvailable,
-   "attached_windows": attachedWindowsAreKnown, "attention": Attention.isReachable]
+   "attached_windows": attachedWindowsAreKnown, "attention": Attention.isReachable, "file_panels": filePanelsAreReachable]
 }
 
 let pointerEventGap = 0.03

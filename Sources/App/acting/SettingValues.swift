@@ -40,7 +40,12 @@ func setValue(app: AppIdentity, params: JSON, session: AgentSession, elements: A
   let value: CFTypeRef
   let parsed = Double(text).flatMap { $0.isFinite ? $0 : nil }
   // Qt tells the number of a slider as a text, and takes any other text for 0.
-  if before is NSNumber || [kAXSliderRole, kAXIncrementorRole].contains(stringAttribute(element, kAXRoleAttribute)) {
+  if let current = before as? Date {
+    guard let date = date(from: text, keeping: current) else {
+      throw HelperError(code: "invalid_request", message: "This element takes a date and time such as 2026-01-31 14:30, or one of the two, not \(text).")
+    }
+    value = date as NSDate
+  } else if before is NSNumber || [kAXSliderRole, kAXIncrementorRole].contains(stringAttribute(element, kAXRoleAttribute)) {
     guard let parsed else { throw HelperError(code: "invalid_request", message: "This element takes a number, not \(text).") }
     // WebKit tells the number of a slider as one and takes it only as a text (macOS 27.3.1).
     value = before is NSNumber && engine != .webKit ? NSNumber(value: parsed) : text as NSString

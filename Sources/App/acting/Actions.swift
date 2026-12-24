@@ -414,6 +414,7 @@ private func pageStep(area: AXUIElement, bar: AXUIElement, vertical: Bool) -> Do
 func prepareInput(app: AppIdentity, window: AXUIElement?, points: [CGPoint] = []) throws {
   if !points.isEmpty { try requireShown(app) }
   guard onMain({ NSRunningApplication(processIdentifier: app.pid)?.isActive }) == false else { return }
+  if window == nil, try giveKeysToPanel(of: app) { return }
   let application = AXUIElementCreateApplication(app.pid)
   guard isChromiumApp(path: app.path) else { return try makeMainForPage(application, window: window, app: app) }
   let target = window ?? elementAttribute(application, kAXMainWindowAttribute) ?? windows(of: application).first

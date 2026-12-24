@@ -61,7 +61,7 @@ Arguments are optional unless marked required. Each tool tells clients whether i
 | Tool | Arguments | What it does |
 |---|---|---|
 | `press` | `app` and one of a target, `menu` or `shortcut` (required), `action`, `window`, `timeout` | Presses a control, selects a list row, or runs a menu command by path (`File > Export…`, or the last title alone when unique) or shortcut, all in the background. `action` runs another action the element lists |
-| `set_value` | `app`, `value` and a target (required), `window`, `timeout`, `foreground` | Replaces a field's value (also formatted text, with several lines; in Chromium and Electron neither that nor an empty text area takes any in the Dock or a hidden app), moves a slider, or chooses a pop-up button's item by its exact title. `foreground: true` may open a pop-up in front of the user when it cannot be set otherwise |
+| `set_value` | `app`, `value` and a target (required), `window`, `timeout`, `foreground` | Replaces a field's value (also formatted text, with several lines; in Chromium and Electron neither that nor an empty text area takes any in the Dock or a hidden app), moves a slider, sets a date picker (`2026-01-31 14:30`, or the date or the time alone; it is shown the same way), or chooses a pop-up button's item by its exact title. `foreground: true` may open a pop-up in front of the user when it cannot be set otherwise |
 | `type_text` | `app`, `text` (both required, up to 100,000 characters), a target, `window`, `timeout` | Inserts text at a field's cursor or over what is selected in it, or without a target sends it as keys to the app's focused element. Line breaks and tabs need a target that takes text directly. In formatted text of Chromium and Electron several lines go only into an empty field; where there is text, give one at a time or `set_value` with all of it. A block of a larger document, as in Notion, is refused: click it and use `type_text` without a target. `verified` is true only once the field shows the whole text; one that took a part of it says so in `note`, which also stops a plan |
 | `select_text` | `app`, `text` and a target (required), `prefix`, `suffix`, `place` (`select`, `before`, `after`) | Selects text by what it says, or puts the cursor before or after it, so `type_text` replaces or inserts exactly there. Not in formatted text of a page. The field gets the focus at once, so a key sent next goes to it; a `note` says when it did not take it. `type_text` with the field's name types nothing when the selection is another one by then, or another agent has worked in the app since |
 | `press_key` | `app`, `key` (both required) | Sends a key or combination. In the background, a menu command's shortcut runs that command, and Return in a one-line field just written into confirms it. See [Keys and shortcuts](#keys-and-shortcuts) |
@@ -134,6 +134,8 @@ For a recognized JUCE view in that case, Backstage checks which window would rec
 
 `press_key`'s `key` and `press`'s `shortcut` name modifiers as `cmd` (also `command` or `super`), `alt` (`option`), `ctrl` (`control`) and `shift`, joined with `+`. A trailing `+` is the plus key (`cmd++`). Key names ignore case and underscores (`page_up` is `pageup`), and `enter`, `esc` and `backspace` name return, escape and delete. `click_at` takes the four modifiers `cmd`, `shift`, `alt` and `ctrl`.
 
+In a panel for opening or saving files, `type_text` without a target writes the name, `return` and `escape` confirm and cancel, and `cmd+shift+g` takes the path of a folder. `click_at` is refused there; press controls and rows by name.
+
 ## Action replies
 
 ```json
@@ -173,7 +175,7 @@ A failed call returns an MCP tool error whose text starts with the code, followe
 | `value_differs` | In a plan: the element shows another value than the step gave it, so the steps after it did not run | Set a value the app takes, or go on if this one is right |
 | `user_active` | The user is working in that app, also after a wait, or came back after `list_apps` said `screen_free` | Do something else first, or ask |
 | `menu_requires_user` | A menu would open over the user's work; nothing was sent | [Run the command or set the value directly](#menus-and-the-users-typing) |
-| `needs_foreground` | The change puts a window in front | Pass `foreground: true` with the user's consent |
+| `needs_foreground` | The change puts a window in front, or a click is in a panel for opening or saving files | Pass `foreground: true` with the user's consent |
 | `screen_locked` | The screen is locked, and this request needs elements, or the user turned off work in windows then | Act by name or point, with keys, menu commands or operations, as the message says; see [locked-screen.md](locked-screen.md) |
 | `window_not_found`, `out_of_window`, `point_covered` | No such window, a point outside it, or a point that is covered or in a hidden app | Read again and pick another target; show a hidden app with `set_window` |
 | `stale_window` | A window id from `list_windows` now belongs to another app | List the windows again |

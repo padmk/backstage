@@ -115,7 +115,7 @@ func postKey(_ combination: KeyCombination, app: AppIdentity) throws {
   guard let code = keyCode(named: combination.key) else {
     throw HelperError(code: "invalid_key", message: "Unknown key \(combination.key).")
   }
-  let input = ProcessInput(app)
+  let input = try ProcessInput(keyReceiver(in: app))
   let start = try beginEffect()
   for down in [true, false] {
     guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
@@ -128,7 +128,7 @@ func postKey(_ combination: KeyCombination, app: AppIdentity) throws {
 
 // `check` runs before each character, for what must stay true while a long text is typed.
 func postText(_ text: String, app: AppIdentity, check: () throws -> Void = {}) throws {
-  let input = ProcessInput(app)
+  let input = try ProcessInput(keyReceiver(in: app))
   for (sent, character) in text.enumerated() {
     do {
       try check()

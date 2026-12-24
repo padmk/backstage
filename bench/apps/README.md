@@ -40,7 +40,7 @@ Measured on 24 December 2026, Mac mini M4 Pro, macOS 27.3.1:
 
 | App | Passed | Seen with a large window in front |
 |---|---|---|
-| Native | 57 of 57 | The first password field, about 40 ms, the AutoFill panel of macOS (104x59) up to three times later, and the panel for opening files (880x448), 30 to 40 ms |
+| Native | 61 of 61 | The first password field, about 40 ms, the AutoFill panel of macOS (104x59) up to three times later, and the panel for opening files (880x448), 30 to 40 ms |
 | WebKit | 68 of 68 | Nothing |
 | Qt (PySide6) | 40 of 40 | It took the front and covered windows for about 40 ms as it started |
 | Electron 44 | 74 of 74 | Nothing; in other runs it took the front for about 20 ms as it started |

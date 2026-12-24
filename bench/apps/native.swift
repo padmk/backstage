@@ -128,6 +128,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     combo.setAccessibilityLabel("Number")
     let date = NSDatePicker()
     date.dateValue = Date(timeIntervalSince1970: 0)
+    date.setAccessibilityLabel("Day")
     let views = NSStackView(views: [
       button("Tell Later", #selector(tellLater)), told, button("Show Popover", #selector(showPopover)), button("Open Trial…", #selector(open)), button("Save Trial…", #selector(save)), button("Go On", #selector(goOn)),
       combo, date, NSSearchField(), scroll, canvas,

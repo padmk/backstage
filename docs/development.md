@@ -116,6 +116,7 @@ The tag starts `.github/workflows/release.yml`. It builds the app and runs the t
 | `Actions.swift`, `Pressing.swift`, `VisibleClick.swift` | Presses, keys, scrolls, clicks and drags; clicks in JUCE windows, which take them only on top |
 | `SettingValues.swift`, `PopUpValue.swift`, `Typing.swift`, `TextSelection.swift` | Setting a value and watching what the app makes of it; choosing a title in a pop-up button; putting text at the cursor and checking what arrived; reading and selecting text by what it says |
 | `Input.swift`, `BackgroundEvents.swift` | Key and pointer events, and their background delivery through private calls |
+| `FilePanels.swift` | Keys for the panels in which files are opened and saved, which another process draws |
 | `MenuCommands.swift`, `MenuOpeners.swift` | Menu commands with their shortcuts; the actions refused because they would open a menu over the user's work |
 | `AudioRecording.swift` | `record_audio`: a muted Core Audio tap of an app and its helper processes |
 | `Sources/App/engines/` | What Chromium, WebKit, Qt and others do their own way |

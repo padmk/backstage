@@ -126,7 +126,7 @@ let tools: [ToolDefinition] = [
     required: ["app"], annotations: changes),
   ToolDefinition(
     name: "set_value",
-    description: "Replace a field's value, move a slider, or choose a pop-up button's item by its title.",
+    description: "Replace a field's value, move a slider, set a date (2026-01-31 14:30), or choose a pop-up button's item by its title.",
     properties: [("app", app)] + target() + [
       ("value", ["type": "string"]), ("window", window), timeout,
       ("foreground", ["type": "boolean", "description": "Open a pop-up in front of the user when it cannot be set otherwise"]),

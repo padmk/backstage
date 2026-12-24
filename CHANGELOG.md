@@ -13,6 +13,8 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 - Pages of WebKit, as in Safari, Mail and many small apps: typing keeps formatted text as it is, and fields, sliders, lists of options, clicks and drags work while the app stays in the background.
 - A text of several lines goes into an empty chat or editor in Chrome and Electron or replaces what is there, and a long one goes in at once instead of letter by letter. A line break there never sends the message.
 - `get_window_state` and `screenshot` start an app that is not running, in the background, instead of failing.
+- Keys and typing in the panels for opening and saving files, while the app stays in the background: a name and Return, Escape, Cmd-Shift-G with a folder's path.
+- Date pickers: their date is told, and `set_value` sets it.
 - `get_window_state` says what text is selected, and `read_text` gives a link's address.
 - A command of an app's own item in the menu bar runs by its name.
 - Sheets of SwiftUI and Catalyst apps that Backstage started hidden, such as the welcome at the first start.
@@ -20,6 +22,7 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 
 **Changed**
 
+- A coordinate click in a panel for opening or saving files is refused with what to do instead. It did nothing before.
 - A coordinate click in a JUCE window that is covered is refused instead of moving the window for a moment.
 
 **Better**
@@ -36,6 +39,7 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 
 **Fixed**
 
+- Backstage checks which process really draws a part of a window, so a sign-in or permission view of macOS inside an app is recognized also where Accessibility tells it as the app's own.
 - The arrow keys could open the list of a pop-up button over your work, as space no longer could.
 - An app you brought forward with a link or notice in another app while an agent worked in it was sent back behind.
 - Return after writing into a field could confirm that field although another one had the focus since. It is refused once then.
