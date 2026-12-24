@@ -25,7 +25,7 @@ struct SystemDialog {
     if !buttons.isEmpty { entry["buttons"] = buttons }
     let name = ignore.flatMap { stringAttribute($0, kAXTitleAttribute) }
     entry["note"] = name.map { "An app crashed. To put this notice away: press with app \"\(noticeHost)\" and name \"\($0)\"." }
-      ?? "macOS asks the user something here, which only they answer. Tell them if it holds up the task."
+      ?? "macOS asks the user something here, which only they answer. Tell them at once: it stays over their windows until they do."
     return entry
   }
 }
@@ -49,6 +49,39 @@ func systemDialogs() -> [SystemDialog] {
     }
     return dialogs.isEmpty ? [SystemDialog(host: host, texts: [], buttons: [], ignore: nil)] : dialogs
   }
+}
+
+// Requests of the command itself, which no agent reads.
+private let untoldMethods: Set<String> = ["hello", "status", "request_permissions", "quit", "prepare_uninstall"]
+
+// A dialog stays over the user's windows until somebody hears of it, so an agent is told with its next reply, whatever it
+// asked for and whether that worked. Once for each, and again for one that comes back.
+func tellingSystemDialogs(in reply: JSON, to method: String, session: AgentSession) -> JSON {
+  guard !untoldMethods.contains(method) else { return reply }
+  let shown = systemDialogs().map(\.json)
+  let news = session.lock.withLock { () -> [JSON] in
+    defer { session.toldDialogs = Set(shown.map(dialogKey)) }
+    return shown.filter { !session.toldDialogs.contains(dialogKey($0)) }
+  }
+  return news.isEmpty ? reply : adding(news, to: reply)
+}
+
+private func dialogKey(_ dialog: JSON) -> String { ([dialog["shown_by"] as? String ?? ""] + (dialog["text"] as? [String] ?? [])).joined(separator: "\n") }
+
+func adding(_ dialogs: [JSON], to reply: JSON) -> JSON {
+  let line = dialogs.map { dialog in
+    let text = (dialog["text"] as? [String] ?? []).joined(separator: " "), buttons = (dialog["buttons"] as? [String] ?? []).joined(separator: ", ")
+    return "[Shown by macOS over everything (\(dialog["shown_by"] ?? "")): \(text.isEmpty ? "no text to read" : "\"\(text)\"")\(buttons.isEmpty ? "" : " Buttons: \(buttons).") \(dialog["note"] ?? "")]"
+  }.joined(separator: "\n")
+  if var error = reply["error"] as? JSON {
+    error["message"] = "\(error["message"] ?? "")\n\(line)"
+    return reply.merging(["error": error]) { $1 }
+  }
+  if let text = reply["result"] as? String { return reply.merging(["result": "\(text)\n\(line)"]) { $1 } }
+  // list_apps and list_windows tell all of them anyway.
+  guard var result = reply["result"] as? JSON, result["system_dialogs"] == nil else { return reply }
+  if let tree = result["tree"] as? String { result["tree"] = "\(tree)\n\(line)" } else { result["system_dialogs"] = dialogs }
+  return reply.merging(["result": result]) { $1 }
 }
 
 // Whether macOS asks the user before it opens something, which holds up the app until they answer.

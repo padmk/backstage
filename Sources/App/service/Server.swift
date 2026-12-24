@@ -453,9 +453,10 @@ private func perform(_ request: JSON, generation: Int, connection: Connection) {
     }
   }
   guard admitted else { return write(reply, to: connection) }
+  let told = tellingSystemDialogs(in: reply, to: request["method"] as? String ?? "", session: connection.session)
   RequestActivity.replying()
   defer { RequestActivity.replied() }
-  write(reply, to: connection)
+  write(told, to: connection)
 }
 
 private func serve(_ descriptor: Int32) {

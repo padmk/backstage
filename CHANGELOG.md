@@ -19,7 +19,7 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 - `get_window_state` says what text is selected, and `read_text` gives a link's address.
 - A command of an app's own item in the menu bar runs by its name.
 - Sheets of SwiftUI and Catalyst apps that Backstage started hidden, such as the welcome at the first start.
-- A dialog macOS shows over everything is told as `system_dialogs`, and the notice that an app crashed can be put away.
+- A dialog macOS shows over everything, such as a permission prompt, is told with the next reply to any call, also one that fails (`system_dialogs`), and the notice that an app crashed can be put away.
 
 **Changed**
 

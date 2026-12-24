@@ -46,6 +46,17 @@ import Testing
     helperError("app_not_found") { try find("Agent") }
   }
 
+  // It is the user who waits in front of it, so no kind of reply leaves it out.
+  @Test func aSystemDialogIsToldInEveryKindOfReply() throws {
+    let dialog: JSON = ["shown_by": "UserNotificationCenter", "text": ["Terminal wants access."], "buttons": ["Don’t Allow", "Allow"], "note": "Tell them."]
+    let line = "[Shown by macOS over everything (UserNotificationCenter): \"Terminal wants access.\" Buttons: Don’t Allow, Allow. Tell them.]"
+    let failed = try #require(adding([dialog], to: ["id": 1, "error": ["code": "timeout", "message": "Too late."]])["error"] as? JSON)
+    #expect(failed["code"] as? String == "timeout" && failed["message"] as? String == "Too late.\n" + line)
+    #expect((adding([dialog], to: ["result": ["tree": "1 Window"]])["result"] as? JSON)?["tree"] as? String == "1 Window\n" + line)
+    #expect(adding([dialog], to: ["result": "Text"])["result"] as? String == "Text\n" + line)
+    #expect(((adding([dialog], to: ["result": ["verified": true]])["result"] as? JSON)?["system_dialogs"] as? [JSON])?.count == 1)
+  }
+
   // A later step would build on what is wrong, but not every operation can read its result back.
   @Test func aPlanStopsWhereAnOperationReadBackSomethingElse() {
     func code(_ tool: String, _ outcome: JSON) -> String? { planFailure(of: tool, outcome: outcome)?["code"] as? String }
