@@ -92,7 +92,7 @@ func typeText(app: AppIdentity, params: JSON, session: AgentSession, elements: A
         case .reached:
           return ["delivery": "value_appended_at_end", "verified": true]
         case .changed:
-          return ["delivery": "value_appended_at_end", "verified": false]
+          return ["delivery": "value_appended_at_end", "verified": false, "note": "The field changed but does not show the whole text as typed. Read it before going on."]
         case .unreadable:
           return unreadableReply("value_appended_at_end")
         case .unchanged:
@@ -178,13 +178,28 @@ func showsTyped(_ text: String, in now: String, from before: String, at place: C
   return isShown { withText(linesOf($0)).joined(separator: "\n") } || wraps && isShown(letters)
 }
 
-// Whether the field shows the text once more, wherever that is, and still all that was there. Breaks and spaces do not count.
+// The letters of a text, each with whether a space or break stands before it, and whether one ends it.
+private func spaced(_ text: String) -> (letters: [Character], gaps: [Bool]) {
+  var letters: [Character] = [], gaps = [false]
+  for character in plainQuotes(text) {
+    if character.isWhitespace { gaps[letters.count] = true } else { letters.append(character); gaps.append(false) }
+  }
+  return (letters, gaps)
+}
+
+// Whether the field shows the text once more, wherever that is, and still all that was there. How many breaks and spaces stand
+// between two words does not count, but one that was typed may not be missing.
 func showsAdded(_ text: String, in now: String, from before: String) -> Bool {
-  let typed = Array(letters(text)), shown = Array(letters(now)), old = Array(letters(before))
+  let (typed, gaps) = spaced(text), (shown, shownGaps) = spaced(now), old = spaced(before).letters
   guard !typed.isEmpty, shown.count == old.count + typed.count else { return false }
   let start = zip(shown, old).prefix { $0 == $1 }.count, end = zip(shown.reversed(), old.reversed()).prefix { $0 == $1 }.count
   guard old.count - end <= start else { return false }
-  return (old.count - end...start).contains { shown[$0..<$0 + typed.count].elementsEqual(typed) }
+  // An editor may leave out a space at the very start or end of the field.
+  return (old.count - end...start).contains { place in
+    shown[place..<place + typed.count].elementsEqual(typed) && gaps.indices.allSatisfy { index in
+      !gaps[index] || shownGaps[place + index] || place + index == 0 || place + index == shown.count
+    }
+  }
 }
 
 // A field that could be read before may have been made anew after a part of the text.

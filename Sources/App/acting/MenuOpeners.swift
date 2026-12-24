@@ -253,12 +253,11 @@ func postCheckedClick(at point: CGPoint, app: AppIdentity, target: PointerTarget
   }
   // The window must stay uncovered while it is clicked.
   try UsersView.whileForward(app.pid) {
-    try withVisibleClick(app: app, window: window, number: number, original: original, point: point) { box, location in
-      let current = PointerTarget(window: number, origin: box.origin)
-      try requireNoMenuOpener(at: location, app: app, target: current)
-      try requireClickWindow(app: app, window: window, number: number, box: box)
-      guard clickIsExposed(location, number: number) else { throw coveredClick }
-      try postClick(at: location, target: current, app: app, count: count, style: style)
+    try withVisibleClick(app: app, window: window, number: number, box: original, point: point) {
+      try requireNoMenuOpener(at: point, app: app, target: target)
+      try requireClickWindow(app: app, window: window, number: number, box: original)
+      guard clickIsExposed(point, number: number) else { throw coveredClick }
+      try postClick(at: point, target: target, app: app, count: count, style: style)
     }
   }
 }
@@ -273,13 +272,20 @@ func postCheckedDrag(from start: CGPoint, to end: CGPoint, app: AppIdentity, tar
   }
 }
 
+private let activatingKeys: Set<String> = ["return", "space"]
+
+// Up and down open the list of a focused pop-up button, as space does.
+private func opensLists(_ combination: KeyCombination) -> Bool { ["up", "down"].contains(combination.key) && combination.modifiers.isSubset(of: [.alt]) }
+
+private func mayOpenMenu(_ combination: KeyCombination) -> Bool { combination.modifiers.isEmpty && activatingKeys.contains(combination.key) || opensLists(combination) }
+
 // Control-return opens a context menu, and return or space activates a focused button. In a combo box, which is a text
 // field with a list, they commit and type.
 func requireNoMenuKey(_ combination: KeyCombination, app: AppIdentity) throws {
   let application = try applicationElement(app)
   let focus = readFocus(of: application, app: app)
   if case .value(let element) = focus, let element = cfCast(element, to: AXUIElement.self, typeID: AXUIElementGetTypeID()) { try requireNoSecretOwner(element, in: app.pid) }
-  if combination.modifiers.isEmpty, ["return", "space"].contains(combination.key), interfaces(path: app.path).contains(.webKit), case .unreadable = focus {
+  if mayOpenMenu(combination), interfaces(path: app.path).contains(.webKit), case .unreadable = focus {
     throw HelperError(code: "action_failed", message: "What has the focus in this page cannot be told, and the key could open a menu there, so it was not sent. Press the control by name instead.")
   }
   let reader = MenuReader(appName: app.name) { element, name in
@@ -290,10 +296,10 @@ func requireNoMenuKey(_ combination: KeyCombination, app: AppIdentity) throws {
 
 func requireNoMenuKey(_ combination: KeyCombination, application: AXUIElement, reader: MenuReader) throws {
   if combination == KeyCombination(modifiers: [.ctrl], key: "return") { throw menuRequiresUser }
-  guard combination.modifiers.isEmpty, ["return", "space"].contains(combination.key),
+  guard mayOpenMenu(combination),
         let focus = try reader.known({ try reader.element(application, kAXFocusedUIElementAttribute) }),
         let role = try reader.known({ try reader.string(focus, kAXRoleAttribute) }), role != kAXComboBoxRole,
-        let block = try reader.activationBlock(focus, role: role) else { return }
+        let block = try reader.activationBlock(focus, role: role), !opensLists(combination) || block.code == menuRequiresUser.code else { return }
   throw block
 }
 

@@ -178,6 +178,16 @@ private func finder(_ items: [Item]) -> TargetFinder {
     #expect(all.find(TargetQuery(name: "Delete", near: "Bread"), for: .press) == .none(closest: [0]))
   }
 
+  @Test func nearTellsWordsWithOtherSignsApart() {
+    func found(_ near: String, in row: String) -> Bool {
+      let items = [Item(depth: 0, role: "AXRow", text: ""), Item(depth: 1, role: "AXStaticText", text: row), Item(depth: 1, role: "AXButton", text: "Delete")]
+      return !finder(items).find(TargetQuery(name: "Delete", near: near), for: .press).indices.isEmpty
+    }
+    #expect(found("a.b@example.com", in: "Account a.b@example.com, active"))
+    #expect(!found("a+b@example.com", in: "Account a.b@example.com, active"))
+    #expect(!found("C++", in: "Course in C"))
+  }
+
   @Test func nearReachesTheEndOfALongList() {
     let long = (0..<200).flatMap { row -> [Item] in
       let place = CGRect(x: 0, y: row * 20, width: 60, height: 20)

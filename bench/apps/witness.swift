@@ -19,7 +19,7 @@ func windows(_ options: CGWindowListOption = [.optionOnScreenOnly, .excludeDeskt
     guard (info[kCGWindowAlpha as String] as? Double ?? 1) > 0, let number = info[kCGWindowNumber as String] as? Int,
           let box = info[kCGWindowBounds as String] as? NSDictionary, let bounds = CGRect(dictionaryRepresentation: box)
     else { return nil }
-    // The Dock lays a transparent window over the whole screen while an icon bounces.
+    // Told apart by `isHopping`.
     if info[kCGWindowOwnerName as String] as? String == "Dock", bounds.size == CGDisplayBounds(CGMainDisplayID()).size { return nil }
     return Seen(number: number, pid: info[kCGWindowOwnerPID as String] as? Int ?? 0, owner: info[kCGWindowOwnerName as String] as? String ?? "?", layer: info[kCGWindowLayer as String] as? Int ?? 0, bounds: bounds)
   }
@@ -89,7 +89,16 @@ func idle() -> Double {
 }
 
 var order: [Seen] = [], shown: [Int] = [], sawInput = idle(), front = NSWorkspace.shared.frontmostApplication?.processIdentifier, pointer = CGEvent(source: nil)?.location ?? .zero
+var hopsSince: Double?, toldHops = false
 var samples = 0, changed = Date().timeIntervalSince1970, reported = 0.0
+
+// The Dock lays a transparent window over the whole screen while an icon hops.
+func isHopping() -> Bool {
+  let size = CGDisplayBounds(CGMainDisplayID()).size
+  return (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).contains { info in
+    info[kCGWindowOwnerName as String] as? String == "Dock" && (info[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }?.size == size
+  }
+}
 
 func look() {
   samples += 1
@@ -104,6 +113,10 @@ func look() {
   }
   let place = CGEvent(source: nil)?.location ?? .zero
   if place != pointer { pointer = place; say("pointer", [:]) }
+  // The Dock starts a hop at once, and one that is taken back ends within about a second.
+  let now = Date().timeIntervalSince1970
+  if !isHopping() { (hopsSince, toldHops) = (nil, false) } else if hopsSince == nil { hopsSince = now }
+  if let since = hopsSince, now - since > 1.5, !toldHops { toldHops = true; say("hops", ["owner": "Dock", "since": since]) }
   // The pointer is a window of its own at the very top.
   // A window that only moves can cover another one as well as one that comes up.
   let list = windows().filter { $0.layer < 2_000_000_000 }

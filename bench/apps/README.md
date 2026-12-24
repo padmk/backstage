@@ -1,6 +1,6 @@
 # Backstage on real apps
 
-Two programs try the installed app on apps of every kind. Both run against `/Applications/Backstage.app`, so `make install` comes first. They start apps hidden or behind the others, stop at the first real input, and remove the run’s temporary apps and logs.
+Two programs try the installed app on apps of every kind. Both run against `/Applications/Backstage.app`, so `make install` comes first. They start apps hidden or behind the others and remove the run’s temporary apps and logs.
 
 ## The trial
 
@@ -8,13 +8,13 @@ Two programs try the installed app on apps of every kind. Both run against `/App
 python3 bench/apps/trial.py native webkit electron chrome qt --runtimes <folder> --out results.json
 ```
 
-`trial.py` starts an app made for it and does about 40 to 80 things in it through Backstage: buttons, fields, passwords, sliders, lists, dialogs, tabs, drags, drawn controls, a hidden app, a window in the Dock, a window on another Space, a plan stopped in the middle, a menu bar item, save and open panels. Each app logs what happened to it, and what it logged during that trial decides, not Backstage's reply alone. A trial fails as well when anything showed on the screen: a window over another one, another app in front or a moved pointer, however briefly (`SEEN`), or when the front app or the order of your windows is another one at the end. Only full screen, which is asked for, is left out. What has to be refused must get the right error code and leave no event in the log. Whether a window shows, whether its app is hidden and whether it is alone on its Space is asked of macOS. That a window is in the Dock is Backstage's word, together with the window not showing in an app that is not hidden.
+`trial.py` starts an app made for it and does about 40 to 80 things in it through Backstage: buttons, fields, passwords, sliders, lists, dialogs, tabs, drags, drawn controls, a hidden app, a window in the Dock, a window on another Space, a plan stopped in the middle, a menu bar item, save and open panels. Each app logs what happened to it, and what it logged during that trial decides, not Backstage's reply alone. A trial fails as well when anything showed on the screen: a window over another one, another app in front, a moved pointer, however briefly, or an icon that hops in the Dock for longer than 1.5 s (`SEEN`), or when the front app or the order of your windows is another one at the end. Only full screen, which is asked for, is left out. What has to be refused must get the right error code and leave no event in the log. Whether a window shows, whether its app is hidden and whether it is alone on its Space is asked of macOS. That a window is in the Dock is Backstage's word, together with the window not showing in an app that is not hidden.
 
 - `native`: SwiftUI and AppKit (`native.swift`)
 - `webkit`, `electron`, `chrome`: `page.html` in a WebKit view (`webkit.swift`), in Electron and in Chrome for Testing as Playwright installs it
 - `qt`: PySide6 (`qt.py`)
 
-`--runtimes` names a folder with `electron/node_modules/electron` and `qt/.venv` (PySide6). The others need none. `--only <text>` runs some of the trials. `--full-screen` adds one that switches Spaces and takes the front for some seconds, so it needs the consent of whoever uses the Mac. Between the calls each run checks that nobody has touched the Mac, and ends if somebody has; what it measured until then is saved.
+`--runtimes` names a folder with `electron/node_modules/electron` and `qt/.venv` (PySide6). The others need none. `--only <text>` runs some of the trials. `--full-screen` adds one that switches Spaces and takes the front for some seconds, so it needs the consent of whoever uses the Mac. Somebody may use the Mac meanwhile: a pointer that moves with real input, and another app that comes up within a second of it, count as theirs. Only the full screen trial ends when somebody touches the Mac.
 
 ### Shorter runs
 
@@ -30,21 +30,21 @@ One `backstage mcp` process serves each app. The interruption trials keep their 
 
 The Swift executables are cached under `.build/trial-cache` by source and toolchain. Each run still gets a fresh bundle, signature, log and browser profile where applicable. Clear the cache after local changes inside a runtime that leave its version unchanged. The per-app summary includes preparation, observation and cleanup. Individual tool timings exclude the final observation.
 
-Run one kind at a time on an idle Mac. The kinds in one command run in order. Even background actions can cause a system panel, a focus handoff or a window raised by another process. Its owner alone cannot identify the responsible trial if two run together.
+Run one kind at a time. The kinds in one command run in order. Even background actions can cause a system panel, a focus handoff or a window raised by another process. Its owner alone cannot identify the responsible trial if two run together.
 
 `witness.swift` samples every 4 ms. Checkpoints on the same stream confirm the samples reached the runner before it closes each trial. An ordinary reply gets at least another 100 ms of observation, extended up to 250 ms when windows or focus change. Window and dialog trials keep 250 ms. Refusals watch the log for 500 ms, and an action that must leave the window hidden or in the Dock keeps the 400 ms check. A disconnected plan gets its entire four-second wait after the follow-up read. These intervals are observation limits. A later effect can still be attributed to the next trial.
 
 ### Results
 
-Measured on 23 December 2026, Mac mini M4 Pro, macOS 27.3.1:
+Measured on 24 December 2026, Mac mini M4 Pro, macOS 27.3.1:
 
 | App | Passed | Seen with a large window in front |
 |---|---|---|
-| Native | 55 of 55 | The first password field, about 40 ms, and the AutoFill panel of macOS (104x59) up to twice later |
-| WebKit | 77 of 77 | Nothing |
-| Qt (PySide6) | 38 of 38 | It took the front for 10 to 20 ms as it started |
-| Electron 44 | 84 of 84 | The same |
-| Chrome for Testing | 83 of 83 | Nothing |
+| Native | 57 of 57 | The first password field, about 40 ms, the AutoFill panel of macOS (104x59) up to three times later, and the panel for opening files (880x448), 30 to 40 ms |
+| WebKit | 68 of 68 | Nothing |
+| Qt (PySide6) | 40 of 40 | It took the front and covered windows for about 40 ms as it started |
+| Electron 44 | 74 of 74 | Nothing; in other runs it took the front for about 20 ms as it started |
+| Chrome for Testing | 73 of 73 | Nothing |
 
 Left out of the last column is what a call asks for: full screen.
 

@@ -29,6 +29,7 @@ private let showSeconds = 0.6
 private let showSettleSeconds = 0.04
 // The corners of a window are round and its shadow lies around it, so one behind it keeps this far from its edges.
 private let coverMargin: CGFloat = 30
+private let sheetRoom: CGFloat = 200
 
 private let cornerPoints: CGFloat = 2
 
@@ -40,11 +41,13 @@ func cornerPlace(for size: CGSize, on display: CGRect, among screens: [CGRect]) 
   }
 }
 
-// Where a window of this size lies wholly behind `cover`. In its corner, since a window can grow as it is shown.
+// Where a window of this size lies wholly behind `cover`. Near its corner, since a window can grow as it is shown, and with some
+// room beside it for a wider sheet.
 func placeBehind(_ cover: CGRect, for size: CGSize) -> CGPoint? {
   let inner = cover.insetBy(dx: coverMargin, dy: coverMargin)
-  guard size.width <= inner.width, size.height <= inner.height else { return nil }
-  return CGPoint(x: inner.minX.rounded(), y: inner.minY.rounded())
+  let free = CGSize(width: inner.width - size.width, height: inner.height - size.height)
+  guard free.width >= 0, free.height >= 0 else { return nil }
+  return CGPoint(x: (inner.minX + min(free.width / 4, sheetRoom)).rounded(), y: (inner.minY + min(free.height / 4, sheetRoom)).rounded())
 }
 // An app that takes the focus again and again gets to keep it until the action ends.
 private let maxFocusReturns = 5
@@ -222,6 +225,8 @@ final class UsersView: Sendable {
     var isSwitching = false
     var raises = 0
     var scriptRuns = false
+    // Whether the app asked for the user's attention before the action, which stays.
+    var wasAsking = false
     // Whether the focus went back, for the reply.
     var returnedFocus = false
   }
@@ -360,7 +365,7 @@ final class UsersView: Sendable {
       var active = onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier }
       let switchedAt = state.switchedAt
       let users = state.keeper?.appToReturnTo(front: active) {
-        !hasActed || time - switchedAt < switchSeconds || PointerActivity.wentTo(pid, within: switchSeconds)
+        !hasActed || time - switchedAt < switchSeconds || PointerActivity.clicked(within: switchSeconds)
       }
       if let users, let app = NSRunningApplication(processIdentifier: users), bringForward(app) {
         Self.ownMoveAt.withLock { $0 = ProcessInfo.processInfo.systemUptime }
@@ -369,6 +374,7 @@ final class UsersView: Sendable {
       let now = WindowOrder.now()
       follow(now, of: pid, &state)
       guard hasActed, let active, active != pid else { return }
+      if !state.wasAsking, Attention.isAsked(by: pid) { Attention.takeBack(from: pid) }
       let raised = state.order.toRaise(over: pid, in: now, front: active)
       if raised.isEmpty, time - state.movedAt >= stillSeconds { state.raises = 0 }
       guard !raised.isEmpty, state.raises < maxRaises else { return }
@@ -383,6 +389,7 @@ final class UsersView: Sendable {
     let users = front?.bundleIdentifier == "com.apple.loginwindow" ? nil : front
     state.keeper = FocusKeeper(app: pid, users: users?.processIdentifier)
     state.seen = state.order.others(than: pid)
+    state.wasAsking = Attention.isAsked(by: pid)
   }
 
   // Takes over what the user changed: another window in front, one more, or one less.
@@ -437,29 +444,30 @@ final class UsersView: Sendable {
   // Shows a hidden app behind the user's windows. macOS puts its windows right below the front app's, over all others, where
   // they would show until those are raised again. So they come up behind the front window, the others are raised while
   // nothing is over them, and only then do the app's windows go back to their places. Where they do not fit behind it, the
-  // app is just shown, and what it covers comes up again.
-  static func showBehind(_ app: NSRunningApplication) {
+  // app is just shown, and what it covers comes up again. One Backstage started `stays` behind the front window, since beside
+  // it the user would see a window come up that they did not ask for.
+  static func showBehind(_ app: NSRunningApplication, stays: Bool = false) {
     // Its order is kept here, and two that raise windows at once would mix them up.
-    whileForward(app.processIdentifier) { bringUpBehind(app) }
+    whileForward(app.processIdentifier) { bringUpBehind(app, stays: stays) }
   }
 
-  private static func bringUpBehind(_ app: NSRunningApplication) {
+  private static func bringUpBehind(_ app: NSRunningApplication, stays: Bool) {
     let pid = app.processIdentifier
     guard onMain({ app.isHidden }) else { return }
     let before = WindowOrder.now(), front = onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     let application = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(application, raiseTimeoutSeconds)
-    let moves = isScreenLocked() ? [] : movesBehind(before.windows.first { $0.pid == front }?.bounds, listedWindows(of: application))
+    let moves = isScreenLocked() ? [] : movesBehind(before.windows.first { $0.pid == front }?.bounds, listedWindows(of: application), stay: stays)
     // Not through the effect gate: whoever shows the app has passed it, and the places are given back after a stop too.
     func place(_ move: Move, at point: CGPoint) { AXUIElementSetAttributeValue(move.element, kAXPositionAttribute as CFString, axValue(point)) }
     for move in moves { place(move, at: move.behind) }
     // Always, whatever its place is now: macOS shifts a window that lies mostly beside the display, and no one can have moved
     // one that does not show.
     defer {
-      for move in moves { putBack(move.element, number: move.number, at: move.original.origin) }
+      for move in moves where !stays { putBack(move.element, number: move.number, at: move.original.origin) }
       // The screen follows a moment later, and what still stands in a corner must not be taken for covering something.
       let end = Date().addingTimeInterval(raiseShowSeconds * 5)
-      while !moves.isEmpty, Date() < end, WindowOrder.now().windows.contains(where: { window in
+      while !stays, !moves.isEmpty, Date() < end, WindowOrder.now().windows.contains(where: { window in
         moves.contains { $0.number == window.number && $0.original.origin != window.bounds.origin }
       }) { sleep(seconds: raisePollSeconds) }
     }
@@ -475,12 +483,25 @@ final class UsersView: Sendable {
     while !WindowOrder.now().windows.contains(where: { window in moves.isEmpty ? window.pid == pid : moves.contains { $0.number == window.number } }), Date() < deadline {
       sleep(seconds: raisePollSeconds)
     }
-    raiseAll(of: before, over: pid, with: moves, front: front, until: deadline)
+    raiseAll(of: before, over: pid, with: stays ? [] : moves, front: front, until: deadline)
     // A window that comes to another display is put over all others there, so it first comes to a corner of that one.
     let hopping = moves.filter { $0.corner != nil }
     guard !hopping.isEmpty else { return }
     for move in hopping { if let corner = move.corner { place(move, at: corner) } }
     raiseAll(of: before, over: pid, with: moves, front: front, until: Date().addingTimeInterval(showSeconds))
+  }
+
+  // Puts each window a starting app shows where the front window covers it, once, so it does not come up beside it.
+  static func placeBehindFront(_ pid: pid_t, except placed: inout Set<CGWindowID>) {
+    let front = onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier }, windows = WindowOrder.now().windows
+    guard !isScreenLocked(), front != pid, let cover = windows.first(where: { $0.pid == front })?.bounds,
+          windows.contains(where: { $0.pid == pid && !placed.contains($0.number) }) else { return }
+    let application = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(application, raiseTimeoutSeconds)
+    for element in listedWindows(of: application) {
+      guard let number = windowNumber(of: element), placed.insert(number).inserted, let box = frame(of: element), let place = placeBehind(cover, for: box.size) else { continue }
+      AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, axValue(place))
+    }
   }
 
   // Raises what the app's windows would cover at their own places. The app orders them again a moment after they are there,
@@ -509,7 +530,7 @@ final class UsersView: Sendable {
   }
 
   // Empty unless every window that would show fits behind the front one.
-  private static func movesBehind(_ cover: CGRect?, _ elements: [AXUIElement]) -> [Move] {
+  private static func movesBehind(_ cover: CGRect?, _ elements: [AXUIElement], stay: Bool) -> [Move] {
     guard let cover else { return [] }
     let screens = displays().map(\.frame)
     func display(of box: CGRect) -> CGRect? { screens.max { $0.intersection(box).area < $1.intersection(box).area } }
@@ -521,8 +542,8 @@ final class UsersView: Sendable {
       guard let box = frame(of: element), let number = windowNumber(of: element), let place = placeBehind(cover, for: box.size),
             isSettable(element, kAXPositionAttribute), !boolAttribute(element, "AXFullScreen") else { return [] }
       let own = display(of: box)
-      let corner = own.flatMap { $0 == display(of: cover) ? nil : cornerPlace(for: box.size, on: $0, among: screens) }
-      guard own == display(of: cover) || corner != nil else { return [] }
+      let corner = own.flatMap { stay || $0 == display(of: cover) ? nil : cornerPlace(for: box.size, on: $0, among: screens) }
+      guard stay || own == display(of: cover) || corner != nil else { return [] }
       moves.append(Move(element: element, number: number, original: box, behind: place, corner: corner))
     }
     return moves

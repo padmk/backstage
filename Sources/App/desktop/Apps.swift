@@ -181,7 +181,7 @@ private func launchResult(_ result: Result<NSRunningApplication, any Error>?, na
 }
 
 // Whether an app Backstage starts stays hidden, where it works the same and covers nothing. Chromium draws no page
-// while hidden, so its apps start behind the user's windows.
+// while hidden and takes the front when it is shown again, so its apps start behind the user's windows.
 // A Flutter app can take it for being put away and stays without a window, as LocalSend does.
 func startsHidden(path: String) -> Bool { !isChromiumApp(path: path) && !isFlutterApp(path: path) }
 
@@ -231,9 +231,9 @@ private func openInApp(_ url: URL, files: [URL], bundleId: String, name: String,
     result = outcome.wait(until: .now() + launchLookSeconds)
   }
   let launched = try launchResult(result, name: name)
-  waitWhileStarting(launched, staysHidden: staysHidden, view: view)
+  waitWhileStarting(launched, staysHidden: staysHidden, isNew: isNew, view: view)
   if isNew, staysHidden {
-    if interfaces(path: url.path).contains(.iPad), holdsBackContent(launched) { UsersView.showBehind(launched) }
+    if interfaces(path: url.path).contains(.iPad), holdsBackContent(launched) { UsersView.showBehind(launched, stays: true) }
     // Not once the user has shown it themselves.
     else if onMain({ launched.isHidden }) { StartedHidden.add(launched.processIdentifier) }
   }
@@ -258,12 +258,13 @@ private func startsWithConsent(_ name: String, files: Bool = false) -> HelperErr
 }
 
 // Many apps activate or show themselves as they start, despite the request not to. Until that is over, `view` gives the
-// app the user was in the focus back each time, and the new app is hidden again.
-private func waitWhileStarting(_ launched: NSRunningApplication, staysHidden: Bool, view: UsersView) {
+// app the user was in the focus back each time, and the new app is hidden again, or its windows go behind the user's.
+private func waitWhileStarting(_ launched: NSRunningApplication, staysHidden: Bool, isNew: Bool, view: UsersView) {
   guard staysHidden || view.front.map({ $0.processIdentifier != launched.processIdentifier }) == true else { return }
   let deadline = Date().addingTimeInterval(launchFocusWatchSeconds)
-  var quietSince = Date()
+  var quietSince = Date(), placed = Set<CGWindowID>()
   while Date() < deadline, !launched.isTerminated, !view.isLeftToUser {
+    if isNew, !staysHidden { UsersView.placeBehindFront(launched.processIdentifier, except: &placed) }
     let isFront = onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier } == launched.processIdentifier
     if isFront || (staysHidden && keepHidden(launched, view: view)) {
       quietSince = Date()

@@ -68,6 +68,10 @@ func press(_ asked: AXUIElement, app: AppIdentity, name: String?) throws -> JSON
 func confirmField(_ field: AXUIElement, app: AppIdentity) throws -> JSON? {
   guard !boolAttribute(field, kAXFocusedAttribute), stringAttribute(field, kAXRoleAttribute) == kAXTextFieldRole,
         actions(of: field)?.contains(kAXConfirmAction) == true else { return nil }
+  // Somebody has gone on to another field since, and either could be meant.
+  if let focus = focusedElement(of: app), textRoles.contains(stringAttribute(focus, kAXRoleAttribute) ?? "") {
+    throw HelperError(code: "action_failed", message: "Another field has the focus than the one just written into, so Return was not sent. Sent again, it goes to the one with the focus.")
+  }
   return try press(field, app: app, name: kAXConfirmAction)
 }
 
@@ -110,9 +114,9 @@ func secretCheck(for element: AXUIElement?, app: AppIdentity) -> () throws -> Vo
 let focusToldSeconds = 0.4
 
 // Keys go to the app's main window. Becoming that raises a window right below those of the app in front, which must show the
-// user nothing new.
+// user nothing new. One in the Dock would come out of it.
 func makeMain(_ window: AXUIElement?, app: AppIdentity) throws -> Bool {
-  guard let window, !appIsActive(app), !boolAttribute(window, kAXMainAttribute), let number = windowNumber(of: window),
+  guard let window, !appIsActive(app), !boolAttribute(window, kAXMainAttribute), !boolAttribute(window, kAXMinimizedAttribute), let number = windowNumber(of: window),
         WindowOrder.now().showsTheSame(raising: number, front: onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier }) else { return false }
   return try setAXAttribute(window, kAXMainAttribute, kCFBooleanTrue) == .success
 }

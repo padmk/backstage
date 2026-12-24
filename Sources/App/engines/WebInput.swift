@@ -378,7 +378,8 @@ private func choosePageOption(_ title: String, in element: AXUIElement, of engin
     throw HelperError(code: "action_failed", message: "Could not focus this element, so nothing was chosen.")
   }
   defer { typedInto.withLock { $0[app.pid] = (element, Date()) } }
-  try postCheckedText(letters, app: app, isForList: true)
+  // A form may go on to its next field with the first letter.
+  try postCheckedText(letters, app: app, isForList: true, check: focusCheck(for: element, app: app))
   if waitAsking(around: element, app: app, seconds: 1, until: { value() == title }) { return ["delivery": "key_events", "verified": true] }
   guard value() != before else {
     throw HelperError(code: "outcome_unknown", message: "\"\(letters)\" was typed into the list, but it still says \"\(before ?? "")\". It may have no such option. Read it before trying again.")

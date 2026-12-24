@@ -94,7 +94,7 @@ final class ShownForRequest: Sendable {
   // come and go with every press; one the user hid is hidden again after the request, and keeps the sheet.
   func beginForAction(_ tool: String, app: AppIdentity) {
     guard let running = NSRunningApplication(processIdentifier: pid), onMain({ running.isHidden }), needsShownApp(tool, app: app) else { return }
-    if StartedHidden.forget(pid) {
+    if StartedHidden.has(pid) {
       Self.show(running)
       waitUntilShown()
     } else {
@@ -138,11 +138,11 @@ final class ShownForRequest: Sendable {
 
   // An agent showed the app for good, so no request hides it again when it ends.
   static func show(_ app: NSRunningApplication) {
-    _ = StartedHidden.forget(app.processIdentifier)
+    let isOurs = StartedHidden.forget(app.processIdentifier)
     onMain {
       uses.withLock { $0[app.processIdentifier] = nil }
     }
-    UsersView.showBehind(app)
+    UsersView.showBehind(app, stays: isOurs)
   }
 
   // Unless the user came back and went to the app.

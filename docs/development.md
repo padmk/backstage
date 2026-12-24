@@ -123,6 +123,7 @@ The tag starts `.github/workflows/release.yml`. It builds the app and runs the t
 | `WebPages.swift`, `WebInput.swift`, `FormattedText.swift` | Having an app build its page, and finding it; clicks, sliders, lists of options and text in a page; putting text into formatted text |
 | `CoveredPages.swift` | Pages in windows others cover, and the window that shows its edge so that they draw |
 | `Sources/App/desktop/` | Apps and windows on the user's screen, and staying out of the way |
+| `Attention.swift` | Takes back an app's request for attention, so its icon stops hopping in the Dock |
 | `Apps.swift`, `HiddenApps.swift`, `OtherSpaces.swift` | Finding apps, starting them in the background and handing them files; what hidden apps cannot do; windows on other Spaces |
 | `WindowManagement.swift`, `SystemDialogs.swift` | `list_windows`, `set_window`, `close`: displays, frames, layouts; what macOS itself asks or tells over everything, and putting away a crash notice |
 | `Presence.swift`, `PointerActivity.swift`, `UsersView.swift` | The user working in the target app, from the system's input times and the app each click, scroll and drag went to; keeping their windows on top |

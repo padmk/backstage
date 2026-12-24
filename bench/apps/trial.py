@@ -2,8 +2,8 @@
 """Every tool against apps of every kind, checked by what the apps log and by an independent watch over the screen.
 
 usage: python3 bench/apps/trial.py native|webkit|electron|chrome|qt ... [--only WORD] [--out FILE] [--verbose]
-It needs an unlocked Mac nobody is using: windows of the trial apps show behind the others. It stops at the first real
-input. electron and qt take the runtimes from --runtimes, a folder with electron/node_modules/electron and qt/.venv.
+It needs an unlocked Mac, which somebody may be using: what they do themselves is told apart from what an agent's work
+does. Only a full screen trial stops at real input. electron and qt take the runtimes from --runtimes, a folder with electron/node_modules/electron and qt/.venv.
 """
 import argparse, http.server, json, os, pathlib, plistlib, shutil, signal, subprocess, sys, tempfile, threading, time
 
@@ -37,8 +37,8 @@ class Witness:
         self.seen, self.used = [], []
         self.condition = threading.Condition()
         self.sample, self.changed = 0, 0
-        # Once somebody is at the Mac again, it stays theirs.
-        self.is_back = False
+        # Input before this moment stops nothing. Once somebody is back at the Mac after it, it stays theirs.
+        self.guarded, self.is_back = 0, False
         # When calls ran that post keys, clicks or the wheel, which count as input like those of a person.
         self.posting = []
         threading.Thread(target=self.follow, daemon=True).start()
@@ -86,22 +86,33 @@ class Witness:
     def shows(self, app):
         return any(x["number"] == app.number and x["shows"] for x in self.windows(app))
 
-    def since(self, moment):
-        return [{k: v for k, v in x.items() if k != "at"} | {"after": round(x["at"] - moment, 2)} for x in self.seen if x["at"] >= moment]
+    def since(self, moment, app):
+        with self.condition:
+            seen, inputs = [x for x in self.seen if x["at"] >= moment], self.by_the_user()
+        return [{k: v for k, v in x.items() if k != "at"} | {"after": round(x["at"] - moment, 2)} for x in seen if not self.is_the_users(x, app, inputs)]
 
     def require_nobody(self):
-        """Stops the suite at real input since the last look. While a call posts some, and right after, only the pointer tells."""
+        """Stops what needs the Mac for itself at real input since `guarded`. While a call posts some, and right after, only the pointer tells."""
         if self.is_back:
             raise UserIsBack("seen before")
         if self.process.poll() is not None:
             raise RuntimeError("The screen witness exited.")
         with self.condition:
-            used, self.used = self.used, []
-            moved = any(x["event"] == "pointer" for x in self.seen)
-        self.is_back = moved or any(not any(began <= at <= ended + 0.3 for began, ended in self.posting) for at in used)
+            moved = any(x["event"] == "pointer" and x["at"] >= self.guarded for x in self.seen)
+        self.is_back = moved or any(at >= self.guarded for at in self.by_the_user())
         if self.is_back:
-            at = next((x["at"] for x in self.seen if x["event"] == "pointer"), None) or next(x for x in used if not any(b <= x <= e + 0.3 for b, e in self.posting))
-            raise UserIsBack(f"input {time.time() - at:.2f} s ago, {'the pointer moved' if moved else 'a key, click or wheel'}; last call that posts ended {time.time() - self.posting[-1][1] if self.posting else -1:.2f} s ago")
+            raise UserIsBack("the pointer moved" if moved else "a key, click or wheel")
+
+    def by_the_user(self):
+        """When there was input that no call posted."""
+        return [at for at in self.used if not any(began <= at <= ended + 0.3 for began, ended in self.posting)]
+
+    def is_the_users(self, entry, app, inputs):
+        """Whether they did it themselves: the pointer moved with their hand on it, or another app than the trial's came up as they clicked."""
+        if entry["event"] == "pointer":
+            # macOS notes the time of input only about twice a second.
+            return any(abs(entry["at"] - at) <= 1 for at in self.used)
+        return app.title not in (entry.get("owner"), entry.get("app")) and any(-0.1 <= entry["at"] - at <= 1 for at in inputs)
 
 
 class App:
@@ -112,6 +123,7 @@ class App:
         self.folder.mkdir()
         # How long the log was as the trial that runs now began.
         self.mark = 0
+        self.title = {"chrome": "Google Chrome for Testing", "webkit": "Backstage WebKit Trial"}.get(kind, f"Backstage {kind.capitalize()} Trial")
         self.process, self.name, self.number = None, f"{ID}.{kind}{os.getpid()}", None
         getattr(self, "make_" + kind)(runtimes)
 
@@ -193,7 +205,7 @@ class App:
             if self.running_chromes():
                 raise SystemExit("Chrome for Testing runs already, for something else: end it first.")
             subprocess.run([str(self.folder.parent / "witness"), "launch", str(self.path), f"--user-data-dir={self.folder}/profile", "--use-mock-keychain", "--no-first-run",
-                            "--no-default-browser-check", "--window-position=200,150", "--window-size=800,800", self.address], check=True, timeout=20)
+                            "--no-default-browser-check", "--window-position=30,60", "--window-size=800,800", self.address], check=True, timeout=20)
             reply = call("set_window", {"state": "shown"})
         else:
             reply = call("launch_app")
@@ -553,6 +565,7 @@ def hidden_first(app, call, _):
 def full_screen(app, call, witness):
     """In full screen, which has a Space of its own: worked in while it shows, and again from the user's Space."""
     before, replies, last = front_app(), [], []
+    witness.guarded = time.time()
 
     def take(tool, **arguments):
         began = time.time()
@@ -620,6 +633,8 @@ TRIALS = [
     ("custom control", ("press", {"name": "Custom Control"}), said("custom"), WEB),
     ("set text", ("set_value", {"name": "Plain", "value": TEXT}), said("plain", TEXT), ALL),
     ("address of a link", ("read_text", {"name": "Trial Link"}), says('"url":"https://example.com/trial?of=links"'), WEB),
+    # What is typed next must still go to its end.
+    ("set the same text again", ("set_value", {"name": "Plain", "value": TEXT}), lambda app, reply: '"unchanged"' in reply["out"] and not app.events(), ALL),
     ("type at the end", ("type_text", {"name": "Plain", "text": " more"}), said("plain", TEXT + " more"), ALL),
     ("return in a field", ("press_key", {"key": "return"}), said("enter"), ALL),
     ("replace part of a text", plan(("select_text", {"name": "Notes", "text": "second"}), ("type_text", {"name": "Notes", "text": "2nd"})), said("notes", "first line\n2nd line"), ALL),
@@ -726,8 +741,8 @@ TRIALS = [
 # Name prefixes include their setup. In particular do not separate Return from typing, a scroll from
 # its list, a read of an edited field from the edit, or any of the Dock trials from minimizing.
 QUICK = {
-    "smoke": ("show behind", "type at the end", "return in a field", "picture of what has just changed"),
-    "text": ("type ", "return in", "replace part", "lines ", "formatted ", "a place in", "a block of", "typing into", "set formatted", "set several", "add to",
+    "smoke": ("show behind", "set the same", "type at the end", "return in a field", "picture of what has just changed"),
+    "text": ("set the same", "type ", "return in", "replace part", "lines ", "formatted ", "a place in", "a block of", "typing into", "set formatted", "set several", "add to",
              "address of a link", "what is selected is told", "read a text", "select in", "secret ", "another secret", "a secret", "two fields", "two selections", "a key after", "a text ",
              "window on another Space", "hidden app", "put away in the Dock"),
     "controls": ("show behind", "custom control", "checkbox", "radio button", "pop-up", "slider", "control that",
@@ -788,13 +803,14 @@ def main():
         witness = Witness(folder)
         try:
             for kind in args.kinds:
-                witness.require_nobody()
+                began = time.time()
                 started = time.monotonic()
                 app = App(kind, folder, args.runtimes)
                 prepared = time.monotonic()
                 before = witness.order()
                 try_app(app, witness, args, rows)
-                if (other := rearranged(before, witness.order())) and not args.full_screen:
+                # Somebody at the Mac arranges it themselves.
+                if not any(at >= began for at in witness.by_the_user()) and (other := rearranged(before, witness.order())) and not args.full_screen:
                     rows.append({"app": kind, "trial": "the desktop as it was", "passed": True, "seen": True, "seconds": 0, "reply": {}, "incidents": other})
                     print(f"{kind:9} SEEN  the desktop is not as it was: {'; '.join(other)}")
                 print(f"{kind}: prepared in {prepared - started:.2f} s, ran and cleaned up in {time.monotonic() - prepared:.2f} s")
@@ -830,7 +846,6 @@ def try_app(app, witness, args, rows):
     use_cli = args.cli or args.command != COMMAND
 
     def call(tool, arguments=None, waits=True, session=""):
-        witness.require_nobody()
         fields = {"app": app.name, **(arguments or {})}
         if waits and not session and not use_cli:
             began = time.time()
@@ -856,7 +871,7 @@ def try_app(app, witness, args, rows):
         return confirmed(tool, {"status": done.returncode, "out": done.stdout, "error": done.stderr.strip()})
 
     def note(name, began, passed, reply):
-        incidents = witness.since(began)
+        incidents = witness.since(began, app)
         # An agent's work must never show, however briefly and however well it went. Full screen is asked for with a switch of its own.
         is_seen = bool(incidents) and name != "full screen"
         rows.append({"app": app.kind, "trial": name, "passed": passed, "seen": is_seen, "seconds": round(reply.get("seconds", 0), 2), "reply": reply, "incidents": incidents})
@@ -864,10 +879,8 @@ def try_app(app, witness, args, rows):
             rows[-1]["log"] = app.events()[-4:]
         print(f'{app.kind:9} {"FAIL" if not passed else "SEEN" if is_seen else "pass"} {reply.get("seconds", 0):5.2f} s  {name}' + (f" ({reply['note']})" if "note" in reply else "") + ("" if passed and not args.verbose else f'\n            {(reply.get("error") or reply.get("out") or "")[:600]}' + ("" if passed else f"\n            logged: {rows[-1]['log']}"))
               + "".join(f"\n            seen: {x}" for x in incidents[:6]), flush=True)
-        witness.require_nobody()
 
     try:
-        witness.require_nobody()
         began = time.time()
         reply = app.start(call)
         # Wait for the actual window after ready, without priming the first Accessibility read.

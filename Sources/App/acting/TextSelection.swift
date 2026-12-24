@@ -82,7 +82,7 @@ func selectText(app: AppIdentity, params: JSON, session: AgentSession, elements:
   guard !isSecureField(role: stringAttribute(element, kAXRoleAttribute), subrole: readAttribute(element, kAXSubroleAttribute)) else {
     throw HelperError(code: "invalid_request", message: "Text in a secure field cannot be selected.")
   }
-  if pageEngine(of: element) != nil, try isFormatted(element) {
+  if let engine = pageEngine(of: element), try isFormatted(element), engine != .webKit || !isOnePiece(element) {
     throw HelperError(code: "not_settable", message: "This is formatted text in a page, where no place is certain, so nothing was selected. set_value replaces all of it and type_text adds at its end. To type elsewhere, click the place and use type_text without a field.")
   }
   // The field gets the focus first, inside the app, so a key sent next goes to it. A one-line field has a selection only then, and

@@ -18,6 +18,10 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 - Sheets of SwiftUI and Catalyst apps that Backstage started hidden, such as the welcome at the first start.
 - A dialog macOS shows over everything is told as `system_dialogs`, and the notice that an app crashed can be put away.
 
+**Changed**
+
+- A coordinate click in a JUCE window that is covered is refused instead of moving the window for a moment.
+
 **Better**
 
 - A picture of a large window comes in 0.4 s instead of 2 s, and its small text is recognized: 131 lines instead of 2 in a 3440x1410 window of Blender.
@@ -25,12 +29,21 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 - `wait_for` finds text in the app's other windows too: within about 2 s when it comes up there, and at the end when an older window has said it all along.
 - An agent that goes away in the middle of a long read frees the app at once.
 - Controls that are only drawn, and commands in the menu bar, are found after 1 s instead of 3.
-- An app shown behind your windows comes up behind the front one instead of over the others, wherever that one is large enough to hide it.
+- An app an agent starts comes up wholly behind your front window when it has to show, and stays there, instead of beside it on a large display. Electron and Chromium apps are moved there within about 25 ms of their first window.
+- An app's icon hops once in the Dock when an agent opens a dialog in it, instead of until the dialog closes.
 - `launch_app` says so when an app quits right after it started. It answered as if it had worked, without a name.
 - When macOS asks you before it opens an app for the first time, `launch_app` says so instead of running out of time.
 
 **Fixed**
 
+- The arrow keys could open the list of a pop-up button over your work, as space no longer could.
+- An app you brought forward with a link or notice in another app while an agent worked in it was sent back behind.
+- Return after writing into a field could confirm that field although another one had the focus since. It is refused once then.
+- `near` took a+b@example.com for a.b@example.com, and C++ for C.
+- `set_value` with the text a field already had left all of it selected, so text typed next replaced it.
+- Choosing an option in a web page could type into the next field when the page moved on.
+- A control in another window was used although the front one had rows out of view that could hold it. It is asked about now.
+- `open_pane` of System Settings took the pane shown at its start for the one asked for.
 - A label could name a control further along its line, past another one, so a value meant for a pop-up button reached a slider.
 - A slider that gives its value as text took a word for 0.
 - In a chat or editor in Chrome and Electron with several lines, `select_text` could select other text than it said, a letter or more away, and what was typed then replaced that. In formatted text of a page it is refused now; `set_value` replaces all of it.

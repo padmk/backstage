@@ -535,6 +535,11 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     #expect(try keyCheck("space", menus, app) == "menu_requires_user")
     #expect(try keyCheck("return", menus, app) == "menu_requires_user")
     #expect(try keyCheck("escape", menus, app) == nil)
+    // The arrows open a list as space does, and do nothing of the kind in anything else.
+    for key in ["down", "up", "alt+down"] { #expect(try keyCheck(key, menus, app) == "menu_requires_user") }
+    #expect(try keyCheck("cmd+down", menus, app) == nil)
+    menus.set(app.application, kAXFocusedUIElementAttribute, menus.element([kAXRoleAttribute: kAXTableRole as NSString, kAXParentAttribute: app.application]))
+    #expect(try keyCheck("down", menus, app) == nil)
   }
 
   // type_text and set_value tell an agent to submit a combo box with return, which commits its text there.

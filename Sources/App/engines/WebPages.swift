@@ -9,7 +9,8 @@ import Synchronization
 // Testing), so whoever looks first waits for the page rather than taking an empty window for all there is.
 private let askedProcesses = Mutex<[pid_t: ProcessStart?]>([:])
 private let pageSeconds = 2.6
-private let webKitSeconds = 0.6
+// On a busy Mac it took over 0.6 s.
+private let webKitSeconds = 1.5
 
 func prepareAccessibility(of application: AXUIElement, app: AppIdentity) {
   let pid = app.pid

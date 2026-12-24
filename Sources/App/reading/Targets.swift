@@ -110,9 +110,14 @@ private func withoutEllipsis(_ text: String) -> String {
 
 private func words(of text: String) -> [Substring] { plain(text).split { !$0.isLetter && !$0.isNumber } }
 
+// The same with the signs inside and at the end of a word that tell it from another: C++ is not C, nor a+b@example.com a.b@example.com.
+private func signedWords(of text: String) -> [String] {
+  plain(text).split { $0.isWhitespace || "/|–—".contains($0) }.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".,:;!?…()[]\"'“”„«»•·-")) }.filter { !$0.isEmpty }
+}
+
 // Whether the text has all the words in a row: "Bread" is in "Rye Bread", not in "Breadcrumbs".
-private func says(_ text: String, theWords wanted: [Substring]) -> Bool {
-  let own = words(of: text)
+private func says(_ text: String, theWords wanted: [String]) -> Bool {
+  let own = signedWords(of: text)
   guard !wanted.isEmpty, own.count >= wanted.count else { return false }
   return (0...(own.count - wanted.count)).contains { own[$0..<($0 + wanted.count)].elementsEqual(wanted) }
 }
@@ -268,7 +273,7 @@ struct TargetFinder {
   private func anchors(_ near: String) -> [Int] {
     let candidates = nodes.indices.filter { !frameRoles.contains(nodes[$0].role) }
     let exact = named(near, in: candidates, for: .any)
-    let wanted = words(of: near)
+    let wanted = signedWords(of: near)
     return exact.isEmpty ? candidates.filter { names($0, for: .any).contains { says($0, theWords: wanted) } } : exact
   }
 
@@ -576,7 +581,8 @@ func findTarget(_ query: TargetQuery, tool: String, app: AppIdentity, params: JS
   // Each such look takes a picture and reads it.
   while true {
     try requireAccess()
-    // Whether what this look found lies in another window while some of the app's windows went unread.
+    // Whether what this look found lies in another window while some of the app's windows went unread, or in a row of one while
+    // the front window has rows that were not read.
     var otherwiseIncomplete = false
     var read: WindowRead
     do {
@@ -611,7 +617,7 @@ func findTarget(_ query: TargetQuery, tool: String, app: AppIdentity, params: JS
     if case .none = match, scope.isEmpty, late {
       let search = try lastSearch ?? findInOtherWindows(query, for: use, app: app, session: session, until: deadline)
       let (others, complete) = (search.found, search.complete)
-      otherwiseIncomplete = !complete || read.tree.partialReason != nil
+      otherwiseIncomplete = !complete || read.tree.partialReason != nil || search.outside == 0 && !read.tree.shortLists.isEmpty
       try requireAccess()
       if others.count > 1 {
         let lines = others.flatMap { other in show(Array(other.match.indices.prefix(maxListedMatches)), of: other.read.tree) }

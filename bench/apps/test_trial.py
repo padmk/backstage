@@ -66,7 +66,7 @@ class Trials(unittest.TestCase):
 
     def test_witness_keeps_input_and_incidents_before_checkpoint(self):
         witness = trial.Witness.__new__(trial.Witness)
-        witness.used, witness.seen, witness.posting, witness.is_back = [], [], [], False
+        witness.used, witness.seen, witness.posting, witness.guarded, witness.is_back = [], [], [], 0, False
         witness.condition = threading.Condition()
         witness.process = Mock(stdout=['{"event":"covers","at":1.1}', '{"event":"pointer","at":1.2}',
                                        '{"event":"samples","at":1.5,"changed":1.1}'])
@@ -74,7 +74,13 @@ class Trials(unittest.TestCase):
         witness.follow()
         with patch("time.time", return_value=1.3):
             witness.settle(1.25, 1.5)
-        self.assertEqual([x["event"] for x in witness.since(1)], ["covers", "pointer"])
+        app = Mock(title="Backstage Native Trial")
+        self.assertEqual([x["event"] for x in witness.since(1, app)], ["covers", "pointer"])
+        # The hand on the mouse, and another app coming up at a click, are the user's. The trial app over their windows is not.
+        with patch.object(witness, "used", [1.15]):
+            self.assertEqual(witness.since(1, app), [])
+            witness.seen[0]["owner"] = app.title
+            self.assertEqual([x["event"] for x in witness.since(1, app)], ["covers"])
         with self.assertRaises(trial.UserIsBack):
             witness.require_nobody()
 

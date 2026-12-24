@@ -77,9 +77,12 @@ func bringPageUpToDate(in window: AXUIElement, of application: AXUIElement, app:
     sleep(seconds: pageAnswersSeconds)
     return true
   }
-  guard !wasTried(number), let place = edgePlace(for: window, box: box, behind: above, on: screens) else { return hasItsPage(window, number: number, app: app) }
-  noteTry(number)
-  showEdge(of: window, number: number, app: app, at: place, returningTo: box.origin)
+  guard !wasTried(number) else { return hasItsPage(window, number: number, app: app) }
+  if let place = edgePlace(for: window, box: box, behind: above, on: screens) {
+    noteTry(number)
+    showEdge(of: window, number: number, app: app, at: place, returningTo: box.origin)
+  }
+  if !hasPage(window) { noteFrameOnly(number) }
   return hasItsPage(window, number: number, app: app)
 }
 

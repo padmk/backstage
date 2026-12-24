@@ -73,6 +73,13 @@ func isFormatted(_ element: AXUIElement) throws -> Bool {
   return isFormatted
 }
 
+// WebKit tells an ordinary text area as one group of texts, like a single paragraph (macOS 27.3.1). The places in either are certain.
+func isOnePiece(_ element: AXUIElement) -> Bool {
+  let parts = attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+  guard parts.count == 1, stringAttribute(parts[0], kAXRoleAttribute) == kAXGroupRole else { return false }
+  return (attribute(parts[0], kAXChildrenAttribute) as? [AXUIElement] ?? []).allSatisfy { stringAttribute($0, kAXRoleAttribute) == kAXStaticTextRole }
+}
+
 // Chromium puts a value into formatted text and tells the page nothing, so the message shows and is never sent (Electron 44,
 // macOS 27.3.1). Such a field gets its text as from the keyboard. An empty text area takes that as well.
 func takesTypingOnly(_ element: AXUIElement, before: String) throws -> Bool {

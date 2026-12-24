@@ -75,5 +75,8 @@ import Testing
     #expect(!showsAdded("again", in: "one\nagai\ntwo", from: "one\n\ntwo"))
     #expect(!showsAdded("again", in: "again two", from: "one two"))
     #expect(!showsAdded("again", in: "one two", from: "one two"))
+    #expect(showsAdded(" 20", in: "Pay 1 20\n", from: "Pay 1\n"))
+    #expect(!showsAdded(" 20", in: "Pay 120", from: "Pay 1"))
+    #expect(!showsAdded("a b", in: "xab", from: "x"))
   }
 }

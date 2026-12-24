@@ -12,8 +12,7 @@ enum PointerActivity {
     var ownSystemInputAt = Date.distantPast
     // The apps whose windows took the user's scrolling, dragging or clicking, with when they last did.
     var inputTimes: [pid_t: Date] = [:]
-    // The app whose window took the latest press.
-    var press: (pid: pid_t, at: Date)?
+    var pressAt: Date?
   }
 
   private static let times = Mutex(Times())
@@ -46,7 +45,7 @@ enum PointerActivity {
     guard let pid else { return }
     let now = Date(), isPress = pid == lastPressPid && !isDrag && event.type != .scrollWheel
     times.withLock { times in
-      if isPress { times.press = (pid, now) }
+      if isPress { times.pressAt = now }
       times.inputTimes = times.inputTimes.filter { now.timeIntervalSince($0.value) < recentSeconds }
       times.inputTimes[pid] = now
     }
@@ -58,10 +57,10 @@ enum PointerActivity {
     return time.map { Date().timeIntervalSince($0) < recentSeconds } ?? false
   }
 
-  // Whether the user has just clicked one of the app's windows, or its icon in the Dock.
-  static func wentTo(_ pid: pid_t, within seconds: Double) -> Bool {
-    guard let press = times.withLock({ $0.press }), Date().timeIntervalSince(press.at) < seconds else { return false }
-    return press.pid == pid || onMain { NSRunningApplication(processIdentifier: press.pid)?.bundleIdentifier } == "com.apple.dock"
+  // Whether the user has just clicked anything, which may have brought an app forward: its window, its icon in the Dock, or a
+  // link or notice in another app.
+  static func clicked(within seconds: Double) -> Bool {
+    times.withLock { $0.pressAt.map { Date().timeIntervalSince($0) < seconds } ?? false }
   }
 
   // When Backstage last posted input to the whole system (a click with foreground) or put the pointer back.

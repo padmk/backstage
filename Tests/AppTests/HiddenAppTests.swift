@@ -29,7 +29,9 @@ struct HiddenAppTests {
   @Test func hidesAWindowBehindTheFrontOne() {
     let cover = CGRect(x: 100, y: 50, width: 1000, height: 800)
     let place = placeBehind(cover, for: CGSize(width: 560, height: 543))
-    #expect(place.map { cover.contains(CGRect(origin: $0, size: CGSize(width: 900, height: 700))) } == true)
+    #expect(place.map { cover.contains(CGRect(origin: $0, size: CGSize(width: 800, height: 600))) } == true)
+    // A sheet wider than its window lies behind it too.
+    #expect(place.map { $0.x - 90 > cover.minX } == true)
     #expect(placeBehind(cover, for: CGSize(width: 980, height: 200)) == nil)
   }
 

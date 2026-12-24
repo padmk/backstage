@@ -77,6 +77,8 @@ func setValue(app: AppIdentity, params: JSON, session: AgentSession, elements: A
 private func replaceThroughFieldEditor(_ element: AXUIElement, with text: String, before: AnyObject?) throws -> JSON? {
   guard let current = before as? String, singleLineRoles.contains(stringAttribute(element, kAXRoleAttribute) ?? ""),
     !isSecureField(element) else { return nil }
+  // Before anything is selected, which text typed next would replace.
+  if current == text { return ["delivery": "unchanged", "verified": true] }
   if !boolAttribute(element, kAXFocusedAttribute) {
     try setAXAttribute(element, kAXFocusedAttribute, kCFBooleanTrue)
     sleep(seconds: 0.05)
@@ -86,7 +88,6 @@ private func replaceThroughFieldEditor(_ element: AXUIElement, with text: String
   var everything = CFRange(location: 0, length: (current as NSString).length)
   guard let range = AXValueCreate(.cfRange, &everything),
     try setAXAttribute(element, kAXSelectedTextRangeAttribute, range) == .success else { return nil }
-  if current == text, attribute(element, kAXValueAttribute) as? String == text { return ["delivery": "unchanged", "verified": true] }
   let outcome = try setAXAttribute(element, kAXSelectedTextAttribute, text as NSString)
   guard outcome == .success else { throw axFailure(outcome, "setting the value") }
   switch watchValue(of: element, from: current as NSString, until: text as NSString) {

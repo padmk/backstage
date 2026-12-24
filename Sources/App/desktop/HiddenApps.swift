@@ -11,6 +11,7 @@ enum StartedHidden {
   private static let pids = Mutex(Set<pid_t>())
 
   static func add(_ pid: pid_t) { pids.withLock { _ = $0.insert(pid) } }
+  static func has(_ pid: pid_t) -> Bool { pids.withLock { $0.contains(pid) } }
   static func forget(_ pid: pid_t) -> Bool { pids.withLock { $0.remove(pid) != nil } }
 
   // Once the user shows such an app it is theirs, so one they hide later stays hidden. A pid passes to other apps.

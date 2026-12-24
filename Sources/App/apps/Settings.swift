@@ -117,9 +117,12 @@ private let openPane = Operation(
       focusReturned = bringForward(previous) || focusReturned
     }
     title = settingsWindowTitle()
-    if let title, !title.isEmpty, title != before || title == pane.name {
+    // As System Settings starts it may show the pane it was left in first.
+    if let title, !title.isEmpty, title == pane.name || before != nil && title != before {
       settledSince = settledSince ?? Date()
       if Date().timeIntervalSince(settledSince!) > 0.5 { break }
+    } else {
+      settledSince = nil
     }
     sleep(seconds: 0.1)
   }
