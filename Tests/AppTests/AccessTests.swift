@@ -3,6 +3,7 @@
 
 import Foundation
 import HelperLink
+import Synchronization
 import Testing
 
 @testable import App
@@ -162,6 +163,34 @@ private let neverAvailable = [
       try write(#"{"approvals":[{"bundle_id":"com.example.private"}]}"#, to: Configuration.directories.approvalsPath)
       #expect(AccessGate.access(app("com.example.private")) == .unknown)
       #expect { try AccessGate.require(app("com.example.other"), session: AgentSession()) } throws: { ($0 as? HelperError)?.code == "not_allowed" }
+    }
+  }
+
+  // The settings can turn unreadable at any moment, also between two looks at them.
+  @Test func anExcludedAppStaysOutWhileTheSettingsChange() throws {
+    try withTemporaryHome {
+      let path = Configuration.directories.settingsPath
+      try write(#"{"everyAppConfirmed":true,"excludedApps":["com.example.private"]}"#, to: path)
+      let (readable, broken) = (path + ".readable", path + ".broken")
+      try write(#"{"everyAppConfirmed":true,"excludedApps":["com.example.private"]}"#, to: readable)
+      try write("{", to: broken)
+      let isOver = Mutex(false), ended = DispatchSemaphore(value: 0)
+      Thread.detachNewThread {
+        while !isOver.withLock({ $0 }) {
+          for file in [broken, readable] {
+            unlink(path + ".next")
+            link(file, path + ".next")
+            rename(path + ".next", path)
+          }
+        }
+        ended.signal()
+      }
+      defer {
+        isOver.withLock { $0 = true }
+        ended.wait()
+      }
+      let answers = Set((0..<3000).map { _ in AccessGate.access(app("com.example.private")) })
+      #expect(answers.isSubset(of: [.excluded, .unknown]), "\(answers)")
     }
   }
 

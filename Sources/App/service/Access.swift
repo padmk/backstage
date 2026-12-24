@@ -63,8 +63,8 @@ enum AppAccess: String {
 enum AccessGate {
   static func access(_ app: AppIdentity) -> AppAccess {
     if app.bundleId.isEmpty || isNeverAvailable(app.bundleId) || app.pid == getpid() { return .neverAvailable }
-    if Preferences.hidesExclusions { return .unknown }
-    if Preferences.excludedApps.contains(where: { $0.caseInsensitiveCompare(app.bundleId) == .orderedSame }) { return .excluded }
+    guard let excluded = Preferences.exclusions else { return .unknown }
+    if excluded.contains(where: { $0.caseInsensitiveCompare(app.bundleId) == .orderedSame }) { return .excluded }
     let directories = Configuration.directories
     return OpenAccess.isConfirmed(in: directories) || OpenAccess.wasAllowed(app.bundleId, in: directories) ? .allowed : .unconfirmed
   }

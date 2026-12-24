@@ -49,11 +49,14 @@ struct RunningCopy {
   var name: String?
   var bundleId: String?
   var path: String?
+  // Kept, since macOS now and then has no answer for its pid asked again while the Mac is busy, and an app that runs
+  // would be told of as one that does not.
+  var app: NSRunningApplication?
 }
 
 extension RunningCopy {
   init(_ app: NSRunningApplication) {
-    self.init(pid: app.processIdentifier, name: app.localizedName, bundleId: app.bundleIdentifier, path: app.bundleURL?.path)
+    self.init(pid: app.processIdentifier, name: app.localizedName, bundleId: app.bundleIdentifier, path: app.bundleURL?.path, app: app)
   }
 }
 
@@ -84,7 +87,7 @@ func resolve(_ query: String) throws -> AppIdentity {
   guard matches.count < 2 else {
     throw HelperError(code: "ambiguous", message: "\(matches.count) running apps are called \(query): \(matches.map { "pid \($0.pid) (\($0.path ?? $0.bundleId ?? "unknown"))" }.joined(separator: ", ")). Give the pid as app.")
   }
-  guard let match = matches.first.flatMap({ copy in onMain { NSRunningApplication(processIdentifier: copy.pid) } }) else {
+  guard let match = matches.first?.app else {
     throw HelperError(code: "app_not_found", message: isInBackground ? "\(query) runs, but in the background only: it has no window and nothing in the menu bar. launch_app may have it open one."
       : "\(query) is not running. Use launch_app first.")
   }

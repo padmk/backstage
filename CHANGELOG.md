@@ -72,6 +72,8 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 - `wait_for` with `gone` took a control for gone at once when its role was written as `AXButton` or `text field`, as every other tool takes it.
 - An argument of an operation given as null counted as given: a search in Mail with a mailbox and `account: null` left the mailbox out and searched every inbox.
 - `update_event` in Calendar and `update` in Reminders named a field among the changed ones that got an empty text and stayed as it was.
+- On a busy Mac a running app was now and then told of as not running, mostly right after Backstage had started.
+- The apps the user excluded were read in two steps, so a settings file that could not be read at just the second one could count as excluding none.
 - Text put into a formatted field of a Chromium page, such as the message field of a chat, showed there and the page never heard of it, so nothing could be sent. The page hears of it now, whether it comes at once or with keys, and it goes to the cursor, over what is selected, or to the end of a field that had no focus.
 - `type_text` said it was verified as soon as anything in the field changed, also when the field took only a part of the text. A plan stops there now, also at a field that did not take the text at all.
 - Putting a window into the Dock ran its animation over the user's windows. It no longer shows where that is the app's only window in sight.

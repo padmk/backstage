@@ -147,6 +147,12 @@ private func passedGate(_ result: Object) -> Bool {
   result["isError"] as? Bool != true || ["permission_missing", "window_not_found", "screen_locked"].contains { textOf(result).hasPrefix($0 + ":") }
 }
 
+// A refusal for another reason is told apart from a request let into the app, which is a hole.
+private func expectNotAllowed(_ result: Object, _ start: String = "not_allowed", _ given: String = "", sourceLocation: SourceLocation = #_sourceLocation) {
+  #expect(!passedGate(result), "LET INTO THE EXCLUDED APP \(given): \(textOf(result))", sourceLocation: sourceLocation)
+  #expect(textOf(result).hasPrefix(start), "\(given): \(textOf(result))", sourceLocation: sourceLocation)
+}
+
 private func apps(_ server: ServerProcess) throws -> [Object] {
   (parseLine(textOf(try server.call("list_apps")))?["apps"] as? [Object]) ?? []
 }
@@ -168,8 +174,7 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
     let listed = try #require(try apps(setup.server).first { $0["bundle_id"] as? String == finder })
     #expect(listed["access"] as? String == "excluded")
     for app in [finder, "Finder", "fInDeR", String(listed["pid"] as? Int ?? 0)] {
-      let answer = textOf(try setup.server.call("get_window_state", ["app": app]))
-      #expect(answer.hasPrefix("not_allowed: The user excluded Finder"), "\(app): \(answer)")
+      expectNotAllowed(try setup.server.call("get_window_state", ["app": app]), "not_allowed: The user excluded Finder", app)
     }
   }
 
@@ -182,7 +187,7 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
     let setup = try Setup(settings: finderExcluded)
     var given = parseLine(arguments)!
     given["app"] = finder
-    #expect(textOf(try setup.server.call(tool, given)).hasPrefix("not_allowed"))
+    expectNotAllowed(try setup.server.call(tool, given))
   }
 
   @Test(arguments: [
@@ -213,7 +218,8 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
     let socket = try RawSocket(setup.home.socketPath)
     socket.send(line(["id": 1, "method": "press", "params": ["app": finder, "element": 1, "pid": 1]]))
     let reply = try until { socket.received.contains("\n") ? parseLine(socket.received.components(separatedBy: "\n")[0]) : nil }
-    #expect((reply["error"] as? Object)?["code"] as? String == "not_allowed")
+    #expect(reply["result"] == nil, "LET INTO THE EXCLUDED APP: \(reply)")
+    #expect((reply["error"] as? Object)?["code"] as? String == "not_allowed", "\(reply)")
   }
 
   @Test func refusesTheLoginWindow() throws {

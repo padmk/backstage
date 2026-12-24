@@ -59,20 +59,22 @@ enum Preferences {
     set { set(menuBarKey, newValue) }
   }
 
-  // Whether the file or its list of excluded apps cannot be read, so it is not known which apps the user keeps agents out
-  // of. A missing file excludes none.
-  static var hidesExclusions: Bool {
+  // The apps the user keeps agents out of, by bundle id, or nil when the file or its list cannot be read, so it is not
+  // known which. Told from one read: with two, a file that fails only the second time would exclude none. A missing
+  // file excludes none.
+  static var exclusions: Set<String>? {
     lock.withLock {
-      guard FileManager.default.fileExists(atPath: path) else { return false }
+      guard FileManager.default.fileExists(atPath: path) else { return [] }
       // try?: whether it can be read is the question.
-      guard let data = FileManager.default.contents(atPath: path), let settings = (try? JSONSerialization.jsonObject(with: data)) as? JSON else { return true }
-      return settings[excludedKey].map { !($0 is [String]) } ?? false
+      guard let data = FileManager.default.contents(atPath: path), let settings = (try? JSONSerialization.jsonObject(with: data)) as? JSON else { return nil }
+      guard let excluded = settings[excludedKey] else { return [] }
+      return (excluded as? [String]).map { Set($0) }
     }
   }
 
-  // The apps the user keeps agents out of, by bundle id. None by default.
+  // The same for the window, which shows and changes them.
   static var excludedApps: Set<String> {
-    get { Set(value(excludedKey) ?? [String]()) }
+    get { exclusions ?? [] }
     set { set(excludedKey, newValue.sorted()) }
   }
 
