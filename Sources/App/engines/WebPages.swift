@@ -9,6 +9,8 @@ import Synchronization
 // Testing), so whoever looks first waits for the page rather than taking an empty window for all there is.
 private let askedProcesses = Mutex<[pid_t: ProcessStart?]>([:])
 private let pageSeconds = 2.6
+// A window that others cover whole builds none however long it is waited for. It shows its edge once Chromium listens.
+private let coveredPageSeconds = 2.1
 // On a busy Mac it took over 0.6 s.
 private let webKitSeconds = 1.5
 
@@ -29,7 +31,7 @@ func prepareAccessibility(of application: AXUIElement, app: AppIdentity) {
   if answer != .success, interfaces(path: app.path).contains(.webKit) { return waitForWebKit(in: application) }
   // Browsers do not know that one, which is Electron's own.
   guard answer == .success || (isChromiumApp(path: app.path) && ScreenReaderMode.turnOn(for: application, pid: pid)) else { return }
-  let deadline = Date().addingTimeInterval(pageSeconds)
+  let deadline = Date().addingTimeInterval(windows(of: application).first.map(isCoveredNow) == true ? coveredPageSeconds : pageSeconds)
   while Date() < deadline, currentConnection()?.stopCause == nil {
     if let window = windows(of: application).first, hasPage(window, until: deadline) { return }
     sleep(seconds: 0.05)

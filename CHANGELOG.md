@@ -30,6 +30,7 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 
 - A picture of a large window comes in 0.4 s instead of 2 s, and its small text is recognized: 131 lines instead of 2 in a 3440x1410 window of Blender.
 - A long table is read in 0.1 s instead of up to 18 s: it shows the rows in view and says how many there are.
+- The first look at a page in a browser window that others cover takes about 3.3 s instead of up to 3.8.
 - `wait_for` finds text in the app's other windows too: within about 2 s when it comes up there, and at the end it mentions an older window that may have said it all along.
 - An agent that goes away in the middle of a long read frees the app at once.
 - Controls that are only drawn, and commands in the menu bar, are found after 1 s instead of 3.

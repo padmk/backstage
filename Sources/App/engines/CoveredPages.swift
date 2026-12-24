@@ -272,6 +272,12 @@ func isCovered(_ box: CGRect, by above: [CGRect], on screens: [CGRect]) -> Bool 
   screens.allSatisfy { exposedArea(of: box.intersection($0), under: above) < 1 }
 }
 
+func isCoveredNow(_ window: AXUIElement) -> Bool {
+  let order = WindowOrder.now().windows
+  guard let number = windowNumber(of: window), let index = order.firstIndex(where: { $0.number == number }), let box = frame(of: window) else { return false }
+  return isCovered(box, by: order[..<index].map(\.bounds), on: displays().map(\.frame))
+}
+
 // A place where the window sticks out by one point from behind one of those that cover it, and is covered otherwise. Not
 // one that reaches onto another display, where it would lie on top. Of several the one the window slides to with the least to see,
 // since the way there may lead over a gap between the user's windows.
