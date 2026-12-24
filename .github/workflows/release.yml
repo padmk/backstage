@@ -52,7 +52,7 @@ jobs:
           mkdir out
           awk -v h="## ${GITHUB_REF_NAME#v}" '$0 == h {on = 1; next} on && /^## / {exit} on' CHANGELOG.md > out/notes.md
           grep -q '[^[:space:]]' out/notes.md || { echo "CHANGELOG.md has no section for ${GITHUB_REF_NAME#v}" >&2; exit 1; }
-          printf '\n## Install\n\nWith Homebrew on macOS 26 or later (Apple Silicon), built from source on your Mac:\n\n```sh\nbrew install %s/tap/backstage\nbackstage setup\n```\n\nAfter `brew upgrade backstage`, run `backstage setup` again. See the README for details.\n' "$GITHUB_REPOSITORY_OWNER" >> out/notes.md
+          printf '\n## Install\n\nWith Homebrew on macOS 27 (Apple Silicon), built from source on your Mac:\n\n```sh\nbrew install %s/tap/backstage\nbackstage setup\n```\n\nAfter `brew upgrade backstage`, run `backstage setup` again. See the README for details.\n' "$GITHUB_REPOSITORY_OWNER" >> out/notes.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.PUBLISH == 'true'
         with:

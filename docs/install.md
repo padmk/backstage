@@ -4,7 +4,7 @@ This page covers what Backstage needs, what `setup` does, updates and signing, u
 
 ## Requirements
 
-- A Mac with Apple silicon and macOS 26 or newer (the two latest versions). The app goes into `/Applications`, or into `~/Applications` for an account that cannot write there.
+- A Mac with Apple silicon and macOS 27. It builds and installs on macOS 26 too, but has not been tried with real apps there. The app goes into `/Applications`, or into `~/Applications` for an account that cannot write there.
 - The Xcode command line tools (`xcode-select --install`) to build it. Xcode itself is needed only for the tests.
 - An MCP client: setup registers with Claude Code and Codex, and prints the configuration for any other.
 

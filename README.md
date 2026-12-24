@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/padmk/backstage/releases/latest"><img src="https://img.shields.io/github/v/release/padmk/backstage" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/macOS-26%2B%20%C2%B7%20Apple%20silicon-black" alt="macOS 26 or newer on Apple silicon">
+  <img src="https://img.shields.io/badge/macOS-27%20%C2%B7%20Apple%20silicon-black" alt="macOS 27 on Apple silicon">
   <img src="https://img.shields.io/badge/Swift-6.2-black" alt="Swift 6.2">
   <img src="https://img.shields.io/badge/MCP-stdio-0a7ea4" alt="MCP server over stdio">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/padmk/backstage" alt="MIT license"></a>
@@ -69,7 +69,7 @@ In a [benchmark](bench/README.md#a-real-agent) of five small tasks, Claude Sonne
 
 ## Install
 
-You need a Mac with Apple silicon and macOS 26 or newer, and the Xcode command line tools (`xcode-select --install`). With [Homebrew](https://brew.sh):
+You need a Mac with Apple silicon and macOS 27, and the Xcode command line tools (`xcode-select --install`). With [Homebrew](https://brew.sh):
 
 ```sh
 brew install padmk/tap/backstage
