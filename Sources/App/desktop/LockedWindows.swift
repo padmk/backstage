@@ -7,10 +7,8 @@
 import AppKit
 import Synchronization
 
-private typealias MainConnection = @convention(c) () -> Int32
 private typealias CaptureWindowList = @convention(c) (Int32, UnsafeMutablePointer<CGWindowID>, Int32, UInt32) -> Unmanaged<CFArray>?
 
-private let mainConnection = lookUp("SLSMainConnectionID", as: MainConnection.self, in: skyLight)
 private let captureWindowList = lookUp("SLSHWCaptureWindowList", as: CaptureWindowList.self, in: skyLight)
 var lockedCaptureAvailable: Bool { mainConnection != nil && captureWindowList != nil }
 

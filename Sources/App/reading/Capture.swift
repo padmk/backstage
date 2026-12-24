@@ -15,9 +15,7 @@ struct CapturedWindow: Sendable {
 }
 private let maxFrameDifference: CGFloat = 24
 
-private typealias MainConnection = @convention(c) () -> Int32
 private typealias AssociatedWindows = @convention(c) (Int32, CGWindowID) -> Unmanaged<CFArray>?
-private let mainConnection = lookUp("SLSMainConnectionID", as: MainConnection.self, in: skyLight)
 private let associatedWindows = lookUp("SLSCopyAssociatedWindows", as: AssociatedWindows.self, in: skyLight)
 let attachedWindowsAreKnown = mainConnection != nil && associatedWindows != nil
 

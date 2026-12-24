@@ -59,4 +59,27 @@ import Testing
     read.note(7, says: false)
     #expect(read.isNews(7))
   }
+
+  // What a look without the text means: only a read that was whole, new and not left open by a picture shows that it is gone.
+  @Test func missingTextIsGoneOnlyWhenNothingLeavesItOpen() {
+    func judge(gone: Bool = true, _ picture: PictureLook? = nil, misses: Int = 0, saysNothing: Bool = false, isOld: Bool = false, isComplete: Bool = true) -> String {
+      switch judgeMissing(gone: gone, picture: picture, pictureMisses: misses, saysNothing: saysNothing, isOld: isOld, isComplete: isComplete) {
+      case .shown: "shown"
+      case .absent: "absent"
+      case .missedOnce: "missed once"
+      case .unsure(let note, let seen): (seen ? "seen, " : "") + (note == oldTreeNote ? "old" : String(note.prefix(15)))
+      }
+    }
+    #expect(judge() == "absent")
+    #expect(judge(isComplete: false) == "The app answere")
+    #expect(judge(isOld: true, isComplete: false) == "old")
+    #expect(judge(.nothing, misses: 1) == "missed once")
+    #expect(judge(.nothing, misses: 2) == "absent")
+    #expect(judge(.unknown, saysNothing: true) == "This view shows")
+    #expect(judge(.unknown) == "absent")
+    // While it is waited to come, a missing picture leaves nothing open.
+    #expect(judge(gone: false, .nothing, misses: 1) == "absent")
+    #expect(judge(gone: false, .unknown, saysNothing: true) == "absent")
+    #expect(judge(gone: false, isOld: true) == "old")
+  }
 }

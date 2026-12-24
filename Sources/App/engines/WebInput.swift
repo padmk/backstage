@@ -245,7 +245,7 @@ func pageTextReply(_ element: AXUIElement, wanted: String, before: String, isFor
   guard isRead else { return unreadableReply("accessibility") }
   let wasEmpty = wanted.isEmpty && saysSame(now, wanted, isFormatted: isFormatted)
   guard now != before || wanted == before || wasEmpty else {
-    throw HelperError(code: "outcome_unknown", message: "The app accepted the text, but the field still shows the old value. Read the state before trying again.")
+    throw textNotShown
   }
   // The page kept something else, such as a shortened text, which a plan must not go on to send.
   return saysSame(now, wanted, isFormatted: isFormatted) ? ["delivery": "accessibility", "verified": true] : ["delivery": "accessibility", "verified": false, "value": clamped(now)]

@@ -18,6 +18,8 @@ private func requireFocus(in window: AXUIElement, app: AppIdentity) throws {
   }
 }
 
+let textNotShown = HelperError(code: "outcome_unknown", message: "The app accepted the text, but the field still shows the old value. Read the state before trying again.")
+
 // Once text may have arrived, no later route runs, so nothing is inserted twice.
 func typeText(app: AppIdentity, params: JSON, session: AgentSession, elements: ActionElements) throws -> JSON {
   let text = try nonEmptyString(params, "text")
@@ -97,14 +99,14 @@ func typeText(app: AppIdentity, params: JSON, session: AgentSession, elements: A
         case .unreadable:
           return unreadableReply("value_appended_at_end")
         case .unchanged:
-          throw HelperError(code: "outcome_unknown", message: "The app accepted the text, but the field still shows the old value. Read the state before trying again.")
+          throw textNotShown
         }
       }
     }
   }
 
   guard !mayHaveArrived else {
-    throw HelperError(code: "outcome_unknown", message: "The app accepted the text, but the field still shows the old value. Read the state before trying again.")
+    throw textNotShown
   }
   if engine != .chromium || before == nil { try requireTextForKeys(text) }
   try focusForTyping(element, holding: before, over: left, app: app)

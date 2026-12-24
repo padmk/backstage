@@ -16,6 +16,9 @@ private typealias PostToPid = @convention(c) (pid_t, CGEvent) -> Void
 typealias SetWindowLocation = @convention(c) (CGEvent, CGPoint) -> Void
 private typealias WindowOfElement = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
 
+// This process's connection to the window server, which its calls about windows and Spaces ask for.
+let mainConnection: (@convention(c) () -> Int32)? = lookUp("SLSMainConnectionID", as: (@convention(c) () -> Int32).self, in: skyLight)
+
 // Unlike the public call, it also tells the system the input is live.
 private let postToPid = lookUp("SLEventPostToPid", as: PostToPid.self, in: skyLight)
 let setEventWindowLocation: SetWindowLocation? = lookUp("CGEventSetWindowLocation", as: SetWindowLocation.self, in: skyLight)

@@ -7,12 +7,10 @@ import HelperLink
 // for it. The numbers are small and given out in order, so they are tried one after another.
 
 private typealias ElementWithToken = @convention(c) (CFData) -> Unmanaged<AXUIElement>?
-private typealias MainConnection = @convention(c) () -> Int32
 private typealias DisplaySpaces = @convention(c) (Int32) -> Unmanaged<CFArray>?
 private typealias WindowSpaces = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
 
 private let elementWithToken = lookUp("_AXUIElementCreateWithRemoteToken", as: ElementWithToken.self, in: dlopen(nil, RTLD_NOW))
-private let mainConnection = lookUp("SLSMainConnectionID", as: MainConnection.self, in: skyLight)
 private let displaySpaces = lookUp("SLSCopyManagedDisplaySpaces", as: DisplaySpaces.self, in: skyLight)
 private let windowSpaces = lookUp("SLSCopySpacesForWindows", as: WindowSpaces.self, in: skyLight)
 
