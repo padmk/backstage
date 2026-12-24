@@ -48,7 +48,13 @@ func waitFor(app: AppIdentity, params: JSON, connection: Connection) throws -> J
     let isLast = readAt >= end
     // On a locked screen the text is looked for in the window's picture.
     let isLocked = wait.role == nil && worksInLockedWindows() && worksOnLockedWindows("get_window_state", params: wait.scope)
-    let look = try isLocked ? wait.lookWhileLocked(isLast: isLast, showing: shown) : wait.look(isLast: isLast)
+    let look: TextLook
+    do {
+      look = try isLocked ? wait.lookWhileLocked(isLast: isLast, showing: shown) : wait.look(isLast: isLast)
+    } catch let error as HelperError where error.code == "window_not_found" && !wait.gone && !isLast {
+      // The window may be on its way. For what is to go, one that is not there may as well be a wrong title.
+      look = .absent
+    }
 
     var reply: JSON = ["found": false, "waited_ms": Int((Date().timeIntervalSince(end) + timeout) * 1000)]
     var isMissedOnce = false
@@ -113,7 +119,7 @@ private struct TextWait {
   // Whether the last read of all rows was cut short; what it left out no later look at the rows in view tells.
   private var rowsWereCut = false
   // A window behind the front one that was there before, such as an older one with "Done", does not show that what is waited for
-  // has come, unless it was seen without it. Otherwise it counts once the time is up.
+  // has come, unless it was seen without it or the agent's last action worked in it. Otherwise the reply only mentions it once the time is up.
   private var others: OlderWindows
 
   init(app: AppIdentity, params: JSON, connection: Connection, end: Date) throws {
@@ -125,7 +131,7 @@ private struct TextWait {
     self.connection = connection
     self.end = end
     mintedFrom = connection.session.table.nextFreeNumber
-    others = OlderWindows(app: app)
+    others = OlderWindows(app: app, actedIn: connection.session.lock.withLock { connection.session.actedWindows[app.pid] })
   }
 
   private func underLock<Result>(_ body: () throws -> Result) throws -> Result {
@@ -137,14 +143,17 @@ private struct TextWait {
   }
 
   mutating func lookWhileLocked(isLast: Bool, showing shown: ShownForRequest) throws -> TextLook {
+    var older: LockedWindow?
     let found = try underLock {
       shown.begin()
-      return try lockedLine(containing: text, app: app, params: scope, onlyFront: gone) { number, says in
-        others.note(number, says: says, looksNeeded: 2)
-        return isLast || others.isNews(number)
+      return try lockedLine(containing: text, app: app, params: scope, onlyFront: gone) { window, says in
+        others.note(window.number, says: says, looksNeeded: 2)
+        if isLast, says, older == nil { older = window }
+        return others.isNews(window.number)
       }
     }
     pictureMisses = found == nil ? pictureMisses + 1 : 0
+    if found == nil, let older { return .unsure(saidBefore(in: older.title)) }
     guard let found else { return gone && pictureMisses < 2 ? .missedOnce : .absent }
     var fields: JSON = ["line": found.line.shown]
     if let other = found.otherWindow { fields.merge(inOtherWindow(other)) { _, new in new } }
@@ -154,10 +163,12 @@ private struct TextWait {
   mutating func look(isLast: Bool) throws -> TextLook {
     let read = try underLock { try readElements(isLast: isLast) }
     let isWholeApp = ["window", "root"].allSatisfy { scope[$0] == nil } && ["menu_bar", "menu_extras"].allSatisfy { scope[$0] as? Bool != true }
+    var older: String?
     // Not at once: what the front window is about to show must not be taken from another one that says the same.
     if read.line == nil, !gone, isWholeApp, isLast || Date().timeIntervalSince(started) >= otherWindowsAfterSeconds,
        let other = try underLock({ try lineInOtherWindow(isLast: isLast) }) {
-      return .shown(["line": other.line].merging(inOtherWindow(other.title)) { _, new in new })
+      if other.isNews { return .shown(["line": other.line].merging(inOtherWindow(other.title)) { _, new in new }) }
+      older = saidBefore(in: other.title)
     }
     // A view that shows no elements can still show the text.
     let isPictured = role == nil && isOpaque(read.tree)
@@ -171,8 +182,10 @@ private struct TextWait {
       // Its number was given up when it is waited to be gone.
       return read.isOld ? .unsure(oldTreeNote, seen: true) : .shown(gone ? [:] : ["line": line.trimmingCharacters(in: .whitespaces)])
     }
-    return judgeMissing(gone: gone, picture: isPictured ? picture : nil, pictureMisses: pictureMisses, saysNothing: saysNothing(read.tree),
-                        isOld: read.isOld || others.hasUnseen, isComplete: read.isComplete && !others.wereCut)
+    let judged = judgeMissing(gone: gone, picture: isPictured ? picture : nil, pictureMisses: pictureMisses, saysNothing: saysNothing(read.tree),
+                              isOld: read.isOld || others.hasUnseen, isComplete: read.isComplete && !others.wereCut)
+    if case .shown = judged { return judged }
+    return older.map { .unsure($0) } ?? judged
   }
 
   private mutating func readElements(isLast: Bool) throws -> (line: String?, tree: RenderedTree, isComplete: Bool, isOld: Bool) {
@@ -197,12 +210,13 @@ private struct TextWait {
     return (line, tree, tree.partialReason == nil && !rowsWereCut, look.mayBeOld)
   }
 
-  // The first window behind the front one that says it and is new or did not say it before. Once the time is up any counts.
-  private mutating func lineInOtherWindow(isLast: Bool) throws -> (line: String, title: String)? {
+  // The first window behind the front one that says it and is new or did not say it before. Once the time is up, any that
+  // says it when there is none.
+  private mutating func lineInOtherWindow(isLast: Bool) throws -> (line: String, title: String, isNews: Bool)? {
     let end = Date().addingTimeInterval(otherWindowsSeconds)
     let windows = windows(of: AXUIElementCreateApplication(app.pid))
     var seen = RenderedTree(lines: [])
-    var found: (line: String, title: String)?
+    var found: (line: String, title: String, isNews: Bool)?
     var withMoreRows: [Int] = []
     func look(at index: Int, allRows: Bool) throws {
       try currentConnection()?.throwIfStopped()
@@ -219,7 +233,8 @@ private struct TextWait {
       seen.fingerprints.merge(tree.fingerprints) { first, _ in first }
       if let line {
         if let number { others.note(number, says: true) }
-        if isLast || others.isNews(number, inRow: isInShortList(line, of: tree)) { found = (line, read.root.flatMap { stringAttribute($0, kAXTitleAttribute) } ?? "") }
+        let isNews = others.isNews(number, inRow: isInShortList(line, of: tree))
+        if isNews || isLast && found == nil { found = (line, read.root.flatMap { stringAttribute($0, kAXTitleAttribute) } ?? "", isNews) }
       } else if !tree.shortLists.isEmpty {
         withMoreRows.append(index)
         if let number, tree.partialReason == nil { others.noteBesidesRows(number) }
@@ -228,16 +243,20 @@ private struct TextWait {
       }
     }
     if isLast, windows.count > maxOtherWindows + 1 { others.wereCut = true }
-    for index in 1..<max(1, min(windows.count, maxOtherWindows + 1)) where found == nil { try look(at: index, allRows: false) }
+    for index in 1..<max(1, min(windows.count, maxOtherWindows + 1)) where found?.isNews != true { try look(at: index, allRows: false) }
     // Reading all rows takes long, so it is left for the end.
-    if isLast { for index in withMoreRows where found == nil { try look(at: index, allRows: true) } }
+    if isLast { for index in withMoreRows where found?.isNews != true { try look(at: index, allRows: true) } }
     // Once for all of them, so the number of the line that is told stays.
     settleLook(seen, shownLine: found?.line, mintedFrom: mintedFrom, pid: app.pid, table: session.table)
-    return found.map { ($0.line.trimmingCharacters(in: .whitespaces), $0.title) }
+    return found.map { ($0.line.trimmingCharacters(in: .whitespaces), $0.title, $0.isNews) }
   }
 }
 
 private func inOtherWindow(_ title: String) -> JSON { ["window": title, "note": "This is in another window than the one in front."] }
+
+private func saidBefore(in title: String) -> String {
+  "Only the window \"\(title)\" behind the front one says it, and it may have said so before the wait began. If that is what you wait for, go on."
+}
 
 // Whether the window has nothing to say beyond itself and its title bar.
 private func saysNothing(_ tree: RenderedTree) -> Bool {
@@ -283,9 +302,9 @@ struct OlderWindows {
   // Those that did not say it, except maybe in a row out of view.
   private var silentBesidesRows = Set<CGWindowID>()
 
-  init(app: AppIdentity) { self.init(Set(serverWindows().filter { $0.pid == app.pid }.map(\.id))) }
+  init(app: AppIdentity, actedIn window: CGWindowID?) { self.init(Set(serverWindows().filter { $0.pid == app.pid }.map(\.id)), actedIn: window) }
 
-  init(_ older: Set<CGWindowID>) { self.older = older }
+  init(_ older: Set<CGWindowID>, actedIn window: CGWindowID? = nil) { self.older = older.filter { $0 != window } }
 
   // Recognition misses a text now and then, so a picture needs a second look.
   mutating func note(_ number: CGWindowID, says: Bool, looksNeeded: Int = 1) {

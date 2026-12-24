@@ -125,7 +125,7 @@ The tag starts `.github/workflows/release.yml`. It builds the app and runs the t
 | `CoveredPages.swift` | Pages in windows others cover, and the window that shows its edge so that they draw |
 | `Sources/App/desktop/` | Apps and windows on the user's screen, and staying out of the way |
 | `Attention.swift` | Takes back an app's request for attention, so its icon stops hopping in the Dock |
-| `Apps.swift`, `HiddenApps.swift`, `OtherSpaces.swift` | Finding apps, starting them in the background and handing them files; what hidden apps cannot do; windows on other Spaces |
+| `Apps.swift`, `InstalledApps.swift`, `HiddenApps.swift`, `OtherSpaces.swift` | Finding apps, starting them in the background and handing them files; what hidden apps cannot do; windows on other Spaces |
 | `WindowManagement.swift`, `SystemDialogs.swift` | `list_windows`, `set_window`, `close`: displays, frames, layouts; what macOS itself asks or tells over everything, and putting away a crash notice |
 | `Presence.swift`, `PointerActivity.swift`, `UsersView.swift` | The user working in the target app, from the system's input times and the app each click, scroll and drag went to; keeping their windows on top |
 | `LockedWindows.swift`, `LockedText.swift` | The locked screen, and working in windows from their pictures while it is |

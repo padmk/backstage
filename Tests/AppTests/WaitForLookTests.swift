@@ -55,6 +55,8 @@ import Testing
     #expect(!others.isNews(7))
     others.note(7, says: false, looksNeeded: 2)
     #expect(others.isNews(7))
+    // What the agent did there may have shown before the wait began.
+    #expect(OlderWindows([7, 8], actedIn: 7).isNews(7) && !OlderWindows([7, 8], actedIn: 7).isNews(8))
     var read = OlderWindows([7])
     read.note(7, says: false)
     #expect(read.isNews(7))

@@ -6,6 +6,7 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 
 **Works now**
 
+- A name no app has, such as half of one, is refused with the names of the open apps, so an agent picks the one that is meant.
 - Windows on other Spaces and in full screen can be read, pressed, typed into and pictured, without the Space changing.
 - Pages in Chrome and other Chromium browsers are read as elements. Before, only a picture of them was.
 - Chromium and Electron windows that others cover whole can be read and report what changed.
@@ -29,7 +30,7 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 
 - A picture of a large window comes in 0.4 s instead of 2 s, and its small text is recognized: 131 lines instead of 2 in a 3440x1410 window of Blender.
 - A long table is read in 0.1 s instead of up to 18 s: it shows the rows in view and says how many there are.
-- `wait_for` finds text in the app's other windows too: within about 2 s when it comes up there, and at the end when an older window has said it all along.
+- `wait_for` finds text in the app's other windows too: within about 2 s when it comes up there, and at the end it mentions an older window that may have said it all along.
 - An agent that goes away in the middle of a long read frees the app at once.
 - Controls that are only drawn, and commands in the menu bar, are found after 1 s instead of 3.
 - An app an agent starts comes up wholly behind your front window when it has to show, and stays there, instead of beside it on a large display. Electron and Chromium apps are moved there within about 25 ms of their first window.
@@ -68,13 +69,19 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 - Putting a window into the Dock ran its animation over the user's windows. It no longer shows where that is the app's only window in sight.
 - Control characters in a text that goes out as keys could act as Enter or Escape. They are refused.
 - A page that moved the focus on while text was typed got the rest of it into another field. The typing stops there now.
-- Without a field named, `type_text` could go over what another agent had chosen meanwhile.
 - A picture of a window with a wider sheet, or of a small window in full screen, was scaled down, so a point taken from it missed.
 - The second press of a double click could reach another control that the first one had put there in a web page, or another command that the first one had made of the same control. It is not made then.
 - `wait_for` could find words of Backstage's own, such as those about a long list, and could miss at the very end what an older window says.
 - A password put into a field of a SwiftUI app or a WebKit page showed there and never reached the app or the page.
 - A name was looked for in every row of a long table for up to 10 s before the app's other windows were asked.
 - An app whose file and name differ, such as VoiceMemos.app, was started by one and then not found.
+- An app in a folder of its maker, such as `/Applications/Native Instruments`, or in your own `Applications` folder was called not installed. When no app has the name, the error lists those with a similar one.
+- `front_index` of `list_windows` did not follow the order of the windows on the screen. It does now, and only a window that shows there has one. While the screen was locked, the front window of an app could be mistaken for the same reason.
+- Of two running copies of an app the first was taken without a word. The error lists them now, to choose by pid.
+- `wait_for` with a `window` that is not open yet failed at once instead of waiting for it.
+- A plan went on after a ready operation had read back something else than asked for, such as a cell of Numbers. It stops there now with `value_differs`.
+- Formulas and dates written into Numbers were told as not verified.
+- `open_pane` sent you back from System Settings for a few seconds also when you had gone there yourself.
 
 ## 0.7.0
 

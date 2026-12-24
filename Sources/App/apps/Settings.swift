@@ -100,22 +100,15 @@ private let openPane = Operation(
     throw HelperError(code: "not_found", message: "There is no pane \(id). Use list_panes.")
   }
   let before = settingsWindowTitle()
-  let previous = onMain { NSWorkspace.shared.frontmostApplication }
   let configuration = NSWorkspace.OpenConfiguration()
   configuration.activates = false
   configuration.addsToRecentItems = false
   try beginEffect()
   NSWorkspace.shared.open(url, configuration: configuration)
-  // System Settings may take the focus while it starts; the app the user was in gets it back each time.
-  var focusReturned = false
   var title: String?
   let deadline = Date().addingTimeInterval(paneOpenSeconds)
   var settledSince: Date?
   while Date() < deadline {
-    if let previous, previous.bundleIdentifier != settingsBundleId,
-      onMain({ NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) == settingsBundleId {
-      focusReturned = bringForward(previous) || focusReturned
-    }
     title = settingsWindowTitle()
     // As System Settings starts it may show the pane it was left in first.
     if let title, !title.isEmpty, title == pane.name || before != nil && title != before {
@@ -127,7 +120,7 @@ private let openPane = Operation(
     sleep(seconds: 0.1)
   }
   var result: JSON = ["pane": pane.id, "window": title ?? "", "verified": settledSince != nil]
-  if focusReturned { result["focus_returned"] = true }
+  if settledSince == nil { result["check"] = "The window's title did not tell whether the pane opened. Look with get_window_state." }
   return result
 }
 

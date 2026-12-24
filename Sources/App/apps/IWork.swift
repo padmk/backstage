@@ -94,6 +94,7 @@ private func documentOperations(app: String, name: String) -> [Operation] {
       result["path"] = ""
       result["path_unknown"] = true
       result["verified"] = false
+      result["check"] = "\(name) did not say where the document is saved. Look with list_documents."
       return result
     }
     if path.isEmpty { result["imported"] = true }
@@ -236,7 +237,7 @@ private let setCell = Operation(
   guard cell.range(of: #"^[A-Z]{1,3}[1-9][0-9]{0,5}$"#, options: .regularExpression) != nil else {
     throw HelperError(code: "invalid_arguments", message: "cell must be an address such as B2.")
   }
-  return try run(findTable + #"""
+  return try run(findTable + holdsGiven + #"""
     const document = checkedDocument();
     const { sheet, table } = tableIn(document);
     const cell = table.cells.byName(args.cell);
@@ -244,12 +245,26 @@ private let setCell = Operation(
     changeBegins({ document: args.document_id, sheet: sheet.name(), table: table.name(), cell: args.cell });
     cell.value = args.value;
     const shown = cell.formattedValue();
-    const stored = cell.value();
     const result = { document: describe(document), sheet: sheet.name(), table: table.name(), cell: args.cell, shown: shown === null ? '' : shown };
-    result.verified = args.value === '' ? stored === null : (String(stored) === args.value || result.shown === args.value || (stored !== null && Number(args.value) === stored));
+    result.verified = holdsGiven(cell, args.value);
     return result;
     """#, app: numbersId, try checkedDocumentArguments(arguments.merging(["cell": cell]) { $1 }, app: numbersId, name: "Numbers"), name: "Numbers")
 }
+
+// Whether a cell holds what was typed into it. A formula shows its result, and a date the way the document writes dates.
+let holdsGiven = #"""
+  function holdsGiven(cell, given) {
+    const stored = cell.value();
+    if (given === '') return stored === null;
+    if (given.startsWith('=') && cell.formula()) return true;
+    if (stored instanceof Date) {
+      const two = (number) => String(number).padStart(2, '0');
+      if (given === stored.getFullYear() + '-' + two(stored.getMonth() + 1) + '-' + two(stored.getDate())) return true;
+    }
+    return String(stored) === given || cell.formattedValue() === given || (stored !== null && Number(given) === stored);
+  }
+
+  """#
 
 private let maxCells = 500
 
@@ -286,7 +301,7 @@ private let setCells = Operation(
 ) { arguments in
   var given = arguments
   given["values"] = try cellValues(try string(arguments, "values"))
-  return try run(findTable + #"""
+  return try run(findTable + holdsGiven + #"""
     const document = checkedDocument();
     const { sheet, table } = tableIn(document);
     const addresses = Object.keys(args.values).sort();
@@ -305,9 +320,7 @@ private let setCells = Operation(
       changeBegins(Object.assign({ writing: address, set: results.map((item) => item.cell) }, where));
       targets[index].value = value;
       const shown = targets[index].formattedValue();
-      const stored = targets[index].value();
-      const verified = value === '' ? stored === null : (String(stored) === value || shown === value || (stored !== null && Number(value) === stored));
-      results.push({ cell: address, shown: shown === null ? '' : shown, verified: verified });
+      results.push({ cell: address, shown: shown === null ? '' : shown, verified: holdsGiven(targets[index], value) });
     }
     return { document: describe(document), sheet: sheet.name(), table: table.name(), cells: results, verified: results.every((item) => item.verified) };
     """#, app: numbersId, try checkedDocumentArguments(given, app: numbersId, name: "Numbers"), name: "Numbers", timeout: 120)

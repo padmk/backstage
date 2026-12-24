@@ -451,9 +451,10 @@ def picture_with_a_sheet(app, call, _):
     seen = call("screenshot", {"text": True, **window})
     after = texts(seen)
     closed = call("press", {"name": "Cancel", "timeout": 8})
-    shift = max(abs(a - b) for a, b in zip(before["Drawing"], after.get("Drawing", [9999] * 4)))
+    # By its middle, since recognition puts the frame closer around the text one time than another.
+    shift = max(abs((a + c / 2) - (b + d / 2)) for a, c, b, d in ((before["Drawing"][i], before["Drawing"][i + 2], *(after.get("Drawing", [9999] * 4)[j] for j in (i, i + 2))) for i in (0, 1)))
     good = not (opened["status"] or seen["status"] or closed["status"]) and "Cancel" in after and shift <= 3
-    return {"status": not good, "out": f"moved by {shift}: {seen['out'][:500]}", "error": opened["error"] + seen["error"] + closed["error"]}
+    return {"status": not good, "out": f"moved by {shift}: {before['Drawing']} to {after.get('Drawing')}, {seen['out'][:500]}", "error": opened["error"] + seen["error"] + closed["error"]}
 
 
 def panel_point(app, call, _):
@@ -727,8 +728,13 @@ TRIALS = [
     ("window on another Space, a value", ("set_value", {"name": "Far", "value": "far away", "window": "Trial Away"}), said("far", "far away"), {"native"}),
     ("window on another Space, typing", plan(("set_value", {"name": "Far", "value": "far away", "window": "Trial Away"}), ("type_text", {"name": "Far", "text": " and back", "window": "Trial Away"})), said("far", "far away and back"), {"native"}),
     ("window on another Space, a point", ("click_at", {"name": "Press Away", "window": "Trial Away"}), said("away_pressed", "false"), {"native"}),
-    # Older windows may have said it all along, so they count only when the time is up.
-    ("wait for what an older window says", ("wait_for", {"text": "Press Small", "timeout": 2}), lambda app, reply: found(app, reply) and '"window":"Trial Minimized"' in reply["out"] and reply["seconds"] >= 2, {"native"}),
+    # Older windows may have said it all along, so they are only mentioned when the time is up.
+    ("wait for what an older window says", ("wait_for", {"text": "Press Small", "timeout": 2}),
+     lambda app, reply: '"found":false' in reply["out"] and "Trial Minimized" in reply["out"] and reply["seconds"] >= 2, {"native"}),
+    ("wait for what the window acted in says already", plan(("press", {"name": "Press Small", "window": "Trial Minimized"}), ("wait_for", {"text": "Press Small", "timeout": 6})),
+     lambda app, reply: '"completed":2' in reply["out"] and reply["seconds"] < 5, {"native"}),
+    ("wait in a window that is not open yet", plan(("press", {"name": "Open Later", "window": "Trial AppKit"}), ("wait_for", {"text": "Came Later", "window": "Trial Later", "timeout": 10})),
+     lambda app, reply: '"completed":2' in reply["out"] and 1.5 <= reply["seconds"] < 9, {"native"}),
     ("wait for what an older window says anew", plan(("press", {"name": "Tell Later", "window": "Trial AppKit"}), ("wait_for", {"text": "Told At Last", "timeout": 15})),
      lambda app, reply: '"completed":2' in reply["out"] and '"window":"Trial AppKit"' in reply["out"] and 3 <= reply["seconds"] < 9, {"native"}),
     ("save panel", plan(("press", {"name": "Save Trial…", "window": "Trial AppKit"}), ("press", {"name": "Save", "timeout": 8})), lambda app, reply: reply["status"] == 0 and app.events("saved")[-1:] != [] and app.events("saved")[-1].endswith("/trial"), {"native"}),
@@ -739,7 +745,9 @@ TRIALS = [
     ("picture of a window with a sheet", picture_with_a_sheet, None, {"native"}),
     ("open panel", plan(("press", {"name": "Open Trial…", "window": "Trial AppKit"}), ("press", {"name": "Cancel", "timeout": 8})), said("opened", "cancelled"), {"native"}),
     ("hidden app", hidden, None, ALL),
-    ("wait for text", ("wait_for", {"text": "presses: ", "timeout": 5}), found, ALL),
+    ("wait for text", ("wait_for", {"text": "presses: ", "timeout": 5}), found, ALL - {"native"}),
+    # Its other windows may be in front by now.
+    ("wait for text", ("wait_for", {"text": "presses: ", "timeout": 5, "window": "Trial Form"}), found, {"native"}),
     ("a plan stopped in the middle", interrupted, None, ALL),
     ("a long read stopped in the middle", interrupted_read, None, {"native"}),
     ("move the window", move_unseen, None, ALL),
@@ -768,7 +776,7 @@ QUICK = {
     "windows": ("hidden ", "picture of a hidden", "show behind", "minimized", "window on another Space", "move the window",
                 "popover", "dialog", "save panel", "picture of a window with a sheet", "open panel", "put away in the Dock"),
     "dock": ("hidden app", "move the window", "put away in the Dock"),
-    "wait": ("control that", "wait for", "a plan stopped", "a long read stopped"),
+    "wait": ("control that", "wait for", "wait in", "a plan stopped", "a long read stopped"),
     "cancel": ("a plan stopped", "a long read stopped"),
 }
 

@@ -55,7 +55,7 @@ EventKit reads leave focus alone, including when you switch to the app during a 
 
 ## How each operation proves it worked
 
-Every operation that changes something reads its result back through the same route and returns `verified: true` only when the read matches what was asked. `verified` means the postcondition was observed on this Mac, not that iCloud has synced it.
+Every operation that changes something reads its result back through the same route and returns `verified: true` only when the read matches what was asked. `verified` means the postcondition was observed on this Mac, not that iCloud has synced it. `verified: false` means that the app holds something else than asked for, which stops a plan, unless `check` says that the result could not be read back.
 
 A script that times out, a change cancelled while it runs (its script child is stopped) or a failed read-back after a change returns `outcome_unknown`. Each script says when it reaches its first command that may change something (`changeBegins` in `Sources/App/apps/Scripting.swift`, with what identifies the change, such as the document, the sheet and the cell): from then on every failure, whatever the app answered, is `outcome_unknown` naming those, while a failure before it, such as a cell that does not exist, keeps its own code and changed nothing. A shortcut that stops with an error is `outcome_unknown` too, since its actions may have run; a request cancelled before it acts returns `cancelled` and changes nothing: an Apple event already delivered cannot be called back, so the item may exist. Nothing retries a change or falls back to another route by itself, which would create duplicates; the agent reads the state first.
 

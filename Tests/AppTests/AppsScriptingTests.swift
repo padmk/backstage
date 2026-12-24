@@ -25,6 +25,14 @@ private let awkward = "quote \" apostrophe ' newline \n backslash \\ dash -- dol
         return ((count of argv) as text) & "|" & (item 1 of argv) & "|" & (item 2 of argv)
       end main
       """
+    // What a cell of Numbers holds against what was typed into it, since a plan stops where they differ.
+    let cells = """
+      const cell = (stored, shown, formula) => ({ value: () => stored, formattedValue: () => shown, formula: () => formula || null });
+      return [holdsGiven(cell(3, '3', '=A1+B1'), '=A1+B1'), holdsGiven(cell(new Date(2026, 0, 5), '5 Jan 2026'), '2026-01-05'), holdsGiven(cell(0.1, '10%'), '10%'),
+        holdsGiven(cell(7, '7'), '07'), holdsGiven(cell(null, null), ''), holdsGiven(cell(new Date(2026, 0, 2), '1/2/2026'), '1/2'),
+        holdsGiven(cell('=SUM(', '=SUM('), '=SUM(A1'), holdsGiven(cell(5, '5'), '6')];
+      """
+    #expect(try runScript(holdsGiven + cells, target: "osascript", timeout: firstStart) as? [Bool] == [true, true, true, true, true, false, false, false])
     #expect(try runAppleScript(source, arguments: [awkward, ""], target: "osascript", timeout: firstStart) == "2|\(awkward)|")
   }
 

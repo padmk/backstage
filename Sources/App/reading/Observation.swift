@@ -138,6 +138,7 @@ func serve(_ app: AppIdentity, in session: AgentSession) {
     guard let previous, previous != start else { return false }
     session.lastReads[app.pid] = nil
     session.writtenFields[app.pid] = nil
+    session.actedWindows[app.pid] = nil
     return true
   }
   if replaced { session.table.forget(numbersFrom: 0, pid: app.pid, keeping: []) }

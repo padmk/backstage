@@ -81,6 +81,25 @@ private struct PlanStop: Error {
   init(failure: JSON) { shared = SharedJSON(failure) }
 }
 
+// Why a step that ran ends the plan all the same: a later one would build on what is wrong or in doubt, or send it off.
+func planFailure(of tool: String, outcome: JSON) -> JSON? {
+  // An action the app answered with an error may have worked or not.
+  if let appError = outcome[appErrorKey] as? String { return ["code": "outcome_unknown", "message": appError] }
+  let isRefuted = outcome["verified"] as? Bool == false
+  if isRefuted, let value = outcome["value"] as? String {
+    return ["code": "value_differs", "message": "The element now shows \"\(value)\" instead of the value given, so the plan stopped. Set a value the app takes, or go on if this one is right."]
+  }
+  // An operation read back something else than asked for. One that could not tell says so in `check`.
+  if tool == "run_operation", isRefuted, outcome["check"] == nil {
+    return ["code": "value_differs", "message": "The app holds something else than asked for, as `result` shows, so the plan stopped. Correct it, or go on if this is right.", "result": outcome]
+  }
+  // The same goes for a doubt, such as about which field took the text.
+  if ["set_value", "type_text", "set_window"].contains(tool) && isRefuted || tool == "select_text", let doubt = outcome["note"] as? String {
+    return ["code": "outcome_unknown", "message": doubt]
+  }
+  return nil
+}
+
 func runActions(params: JSON, session: AgentSession, connection: Connection) throws -> JSON {
   let all = try steps(of: params)
   return try session.table.guardingNumbers { try run(all, session: session, connection: connection) }
@@ -106,18 +125,8 @@ private func run(_ all: [Step], session: AgentSession, connection: Connection) t
       try connection.throwIfStopped()
       var outcome = try body()
       outcome["tool"] = step.tool
-      // An action the app answered with an error may have worked or not, so later steps would act on an unknown state.
-      if let appError = outcome[appErrorKey] as? String {
-        throw PlanStop(failure: ["step": step.index + 1, "tool": step.tool, "code": "outcome_unknown", "message": appError])
-      }
-      // The field holds something else than the plan asked for, and a later step may send it off.
-      if let value = outcome["value"] as? String, outcome["verified"] as? Bool == false {
-        throw PlanStop(failure: ["step": step.index + 1, "tool": step.tool, "code": "value_differs",
-                                 "message": "The element now shows \"\(value)\" instead of the value given, so the plan stopped. Set a value the app takes, or go on if this one is right."])
-      }
-      // The same goes for a doubt, such as about which field took the text.
-      if ["set_value", "type_text", "set_window"].contains(step.tool) && outcome["verified"] as? Bool == false || step.tool == "select_text", let doubt = outcome["note"] as? String {
-        throw PlanStop(failure: ["step": step.index + 1, "tool": step.tool, "code": "outcome_unknown", "message": doubt])
+      if let failure = planFailure(of: step.tool, outcome: outcome) {
+        throw PlanStop(failure: ["step": step.index + 1, "tool": step.tool].merging(failure) { $1 })
       }
       // What a step says beyond its own evidence is in the plan's `state`.
       outcome["action"] = nil

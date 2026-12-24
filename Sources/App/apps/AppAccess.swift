@@ -145,7 +145,7 @@ func requireGrant(for operation: String, of appBundleId: String) throws {
 }
 
 func grantMissing(_ name: String) -> HelperError {
-  HelperError(code: "permission_missing", message: "macOS has not been asked yet whether Backstage may use \(name). Ask the user to allow it in Backstage, under Settings > Faster in these apps. Backstage does not show that prompt during a task.")
+  HelperError(code: "permission_missing", message: "macOS has not been asked yet whether Backstage may use \(name). Ask the user to allow it in Backstage, under Settings > Faster in these apps. Backstage does not show that prompt during a task. Meanwhile \(name) can be used through its window, with get_window_state, press and the other tools.")
 }
 
 func grantDenied(_ name: String) -> HelperError {

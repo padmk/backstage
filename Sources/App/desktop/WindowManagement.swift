@@ -59,7 +59,6 @@ struct ServerWindow {
   let pid: pid_t
   let frame: CGRect
   let onScreen: Bool
-  let order: Int
   // Known only with Screen Recording, and only used to tell a document window from an app's own helper windows.
   let named: Bool
 }
@@ -71,17 +70,22 @@ func windowOrigin(_ number: CGWindowID) -> CGPoint? {
   return CGRect(dictionaryRepresentation: box as CFDictionary)?.origin
 }
 
-// The windows the window server knows, front to back, also while the app does not answer: the ordinary ones (layer 0) or those on these layers.
+// The place of each window that shows on the screen, from the front. Only a list of those alone comes in that order.
+func placesOnScreen() -> [CGWindowID: Int] {
+  Dictionary(WindowOrder.now().windows.enumerated().map { ($1.number, $0) }) { first, _ in first }
+}
+
+// The windows the window server knows, in no order, also while the app does not answer: the ordinary ones (layer 0) or those on these layers.
 func serverWindows(layers: Range<Int> = 0..<1) -> [ServerWindow] {
   let all = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]]) ?? []
-  return all.enumerated().compactMap { order, info in
+  return all.compactMap { info in
     guard let layer = info[kCGWindowLayer as String] as? Int, layers.contains(layer),
       let id = info[kCGWindowNumber as String] as? CGWindowID,
       let pid = info[kCGWindowOwnerPID as String] as? pid_t,
       let box = info[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: box as CFDictionary),
       frame.width > 1, frame.height > 1
     else { return nil }
-    return ServerWindow(id: id, pid: pid, frame: PeekingWindow.home(of: id).map { CGRect(origin: $0, size: frame.size) } ?? frame, onScreen: info[kCGWindowIsOnscreen as String] as? Bool == true, order: order,
+    return ServerWindow(id: id, pid: pid, frame: PeekingWindow.home(of: id).map { CGRect(origin: $0, size: frame.size) } ?? frame, onScreen: info[kCGWindowIsOnscreen as String] as? Bool == true,
                         named: !((info[kCGWindowName as String] as? String) ?? "").isEmpty)
   }
 }
@@ -122,7 +126,9 @@ func listWindows(params: JSON) throws -> JSON {
   // Accessibility's windows, asked for once per process.
   var enriched: [pid_t: [CGWindowID: (element: AXUIElement, index: Int)]] = [:]
   var entries: [JSON] = []
-  for window in serverWindows() {
+  // Front to back, and then those that do not show.
+  let places = placesOnScreen()
+  for window in serverWindows().sorted(by: { places[$0.id, default: .max] < places[$1.id, default: .max] }) {
     guard let running = apps[window.pid], running.activationPolicy != .prohibited else { continue }
     if let only, window.pid != only.pid { continue }
     let app = identity(of: running)
@@ -138,9 +144,10 @@ func listWindows(params: JSON) throws -> JSON {
     if !window.onScreen, namesKnown ? !window.named : window.frame.height < 60, known == nil { continue }
     var entry: JSON = [
       "id": Int(window.id), "app": app.name, "bundle_id": app.bundleId,
-      "frame": window.frame.json, "front_index": window.order, "on_screen": window.onScreen,
+      "frame": window.frame.json, "on_screen": window.onScreen,
       "app_hidden": running.isHidden,
     ]
+    entry["front_index"] = places[window.id]
     if access != .allowed { entry["access"] = access.rawValue }
     if let display = displayContaining(window.frame, in: allDisplays) { entry["display"] = Int(display.id) }
     // Window details only for the process the access was decided for.

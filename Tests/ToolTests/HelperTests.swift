@@ -168,7 +168,8 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
     let listed = try #require(try apps(setup.server).first { $0["bundle_id"] as? String == finder })
     #expect(listed["access"] as? String == "excluded")
     for app in [finder, "Finder", "fInDeR", String(listed["pid"] as? Int ?? 0)] {
-      #expect(textOf(try setup.server.call("get_window_state", ["app": app])).hasPrefix("not_allowed: The user excluded Finder"), "\(app)")
+      let answer = textOf(try setup.server.call("get_window_state", ["app": app]))
+      #expect(answer.hasPrefix("not_allowed: The user excluded Finder"), "\(app): \(answer)")
     }
   }
 
@@ -397,7 +398,12 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
 
   @Test func readingAnAppThatIsNotInstalledSaysSo() throws {
     let setup = try Setup()
-    #expect(textOf(try setup.server.call("get_window_state", ["app": "No Such App 123"])).hasPrefix("app_not_found: No Such App 123 is not installed"))
+    // The open apps come with it, so the agent can tell which one half a name stands for.
+    for tool in ["get_window_state", "press", "launch_app"] {
+      let arguments: Object = tool == "press" ? ["app": "No Such App 123", "name": "OK"] : ["app": "No Such App 123"]
+      let refusal = textOf(try setup.server.call(tool, arguments))
+      #expect(refusal.hasPrefix("app_not_found: No Such App 123 is not installed") && refusal.contains("Open now: "))
+    }
   }
 
   @Test func theDockIsNotReachableAsAnApp() throws {

@@ -130,7 +130,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     date.dateValue = Date(timeIntervalSince1970: 0)
     date.setAccessibilityLabel("Day")
     let views = NSStackView(views: [
-      button("Tell Later", #selector(tellLater)), told, button("Show Popover", #selector(showPopover)), button("Open Trial…", #selector(open)), button("Save Trial…", #selector(save)), button("Go On", #selector(goOn)),
+      button("Tell Later", #selector(tellLater)), told, button("Open Later", #selector(openLater)), button("Show Popover", #selector(showPopover)), button("Open Trial…", #selector(open)), button("Save Trial…", #selector(save)), button("Go On", #selector(goOn)),
       combo, date, NSSearchField(), scroll, canvas,
     ])
     views.orientation = .vertical
@@ -197,6 +197,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
   @objc func statusCommand() { log("status") }
   @objc func pressSmall(_ sender: NSButton) { log("small_pressed", "\(sender.window?.isMiniaturized == true)") }
   @objc func tellLater() { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.told.stringValue = "Told At Last" } }
+  // Gone again afterwards, so it stands in nobody's way.
+  @objc func openLater() {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+      let later = self.window("Trial Later", NSStackView(views: [NSTextField(labelWithString: "Came Later")]), x: 1000)
+      later.orderBack(nil)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 4) { later.orderOut(nil) }
+    }
+  }
   // Another command from the first click on.
   @objc func goOn(_ sender: NSButton) { log("went", sender.title); sender.title = "Pay" }
   @objc func insidePopover() { log("popover"); popover.close() }

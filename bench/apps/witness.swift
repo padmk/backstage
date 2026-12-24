@@ -89,7 +89,8 @@ func idle() -> Double {
 }
 
 var order: [Seen] = [], shown: [Int] = [], sawInput = idle(), front = NSWorkspace.shared.frontmostApplication?.processIdentifier, pointer = CGEvent(source: nil)?.location ?? .zero
-var hopsSince: Double?, toldHops = false
+// One that is there from the start is not of the trial.
+var hopsSince: Double?, toldHops = isHopping()
 var samples = 0, changed = Date().timeIntervalSince1970, reported = 0.0
 
 // The Dock lays a transparent window over the whole screen while an icon hops.

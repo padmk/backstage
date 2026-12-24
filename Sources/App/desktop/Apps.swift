@@ -32,28 +32,60 @@ func visibleApps() -> [NSRunningApplication] {
   onMain { NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular } }
 }
 
+// Those agents may use.
+func openAppNames() -> [String] {
+  visibleApps().map { identity(of: $0) }.filter { AccessGate.access($0) == .allowed }.map(\.name)
+}
+
 func identity(of app: NSRunningApplication, name fallback: String? = nil) -> AppIdentity {
   AppIdentity(
     pid: app.processIdentifier, bundleId: app.bundleIdentifier ?? "", name: app.localizedName ?? fallback ?? app.bundleIdentifier ?? "app",
     processStart: processStart(of: app), path: app.bundleURL?.path)
 }
 
+// What a request can name a running app by.
+struct RunningCopy {
+  let pid: pid_t
+  var name: String?
+  var bundleId: String?
+  var path: String?
+}
+
+extension RunningCopy {
+  init(_ app: NSRunningApplication) {
+    self.init(pid: app.processIdentifier, name: app.localizedName, bundleId: app.bundleIdentifier, path: app.bundleURL?.path)
+  }
+}
+
+// Those a query names, by bundle id before name. Several are never told apart by which one started first.
+func copies(of query: String, among apps: [RunningCopy]) -> [RunningCopy] {
+  let lowered = query.lowercased()
+  let ways: [(RunningCopy) -> Bool] = [
+    { $0.bundleId?.lowercased() == lowered },
+    { $0.name?.lowercased() == lowered },
+    // Launching takes the name of its file too, which can differ: VoiceMemos.app is called Voice Memos.
+    { $0.path.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent.lowercased() } == lowered },
+    { String($0.pid) == query },
+  ]
+  return ways.lazy.map { apps.filter($0) }.first { !$0.isEmpty } ?? []
+}
+
 // Apps with a Dock icon first. An app without one, such as Control Center, is reachable only when it has items
 // in the menu bar, which are often its only interface; system processes such as the Dock stay out of reach.
 func resolve(_ query: String) throws -> AppIdentity {
-  let lowered = query.lowercased()
-  let find = { (apps: [NSRunningApplication]) in
-    apps.first { $0.bundleIdentifier?.lowercased() == lowered }
-      ?? apps.first { $0.localizedName?.lowercased() == lowered }
-      // Launching takes the name of its file too, which can differ: VoiceMemos.app is called Voice Memos.
-      ?? apps.first { $0.bundleURL?.deletingPathExtension().lastPathComponent.lowercased() == lowered }
-      ?? Int(query).flatMap { pid in apps.first { Int($0.processIdentifier) == pid } }
+  let all = onMain { NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }.map { (app: RunningCopy($0), policy: $0.activationPolicy) } }
+  var matches = copies(of: query, among: all.filter { $0.policy == .regular }.map(\.app))
+  if matches.isEmpty { matches = copies(of: query, among: all.filter { $0.policy == .accessory }.map(\.app)).filter { hasMenuExtras(pid: $0.pid) } }
+  let isInBackground = matches.isEmpty && !copies(of: query, among: all.map(\.app)).isEmpty
+  // An app also goes by the other names it has in Finder. One that fits none is refused with those it may stand for.
+  if matches.isEmpty, !isInBackground, Int(query) == nil, let id = Bundle(url: try installedApp(query))?.bundleIdentifier {
+    matches = copies(of: id, among: all.filter { $0.policy == .regular }.map(\.app))
   }
-  let match = find(visibleApps()) ?? find(onMain { NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .accessory } })
-    .flatMap { app in hasMenuExtras(pid: app.processIdentifier) ? app : nil }
-  guard let match else {
-    let isRunning = find(onMain { NSWorkspace.shared.runningApplications }) != nil
-    throw HelperError(code: "app_not_found", message: isRunning ? "\(query) runs, but in the background only: it has no window and nothing in the menu bar. launch_app may have it open one."
+  guard matches.count < 2 else {
+    throw HelperError(code: "ambiguous", message: "\(matches.count) running apps are called \(query): \(matches.map { "pid \($0.pid) (\($0.path ?? $0.bundleId ?? "unknown"))" }.joined(separator: ", ")). Give the pid as app.")
+  }
+  guard let match = matches.first.flatMap({ copy in onMain { NSRunningApplication(processIdentifier: copy.pid) } }) else {
+    throw HelperError(code: "app_not_found", message: isInBackground ? "\(query) runs, but in the background only: it has no window and nothing in the menu bar. launch_app may have it open one."
       : "\(query) is not running. Use launch_app first.")
   }
   return identity(of: match)
@@ -68,8 +100,8 @@ func resolveStarting(_ query: String, session: AgentSession, connection: Connect
   } catch let error as HelperError where error.code == "app_not_found" {
     let reply = try launch(query, session: session, connection: connection)
     // One that runs in the background only has nothing to look at.
-    guard reply["already_running"] == nil, let bundleId = reply["bundle_id"] as? String else { throw error }
-    let app = try resolve(bundleId)
+    guard reply["already_running"] == nil, let pid = reply["pid"] as? Int else { throw error }
+    let app = try resolve(String(pid))
     let application = AXUIElementCreateApplication(app.pid), deadline = Date().addingTimeInterval(firstWindowSeconds)
     while AXIsProcessTrusted(), windows(of: application).isEmpty, Date() < deadline {
       try connection.throwIfStopped()
@@ -86,21 +118,6 @@ func notingStart(of app: AppIdentity, in reply: JSON) -> JSON {
 
 private func hasMenuExtras(pid: pid_t) -> Bool {
   AXIsProcessTrusted() && attribute(AXUIElementCreateApplication(pid), "AXExtrasMenuBar") != nil
-}
-
-// Only names, never paths, so a request cannot point the helper at a bundle of its choosing.
-func installedApp(_ query: String) throws -> URL {
-  guard !query.contains("/"), !query.contains("\0") else {
-    throw HelperError(code: "invalid_request", message: "Give an app name or bundle id, not a path.")
-  }
-  let url: URL? = onMain {
-    NSWorkspace.shared.urlForApplication(withBundleIdentifier: query)
-      ?? ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"].lazy
-        .map { URL(fileURLWithPath: "\($0)/\(query).app") }
-        .first { FileManager.default.fileExists(atPath: $0.path) }
-  }
-  guard let url else { throw HelperError(code: "app_not_found", message: "\(query) is not installed.") }
-  return url
 }
 
 func installedIdentity(_ url: URL) throws -> AppIdentity {

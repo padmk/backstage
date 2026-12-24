@@ -51,10 +51,10 @@ func lockedWindowState(app: AppIdentity, params: JSON) throws -> JSON {
 // The line that holds the text, in the window asked for or in any of the first ones, whose title comes with it when it is
 // not the front one. What is to go away is looked for in the front one alone, as on an unlocked screen. `counts` decides for one
 // behind it, from its number and whether it says the text.
-func lockedLine(containing text: String, app: AppIdentity, params: JSON, onlyFront: Bool, counts: (CGWindowID, Bool) -> Bool) throws -> (line: RecognizedLine, otherWindow: String?)? {
+func lockedLine(containing text: String, app: AppIdentity, params: JSON, onlyFront: Bool, counts: (LockedWindow, Bool) -> Bool) throws -> (line: RecognizedLine, otherWindow: String?)? {
   for (index, window) in try searchedWindows(app: app, params: params).prefix(onlyFront ? 1 : maxWindows).enumerated() {
     let line = try recognizedLines(in: lockedImage(of: window)).first { plain($0.text).contains(plain(text)) }
-    if index == 0 ? line != nil : counts(window.number, line != nil), let line { return (line, index == 0 ? nil : window.title) }
+    if index == 0 ? line != nil : counts(window, line != nil), let line { return (line, index == 0 ? nil : window.title) }
   }
   return nil
 }

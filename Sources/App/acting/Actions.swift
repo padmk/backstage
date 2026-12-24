@@ -231,9 +231,13 @@ func performAction(_ prepared: PreparedAction, app: AppIdentity, session: AgentS
   try requireUserNotWorking(in: app)
   try requireScreenStillFree(prepared.params, session: session)
   try prepared.pictured?.requireUnchanged()
+  var window = prepared.pictured?.element
   for key in ["element", "from_element", "to_element"] {
-    if let number = prepared.params[key] as? Int { _ = try session.table.element(number, pid: app.pid) }
+    guard let number = prepared.params[key] as? Int else { continue }
+    let element = try session.table.element(number, pid: app.pid)
+    window = window ?? elementAttribute(element, kAXWindowAttribute)
   }
+  if let number = window.flatMap(windowNumber(of:)) { session.lock.withLock { session.actedWindows[app.pid] = number } }
   try currentConnection()?.throwIfStopped()
   showing()
   let written = session.lock.withLock { session.writtenFields.removeValue(forKey: app.pid) }

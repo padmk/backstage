@@ -144,8 +144,11 @@ private func handleAppRequest(_ appMethod: AppMethod, app: AppIdentity, params: 
 // An app a request names, running or only installed. A bundle id that is never available is answered as such
 // even when this Mac does not have it.
 func requestedApp(_ query: String) throws -> AppIdentity {
-  // resolve fails only for an app that is not running; the installed app answers for it.
-  if let app = try? resolve(query) { return app }
+  do {
+    return try resolve(query)
+  } catch let error as HelperError where error.code == "app_not_found" {
+    // The installed app answers for one that is not running.
+  }
   do {
     return try installedIdentity(try installedApp(query))
   } catch where isNeverAvailable(query) {

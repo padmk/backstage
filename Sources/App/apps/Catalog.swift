@@ -213,8 +213,9 @@ private func execute(_ operation: Operation, of app: AppKnowledge, target: AppId
       if operation.effect == .changes { try beginEffect() }
     }
     let run = { try operation.run(arguments.merging(["app_id": target.bundleId]) { $1 }) }
-    let pid = started?.processIdentifier ?? target.pid
-    result = pid > 0 ? try view.keptClear(of: { pid }, run) : try run()
+    let pid = started?.processIdentifier ?? target.pid, bundleId = target.bundleId
+    // An app that is not running can be started by the operation, as open_pane does.
+    result = try view.keptClear(of: { pid > 0 ? pid : runningPid(bundleId) }, run)
   } catch let error as HelperError where ["timeout", "interrupted"].contains(error.code) && operation.effect == .changes {
     // The child was running, so the change may have been made; a cancel before any work stays `cancelled`.
     _ = tidyUp()

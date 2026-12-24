@@ -17,8 +17,8 @@ Backstage tells agents to send, buy, publish or delete only what you asked for, 
 
 - **What an agent does in your apps.** It can read what they show and use what they offer, including sending messages and deleting things. Connect only agents you trust with that, and exclude apps they should not touch.
 - **Instructions planted in content.** A web page, a mail or a document can carry text written to steer an agent that reads it. Messages can hold one-time codes and reset links.
-- **An agent with a shell, or any process running as you.** It can control apps without Backstage, connect to the socket, edit `settings.json` and so get around an exclusion. Backstage's own operations and `launch_app` refuse its files, but a file window in Finder or an editor can still reach them.
-- **A sign-in form inside an ordinary app**, such as a page in a browser or an account sheet in Mail. It belongs to that app and can be operated like the rest of it; only secure field values stay hidden.
+- **An agent with a shell, or any process running as you.** An agent without one gets it by typing into Terminal, unless you exclude that app. It can control apps without Backstage, connect to the socket, edit `settings.json` and so get around an exclusion. Backstage's own operations and `launch_app` refuse its files, but a file window in Finder or an editor can still reach them.
+- **A sign-in form inside an ordinary app**, such as a page in a browser or an account sheet in Mail. It belongs to that app and can be operated like the rest of it; only secure field values stay hidden. The same goes for a password manager opened as a web page or a browser extension.
 
 ## Design
 

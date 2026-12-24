@@ -16,6 +16,8 @@ final class AgentSession: @unchecked Sendable {
   var lastReads: [pid_t: LastRead] = [:]
   // The field each app's last action wrote in, where Return right after it is meant to go.
   var writtenFields: [pid_t: AXUIElement] = [:]
+  // The window each app's last action worked in, where its result shows also when it is not the one in front.
+  var actedWindows: [pid_t: CGWindowID] = [:]
   // What select_text left in each app, for the text that comes next.
   var selections: [pid_t: LeftSelection] = [:]
   // The process each pid last served in this session, which its element numbers and last read came from.

@@ -44,7 +44,8 @@ private let showPollSeconds = 0.02
 // The app's ordinary windows that were on screen when the screen locked, front to back.
 func lockedWindows(pid: pid_t) -> [LockedWindow] {
   let all = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]]) ?? []
-  return lockedWindows(in: all, pid: pid)
+  let places = placesOnScreen()
+  return lockedWindows(in: all, pid: pid).sorted { places[$0.number, default: .max] < places[$1.number, default: .max] }
 }
 
 func lockedWindows(in all: [[String: Any]], pid: pid_t) -> [LockedWindow] {
@@ -235,7 +236,7 @@ private func performLocked(_ method: String, app: AppIdentity, params: JSON, ses
       try place.requireUnchanged(app: app)
       try postClick(at: place.onScreen, target: place.target, app: app, count: params["count"] as? Int ?? 1, style: style, check: check)
     }
-    return posted(place.matched, in: place.window)
+    return posted(place.matched, in: place.window, of: app, session: session)
   case "scroll":
     let direction = try string(params, "direction")
     guard ["up", "down"].contains(direction) else {
@@ -246,7 +247,7 @@ private func performLocked(_ method: String, app: AppIdentity, params: JSON, ses
     try check()
     try place.requireUnchanged(app: app)
     try postScroll(at: place.onScreen, target: place.target, app: app, pages: direction == "down" ? pages : -pages, check: check)
-    return posted(place.matched, in: place.window)
+    return posted(place.matched, in: place.window, of: app, session: session)
   case "drag":
     let start = try lockedPlace("from_", app: app, params: params, session: session)
     let end = try lockedPlace("to_", app: app, params: params, session: session)
@@ -259,7 +260,7 @@ private func performLocked(_ method: String, app: AppIdentity, params: JSON, ses
       for place in [start, end] { try place.requireUnchanged(app: app) }
     }
     let matched = [start.matched, end.matched].compactMap { $0 }
-    return posted(matched.isEmpty ? nil : matched.joined(separator: " → "), in: start.window)
+    return posted(matched.isEmpty ? nil : matched.joined(separator: " → "), in: start.window, of: app, session: session)
   case "press_key":
     let key = try KeyCombination.parse(try string(params, "key"))
     if let ran = try runShortcut(key, app: app, beforeRunning: check) { return ran }
@@ -278,7 +279,8 @@ private func performLocked(_ method: String, app: AppIdentity, params: JSON, ses
   }
 }
 
-private func posted(_ matched: String?, in window: LockedWindow) -> JSON {
+private func posted(_ matched: String?, in window: LockedWindow, of app: AppIdentity, session: AgentSession) -> JSON {
+  session.lock.withLock { session.actedWindows[app.pid] = window.number }
   var reply: JSON = ["delivery": "pointer_event", "verified": false]
   if let matched { reply["matched"] = matched } else { reply["window"] = window.title }
   return reply
