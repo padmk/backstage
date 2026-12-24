@@ -278,10 +278,10 @@ func judgeMissing(gone: Bool, picture: PictureLook?, pictureMisses: Int, saysNot
   return isComplete ? .absent : .unsure(partialNote)
 }
 
-private func lineSaying(_ text: String, role: String?, in tree: RenderedTree) -> String? {
+func lineSaying(_ text: String, role: String?, in tree: RenderedTree) -> String? {
   // What the window says, and none of the words the line adds, such as those about a list's rows. Numbers are told only there.
   let candidates = zip(tree.nodes, tree.lines).filter { node, line in
-    (node.texts.contains { $0.localizedCaseInsensitiveContains(text) } || line.contains("value=\"\(text)\"")) && (role.map { hasRole(line, $0) } ?? true)
+    (node.texts.contains { $0.localizedCaseInsensitiveContains(text) } || line.contains("value=\"\(text)\"")) && (role.map(node.hasRole) ?? true)
   }.map(\.1)
   // A title or value that is the text itself wins over one that only contains it, so OK finds the OK button
   // rather than a Look button above it.
@@ -322,12 +322,7 @@ struct OlderWindows {
 // Whether the line is in a list of which only the rows in view were read.
 func isInShortList(_ line: String, of tree: RenderedTree) -> Bool {
   guard let index = tree.lines.firstIndex(of: line) else { return false }
-  var depth = tree.nodes[index].depth
-  for above in tree.nodes.indices.prefix(index).reversed() where tree.nodes[above].depth < depth {
-    if tree.shortLists.contains(above) { return true }
-    depth = tree.nodes[above].depth
-  }
-  return false
+  return TargetFinder(nodes: tree.nodes).mayBeInUnreadRow(.one(index), lists: tree.shortLists)
 }
 
 // Each look numbers the elements it meets, and apps such as System Settings hand out new ones on every read. A look
@@ -340,14 +335,6 @@ func settleLook(_ tree: RenderedTree, shownLine: String?, mintedFrom: Int, pid: 
     table.acknowledge([shown: fingerprint])
   }
   table.forget(numbersFrom: mintedFrom, pid: pid, keeping: Set(tree.lines.compactMap(number(ofLine:))))
-}
-
-// Whether a tree line's element has this role or subrole: Button matches "Button" and "Row(Button)", not
-// "PopUpButton" or a title that mentions buttons.
-private func hasRole(_ line: String, _ role: String) -> Bool {
-  let words = line.split(separator: " ", maxSplits: 2)
-  guard words.count >= 2 else { return false }
-  return words[1].split(whereSeparator: { $0 == "(" || $0 == ")" }).contains { $0.caseInsensitiveCompare(role) == .orderedSame }
 }
 
 enum PictureLook {

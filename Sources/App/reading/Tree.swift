@@ -248,13 +248,13 @@ private func parse(_ line: String) -> NumberedLine? {
   return NumberedLine(depth: indent / 2, number: number, content: String(rest[rest.index(after: space)...]))
 }
 
-// Each line's parent, as a line index, from the indentation.
-private func parents(_ lines: [NumberedLine]) -> [Int?] {
-  var stack: [(depth: Int, index: Int)] = []
-  return lines.enumerated().map { index, line in
-    while let top = stack.last, top.depth >= line.depth { stack.removeLast() }
-    defer { stack.append((line.depth, index)) }
-    return stack.last?.index
+// The index of what each entry lies in, from how deep the entries of a tree are.
+func parentIndices(depths: [Int]) -> [Int?] {
+  var stack: [Int] = []
+  return depths.indices.map { index in
+    while let top = stack.last, depths[top] >= depths[index] { stack.removeLast() }
+    defer { stack.append(index) }
+    return stack.last
   }
 }
 
@@ -266,7 +266,7 @@ private func parents(_ lines: [NumberedLine]) -> [Int?] {
 func carryNumbers(_ tree: inout RenderedTree, previous: [String], mintedFrom: Int, table: ElementTable, pid: pid_t) {
   guard tree.partialReason == nil else { return }
   let before = previous.compactMap(parse)
-  let beforeParents = parents(before)
+  let beforeParents = parentIndices(depths: before.map(\.depth))
   var earlier: [String: [Int]] = [:]
   for (index, line) in before.enumerated() where line.content.contains(" id=\"") {
     let parent = beforeParents[index].map { before[$0].number } ?? 0
@@ -274,7 +274,7 @@ func carryNumbers(_ tree: inout RenderedTree, previous: [String], mintedFrom: In
   }
   var lines = tree.lines.compactMap(parse)
   guard lines.count == tree.lines.count else { return }
-  let lineParents = parents(lines)
+  let lineParents = parentIndices(depths: lines.map(\.depth))
   var siblings: [String: Int] = [:]
   for (index, line) in lines.enumerated() { siblings["\(lineParents[index] ?? -1)|\(line.content)", default: 0] += 1 }
   var used = Set(lines.map(\.number))

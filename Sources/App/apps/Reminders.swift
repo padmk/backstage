@@ -175,7 +175,7 @@ private let update = Operation(
     Argument(name: "list", kind: .string, required: false, description: "List id or exact name to move it to"),
   ]
 ) { arguments in
-  let fields = ["title", "due", "notes", "priority", "list"].filter { arguments[$0] is String }
+  let fields = changedFields(["title", "due", "notes", "priority", "list"], keptWhenEmpty: ["list"], in: arguments)
   guard !fields.isEmpty else { throw HelperError(code: "invalid_arguments", message: "Give at least one field to change.") }
   let due = try (arguments["due"] as? String).flatMap { $0 == "none" ? nil : try moment($0, key: "due") }
   return try withEventStore(.reminder) { store, confirming in

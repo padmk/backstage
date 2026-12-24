@@ -42,6 +42,18 @@ import Testing
     _ = try table.element(number, pid: pid)
   }
 
+  // The other tools take a role in each of these spellings, so a control must not count as gone for one of them.
+  @Test func aRoleFitsHoweverItIsWritten() {
+    let element = AXUIElementCreateSystemWide()
+    let nodes = [("AXButton", nil, "Save"), ("AXTextField", "AXSearchField", "Find")].map { role, subrole, name in
+      TreeNode(element: element, depth: 0, role: role, subrole: subrole, names: [name], value: nil, enabled: true, editable: false, actions: [])
+    }
+    let tree = RenderedTree(lines: ["1 Button \"Save\"", "2 TextField(SearchField) \"Find\""], nodes: nodes)
+    for role in ["Button", "AXButton", "button"] { #expect(lineSaying("Save", role: role, in: tree) == tree.lines[0], "\(role)") }
+    for role in ["TextField", "text field", "AXTextField", "SearchField"] { #expect(lineSaying("Find", role: role, in: tree) == tree.lines[1], "\(role)") }
+    #expect(lineSaying("Save", role: "PopUpButton", in: tree) == nil)
+  }
+
   // A window that was there before counts only once it was seen without the text, which one missed look at its picture is not.
   @Test func anOlderWindowIsNewsOnceItWasSeenWithoutTheText() {
     var others = OlderWindows([7])

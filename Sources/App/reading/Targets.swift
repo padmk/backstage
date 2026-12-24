@@ -37,6 +37,12 @@ struct TreeNode {
   var identifier: String?
 
   var texts: [String] { names + [value].compactMap { $0 } }
+
+  // Whether this is its role or subrole, written as in a line (Button), as macOS does (AXButton) or in words (text field).
+  func hasRole(_ role: String) -> Bool {
+    let wanted = role.lowercased().replacingOccurrences(of: " ", with: "")
+    return [self.role, subrole ?? ""].contains { $0.lowercased() == wanted || $0.lowercased() == "ax" + wanted }
+  }
 }
 
 enum TargetUse {
@@ -165,17 +171,17 @@ struct TargetFinder {
   init(nodes: [TreeNode], frameOf: ((Int) -> CGRect?)? = nil) {
     self.nodes = nodes
     self.frameOf = frameOf ?? { frame(of: nodes[$0].element) }
-    var stack: [Int] = []
-    parents = nodes.indices.map { index in
-      while let top = stack.last, nodes[top].depth >= nodes[index].depth { stack.removeLast() }
-      defer { stack.append(index) }
-      return stack.last
-    }
+    parents = parentIndices(depths: nodes.map(\.depth))
   }
+
+  // The element and what it is in, from the inside out.
+  private func chain(from index: Int) -> some Sequence<Int> { sequence(first: index) { parents[$0] } }
+
+  private func ancestors(_ index: Int) -> some Sequence<Int> { chain(from: index).dropFirst() }
 
   func find(_ query: TargetQuery, for use: TargetUse) -> TargetMatch {
     let candidates = nodes.indices.filter { index in
-      if let role = query.role { return hasRole(index, role) }
+      if let role = query.role { return nodes[index].hasRole(role) }
       return !frameRoles.contains(nodes[index].role)
     }
     var found = named(query.name, in: candidates, for: use)
@@ -207,12 +213,7 @@ struct TargetFinder {
   // Whether rows that a list left out may hold a match too, or the only one.
   func mayBeInUnreadRow(_ match: TargetMatch, lists: Set<Int>) -> Bool {
     guard !lists.isEmpty, case .one(let index) = match else { return !lists.isEmpty }
-    var current = parents[index]
-    while let parent = current {
-      if lists.contains(parent) { return true }
-      current = parents[parent]
-    }
-    return false
+    return ancestors(index).contains(where: lists.contains)
   }
 
   // Lists of SwiftUI describe rows out of view with texts that do not know what they are in, so the row such a text was
@@ -239,11 +240,6 @@ struct TargetFinder {
     }
   }
 
-  private func hasRole(_ index: Int, _ role: String) -> Bool {
-    let wanted = role.lowercased().replacingOccurrences(of: " ", with: "")
-    return [nodes[index].role, nodes[index].subrole ?? ""].contains { $0.lowercased() == wanted || $0.lowercased() == "ax" + wanted }
-  }
-
   // What an element is called. What stands in a field is not its name, except in a list, where apps such as Finder show
   // the name of a row in a field; a value is never replaced by naming the old one.
   private func names(_ index: Int, for use: TargetUse) -> [String] {
@@ -251,14 +247,7 @@ struct TargetFinder {
     return holdsText && (use == .edit || !isInList(index)) ? nodes[index].names : nodes[index].texts
   }
 
-  private func isInList(_ index: Int) -> Bool {
-    var current = parents[index]
-    while let index = current {
-      if listRoles.contains(nodes[index].role) { return true }
-      current = parents[index]
-    }
-    return false
-  }
+  private func isInList(_ index: Int) -> Bool { ancestors(index).contains { listRoles.contains(nodes[$0].role) } }
 
   // The elements that say exactly the name, or else the name and an ellipsis.
   private func named(_ name: String, in candidates: [Int], for use: TargetUse) -> [Int] {
@@ -281,15 +270,7 @@ struct TargetFinder {
   private func pressable(_ found: [Int]) -> [Int] {
     let controls = found.filter { !nodes[$0].actions.isEmpty || pressRoles.contains(nodes[$0].role) }
     if !controls.isEmpty { return controls }
-    return unique(found.map { index in
-      var current = parents[index]
-      for _ in 0..<3 {
-        guard let parent = current else { break }
-        if pressRoles.contains(nodes[parent].role) { return parent }
-        current = parents[parent]
-      }
-      return index
-    })
+    return unique(found.map { index in ancestors(index).prefix(3).first { pressRoles.contains(nodes[$0].role) } ?? index })
   }
 
   // A field is often named only by the text beside or above it. A text with no field that close names none.
@@ -330,17 +311,8 @@ struct TargetFinder {
   // control, anything else to the outermost element.
   private func outermost(_ found: [Int], use: TargetUse) -> [Int] {
     let set = Set(found)
-    func ancestors(_ index: Int) -> [Int] {
-      var list: [Int] = []
-      var current = parents[index]
-      while let parent = current {
-        list.append(parent)
-        current = parents[parent]
-      }
-      return list
-    }
     if use == .any || use == .read { return found.filter { index in !ancestors(index).contains(where: set.contains) } }
-    let holding = Set(found.flatMap(ancestors))
+    let holding = Set(found.flatMap { ancestors($0) })
     return found.filter { !holding.contains($0) }
   }
 
@@ -366,12 +338,10 @@ struct TargetFinder {
 
   // The innermost row, or in a list without rows the outermost cell.
   private func row(_ index: Int) -> Int? {
-    var current: Int? = index
     var cell: Int?
-    while let index = current {
+    for index in chain(from: index) {
       if nodes[index].role == kAXRowRole { return index }
       if nodes[index].role == kAXCellRole { cell = index }
-      current = parents[index]
     }
     return cell
   }
@@ -472,18 +442,8 @@ struct TargetFinder {
 
   // The innermost element that holds both, which can be one of them.
   private func sharedPart(_ first: Int, _ second: Int) -> Int? {
-    var chain = Set<Int>()
-    var current: Int? = first
-    while let index = current {
-      chain.insert(index)
-      current = parents[index]
-    }
-    current = second
-    while let index = current {
-      if chain.contains(index) { return index }
-      current = parents[index]
-    }
-    return nil
+    let around = Set(chain(from: first))
+    return chain(from: second).first(where: around.contains)
   }
 
   private func closest(to name: String, first: [Int] = []) -> [Int] {

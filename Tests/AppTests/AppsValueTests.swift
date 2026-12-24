@@ -84,6 +84,18 @@ private func littleEndian(_ value: Int, bytes: Int) -> [UInt8] { (0..<bytes).map
     #expect(try validated(nil, for: Operation(name: "none", summary: "", effect: .reads, arguments: []) { _ in [:] }).isEmpty)
   }
 
+  // Operations ask whether an argument is there, so a null must not count as one.
+  @Test func aNullIsAnArgumentLeftOut() throws {
+    let given = try validated(try json(#"{"mode": "fast", "count": null, "flag": null}"#), for: operation)
+    #expect(Set(given.keys) == ["mode"])
+    helperError("invalid_arguments") { try validated(try json(#"{"mode": null}"#), for: operation) }
+  }
+
+  @Test func onlyFieldsThatChangeAreTold() throws {
+    let given = try json(#"{"id": "1", "title": "Lunch", "start": "", "notes": ""}"#)
+    #expect(changedFields(["title", "start", "notes", "calendar"], keptWhenEmpty: ["start", "calendar"], in: given) == ["title", "notes"])
+  }
+
   @Test func refusesEverythingElseWithTheWholeArgumentList() throws {
     for text in [
       #"{"mode": "fast", "app_id": "com.apple.finder"}"#, #"{"mode": "fast", "other": 1}"#, #"{}"#, #"{"mode": "medium"}"#,

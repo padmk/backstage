@@ -141,7 +141,7 @@ The tag starts `.github/workflows/release.yml`. It builds the app and runs the t
 
 ## Icon artwork
 
-The sidebar and icon use the vector artwork in `Sources/App/window/Horizon.swift`. Rebuild both the README icon and the full-bleed layer of the Icon Composer document from the repository root with Xcode installed.
+The window's header, the menu bar item and the icon use the vector artwork in `Sources/App/window/Horizon.swift`. Rebuild both the README icon and the full-bleed layer of the Icon Composer document from the repository root with Xcode installed.
 
 ```sh
 dir=$(mktemp -d)

@@ -144,7 +144,7 @@ In a panel for opening or saving files, `type_text` without a target writes the 
 ```
 
 - `matched`: the element a name led to, so you can tell whether it was the right one.
-- `delivery`: `accessibility`, `value_appended_at_end` (a one-line field took the text at its end), `key_events`, `text_input` (the whole text at once, as from an input method), `pointer_event`, `foreground_pointer_event`, or `unchanged` (the value asked for was there already).
+- `delivery`: `accessibility`, `value_appended_at_end` (a one-line field took the text at its end), `key_events`, `text_input` (the whole text at once, as from an input method), `pointer_event`, `foreground_pointer_event`, `app` (macOS was asked to hide, show or quit the app), or `unchanged` (the value asked for was there already).
 - `verified: true`: the intended result was read back. `verified: false` means that nothing was seen to change, that the app kept another value, given as `value`, or that a doubt is left, told in `note`; then check before repeating. An app can accept a press and do nothing, and a posted click can miss.
 - `state`: what changed since your last read of this app when that is recent and complete, otherwise since right before the action. It is taken once the app has settled, up to 5 s while a busy indicator shows.
   - `updated` (elements that say something else now, by their new line), `added` and `removed`, each at most 40 lines; `more_changes: true` means one was cut.

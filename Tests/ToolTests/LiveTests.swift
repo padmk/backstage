@@ -186,9 +186,13 @@ func number(of pattern: String, in tree: String) throws -> Int {
   return number
 }
 
-func frontApp() throws -> String {
+// The bundle id of the app in front; nil for one without any.
+func frontApp() throws -> String? {
   let front = try run("/usr/bin/lsappinfo", ["front"]).trimmingCharacters(in: .whitespacesAndNewlines)
-  return try run("/usr/bin/lsappinfo", ["info", "-only", "bundleid", front]).trimmingCharacters(in: .whitespacesAndNewlines)
+  let answer = try run("/usr/bin/lsappinfo", ["info", "-only", "bundleid", front])
+  // Without this the checks that an app stayed in the background would pass on an answer nobody can read.
+  try #require(answer.contains("bundleID="), "\(answer)")
+  return answer.firstMatch(of: /bundleID="([^"]*)"/).map { String($0.1) }
 }
 
 // Every ordinary window on the screen, front to back, with its position.
@@ -468,7 +472,7 @@ struct LiveTests {
     let drawn = textOf(try server.call("press", ["name": "Canvas", "window": "Fixture Main"], app: app))
     #expect(drawn.hasPrefix("point_covered") && drawn.contains("shown"), "\(drawn)")
     #expect(watch.stop().isEmpty)
-    #expect(try !frontApp().contains(app))
+    #expect(try frontApp() != app)
   }
 
   // An app that is not running is started by looking at it, and shows as little as with launch_app.
@@ -481,7 +485,7 @@ struct LiveTests {
     #expect(read.contains("Press Me") && read.contains("was not running, so it was started"), "\(read)")
     #expect(!textOf(try server.call("get_window_state", ["full": true], app: fixture.bundleId)).contains("was not running"))
     #expect(watch.stop().isEmpty)
-    #expect(try !frontApp().contains(fixture.bundleId))
+    #expect(try frontApp() != fixture.bundleId)
   }
 
   // The routes of a locked screen, in a development build that acts as if it were locked, so the Mac stays usable. It

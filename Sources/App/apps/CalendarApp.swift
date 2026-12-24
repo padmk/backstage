@@ -160,7 +160,7 @@ private let updateEvent = Operation(
     Argument(name: "calendar", kind: .string, required: false, description: "Calendar id or exact name to move it to"),
   ]
 ) { arguments in
-  let fields = ["title", "start", "end", "location", "notes", "calendar"].filter { arguments[$0] is String }
+  let fields = changedFields(["title", "start", "end", "location", "notes", "calendar"], keptWhenEmpty: ["start", "end", "calendar"], in: arguments)
   guard !fields.isEmpty else { throw HelperError(code: "invalid_arguments", message: "Give at least one field to change.") }
   let start = try optionalString(arguments, "start").map { try moment($0, key: "start") }
   let end = try optionalString(arguments, "end").map { try moment($0, key: "end") }

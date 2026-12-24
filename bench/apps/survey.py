@@ -5,7 +5,7 @@ usage: python3 bench/apps/survey.py [app …] [--out FILE]
 It changes nothing in them and keeps only counts, never what a window says. An app that runs already is only read and
 left as it is. It stops at the first real input, like trial.py.
 """
-import argparse, json, pathlib, re, subprocess, tempfile, time
+import argparse, json, pathlib, re, subprocess, tempfile, time, types
 
 from trial import COMMAND, HERE, UserIsBack, Witness
 
@@ -94,7 +94,7 @@ def main():
                 began = time.time()
                 row = look(app)
                 time.sleep(0.3)
-                row["incidents"] = witness.since(began)
+                row["incidents"] = witness.since(began, types.SimpleNamespace(title=app))
                 rows.append(row)
                 parts = [f'{key} {"ok" if row[key]["ok"] else "FAIL " + row[key]["error"]} {row[key].get("seconds", "")}'.strip() for key in ("start", "read", "menus", "picture", "quit") if key in row]
                 counts = f'{row["read"]["elements"]} elements, {row["picture"]["lines"]} lines seen, {row["menus"]["commands"]} commands' if "read" in row else row.get("skipped", "")

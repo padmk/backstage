@@ -69,6 +69,9 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 - `get_window_state` with a picture left out that the picture may be old, and so did every picture of a Qt window that is hidden, in the Dock or on another Space.
 - A Chromium or Electron app that was hidden before an agent first read it looked empty, and `wait_for` took that for a text being gone. The reply says now that only the window's frame is there.
 - `wait_for` left out that a long list was read only in part when it did not find the text in it.
+- `wait_for` with `gone` took a control for gone at once when its role was written as `AXButton` or `text field`, as every other tool takes it.
+- An argument of an operation given as null counted as given: a search in Mail with a mailbox and `account: null` left the mailbox out and searched every inbox.
+- `update_event` in Calendar and `update` in Reminders named a field among the changed ones that got an empty text and stayed as it was.
 - Text put into a formatted field of a Chromium page, such as the message field of a chat, showed there and the page never heard of it, so nothing could be sent. The page hears of it now, whether it comes at once or with keys, and it goes to the cursor, over what is selected, or to the end of a field that had no focus.
 - `type_text` said it was verified as soon as anything in the field changed, also when the field took only a part of the text. A plan stops there now, also at a field that did not take the text at all.
 - Putting a window into the Dock ran its animation over the user's windows. It no longer shows where that is the app's only window in sight.

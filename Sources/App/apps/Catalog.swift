@@ -129,7 +129,8 @@ private func checkedArguments(_ arguments: Any?, for operation: Operation) throw
       }
     }
   }
-  return given
+  // A null says no more than leaving the argument out.
+  return given.filter { !($0.value is NSNull) }
 }
 
 func knownOperation(_ params: JSON) throws -> (app: AppKnowledge, operation: Operation) {
@@ -268,6 +269,12 @@ private func runningPid(_ bundleId: String) -> pid_t? {
 func optionalString(_ arguments: JSON, _ key: String) -> String? {
   guard let text = arguments[key] as? String, !text.isEmpty else { return nil }
   return text
+}
+
+// Which of these fields an update changes. An empty text empties a field; the ones in `kept` cannot be empty, so there it
+// changes nothing.
+func changedFields(_ names: [String], keptWhenEmpty kept: Set<String>, in arguments: JSON) -> [String] {
+  names.filter { kept.contains($0) ? optionalString(arguments, $0) != nil : arguments[$0] is String }
 }
 
 func limit(_ arguments: JSON, default value: Int = 20) -> Int {

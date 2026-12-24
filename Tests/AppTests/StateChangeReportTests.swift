@@ -17,6 +17,16 @@ import Testing
     #expect(report["renumbered"] as? [String] == ["14 Button \"General\" [Press]", "15 CheckBox \"Dark\" value=\"0\""])
   }
 
+  // An agent that holds no old numbers is not told new ones, nor that there are more of them.
+  @Test func newNumbersAreToldOnlyToAnAgentThatHoldsTheOldOnes() {
+    let before = (1...50).map { "\($0) Text \"\($0)\"" }, after = (1...50).map { "\($0 + 100) Text \"\($0)\"" }
+    func state(isAgents: Bool) -> JSON {
+      stateReport(Baseline(read: LastRead(request: [:], root: nil, lines: before, isPartial: false), isAgents: isAgents, windows: nil), after: after, sameRoot: true, cut: false, windows: nil).state
+    }
+    #expect(state(isAgents: true)["renumbered"] != nil && state(isAgents: true)["more_renumbered"] as? Bool == true)
+    #expect(state(isAgents: false)["renumbered"] == nil && state(isAgents: false)["more_renumbered"] == nil)
+  }
+
   @Test func aChangedValueIsReportedAsAddedAndRemoved() {
     let before = ["1 Window \"Settings\"", "  3 CheckBox \"Dark\" value=\"0\""]
     let after = ["1 Window \"Settings\"", "  3 CheckBox \"Dark\" value=\"1\""]

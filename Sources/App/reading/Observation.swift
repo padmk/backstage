@@ -616,7 +616,7 @@ func stateReport(_ baseline: Baseline, after: [String], sameRoot: Bool, cut: Boo
     shown = (state["added"] as? [String] ?? []) + (state["renumbered"] as? [String] ?? [])
     inPart = bounded || state["more_changes"] != nil || state["more_renumbered"] != nil || state["reordered"] != nil
     // The numbers to use now matter only to an agent that holds the old ones.
-    if !baseline.isAgents { state["renumbered"] = nil }
+    if !baseline.isAgents { (state["renumbered"], state["more_renumbered"]) = (nil, nil) }
     state = compact(state)
   }
   if let windows, let before = baseline.windows, windows != before {
