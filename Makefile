@@ -1,6 +1,7 @@
 # Builds Backstage.app from the Swift package with the Command Line Tools alone, and installs it.
 #   make app       build/Backstage.app, signed ad hoc; `setup` signs the installed copy with this Mac's identity
 #   make install   make app, then run its setup: install into /Applications, permissions, MCP registration
+#   make dev       the same with a debug build, which compiles only what changed: for trying a change, not for timing it
 #   make test      the tests (Swift Testing; the live ones need LIVE=1, an installed app and its permissions)
 #   make tsan      the tests under the thread sanitizer
 #   make lint      SwiftLint with .swiftlint.yml (brew install swiftlint)
@@ -24,7 +25,7 @@ SWIFT_BUILD_FLAGS ?=
 SWIFT_BUILD := swift build -c release --arch arm64 $(SWIFT_BUILD_FLAGS)
 APP := build/$(APP_NAME).app
 
-.PHONY: app install test tsan lint hooks live bench check clean
+.PHONY: app install dev test tsan lint hooks live bench check clean
 
 # One SwiftPM build can compile the two executable products in parallel.
 app:
@@ -46,6 +47,12 @@ app:
 
 install: app
 	$(APP)/Contents/Helpers/$(COMMAND) setup
+
+# These two reach `app` and `install`. The build is the one `swift test` makes, so the tests after it start sooner.
+dev: SWIFT_BUILD = swift build $(SWIFT_BUILD_FLAGS)
+dev: APP = build/dev/$(APP_NAME).app
+dev: install
+	@echo "This is a debug build, slower than a release. Run make install before a benchmark, a final trial or when done."
 
 test:
 	swift test

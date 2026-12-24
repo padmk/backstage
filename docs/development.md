@@ -7,6 +7,7 @@ Backstage is one Swift package with three modules: the helper app (`Sources/App`
 ```sh
 make app       # build/Backstage.app: release build, bundle assembly, ad hoc signature (Command Line Tools are enough)
 make install   # make app, then its setup: install into /Applications signed for this Mac, Accessibility, MCP registration
+make dev       # the same with a debug build, which compiles only what changed: for trying a change
 make test      # swift test
 make tsan      # swift test under the thread sanitizer; fails on any report, also from the helper and command the tests start
 make lint      # SwiftLint with .swiftlint.yml (brew install swiftlint)
@@ -20,7 +21,7 @@ make clean     # remove build/ and .build/
 
 `swift test` runs two test targets: `Tests/ToolTests`, the protocol tests against a fake helper and the app tests against a bare build of the app in a temporary home, and `Tests/AppTests`, which tests the app's pure functions through `@testable import App`. It needs Xcode, but no macOS permission. The live test and the benchmark need the app installed with Accessibility (`make install`). The fixture is `Tests/Fixtures/target`, a small app named "Test Fixture" (bundle id `app.foreverbeta.backstage.fixture`) that logs what happened to it as JSON lines, so the live test checks the effect instead of the reply. Benchmark results are in [bench/README.md](../bench/README.md).
 
-Clients run the command inside the installed app, so changes in the checkout reach them only after `make install`. Running sessions then move to the new command on their next request ([Builds and updates](architecture.md#builds-and-updates)).
+Clients run the command inside the installed app, so changes in the checkout reach them only after `make dev` or `make install`. `make install` compiles the whole module again, about 35 s after any change. `make dev` takes 6 to 11 s after a small one: it uses the debug build in `.build` that `swift test` uses too, assembles `build/dev/Backstage.app` and installs it with the same `setup`, so the permissions, the signature and running sessions carry on as after `make install`. Use it while working; before a benchmark, a final trial and at the end of the work run `make install`, whose release build is what users get. Running sessions then move to the new command on their next request ([Builds and updates](architecture.md#builds-and-updates)).
 
 The window renderer writes both tabs at 2x offscreen. To reproduce the documentation with sample apps and activity, create an output directory, run `swift build`, then run `"$(swift build --show-bin-path)/Backstage" --render-window <output-folder> --sample light`. Use `--sample dark` for the dark appearance. Both use a fixed model, so they read no personal activity. The output files are `window-activity.png` and `window-settings.png`. For a private diagnostic picture with live settings, omit `--sample`. A bare build accepts `--home <folder>` for isolated files.
 
