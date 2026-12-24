@@ -324,6 +324,22 @@ private func problem(_ key: String, _ value: Any, _ rule: JSON) -> String? {
   return nil
 }
 
+// Agents give a number where a text is meant, such as 75 for a slider's value or a pid for an app: it is taken as written.
+func readingNumbersAsText(_ name: String, _ arguments: JSON) -> JSON {
+  guard let tool = toolsByName[name] else { return arguments }
+  var read = arguments
+  for (key, value) in arguments {
+    if tool.rule(for: key)?["type"] as? String == "string", !isBoolean(value), let number = value as? NSNumber { read[key] = number.stringValue }
+  }
+  if name == "run_actions", let steps = arguments["steps"] as? [Any] {
+    read["steps"] = steps.map { step -> Any in
+      guard let step = step as? JSON, let tool = step["tool"] as? String else { return step }
+      return readingNumbersAsText(tool, step)
+    }
+  }
+  return read
+}
+
 // A description of what is wrong with the arguments of a call, or nil. `keys` gives the order the client sent
 // them in, so the first problem reported is the first in the request.
 func validateArguments(_ name: String, _ arguments: Any, keys: [String]? = nil) -> String? {

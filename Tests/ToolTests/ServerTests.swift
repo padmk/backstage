@@ -113,7 +113,7 @@ private func statelessMeta(_ protocolVersion: String = "2026-07-28") -> Object {
     ("run_actions", #"{"app":"Notes","steps":[{"tool":"run_actions","steps":[]}]}"#, "one of"),
     ("press", #"{"app":"Notes","element":"5"}"#, "element must be a whole number"),
     ("press", #"{"app":"Notes","element":0}"#, "at least 1"),
-    ("press", #"{"app":5,"element":1}"#, "app must be a string"),
+    ("press", #"{"app":true,"element":1}"#, "app must be a string"),
     ("press", #"{"app":"Notes","element":1,"pid":1}"#, "unknown argument pid"),
     ("click_at", #"{"app":"Notes","x":1,"y":1,"count":2147483647}"#, "at most 3"),
     ("click_at", #"{"app":"Notes","x":"1","y":1}"#, "x must be a number"),
@@ -130,6 +130,17 @@ private func statelessMeta(_ protocolVersion: String = "2026-07-28") -> Object {
     #expect(result["isError"] as? Bool == true)
     #expect(textOf(result).contains(expected))
     #expect(setup.helper.first(name) == nil)
+  }
+
+  @Test func takesANumberWhereATextIsMeant() throws {
+    let setup = try Setup()
+    _ = try setup.server.call("set_value", ["app": 512, "role": "Slider", "value": 75])
+    let sent = setup.helper.first("set_value")?["params"] as? Object
+    #expect(sent?["app"] as? String == "512")
+    #expect(sent?["value"] as? String == "75")
+    _ = try setup.server.call("run_actions", ["app": "Notes", "steps": [["tool": "set_value", "role": "Slider", "value": 0.5]]])
+    let steps = (setup.helper.first("run_actions")?["params"] as? Object)?["steps"] as? [Object]
+    #expect(steps?.first?["value"] as? String == "0.5")
   }
 
   @Test func refusesArgumentsThatAreNotAnObject() throws {

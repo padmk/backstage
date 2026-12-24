@@ -84,7 +84,7 @@ struct KeyCombination: Equatable {
 }
 
 // Maps characters to physical keys on the current layout, so cmd+z means z on QWERTZ too.
-private func characterKeys() -> [String: CGKeyCode] {
+private func characterKeys(shifted: Bool) -> [String: CGKeyCode] {
   guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
     let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
   else { return [:] }
@@ -97,7 +97,7 @@ private func characterKeys() -> [String: CGKeyCode] {
       var characters = [UniChar](repeating: 0, count: 4)
       var length = 0
       let status = UCKeyTranslate(
-        layout, code, UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+        layout, code, UInt16(kUCKeyActionDisplay), shifted ? UInt32(shiftKey >> 8) : 0, UInt32(LMGetKbdType()),
         OptionBits(kUCKeyTranslateNoDeadKeysBit), &deadKeys, 4, &length, &characters)
       guard status == noErr, length > 0 else { continue }
       let text = String(utf16CodeUnits: characters, count: length).lowercased()
@@ -107,21 +107,23 @@ private func characterKeys() -> [String: CGKeyCode] {
   return map
 }
 
-func keyCode(named name: String) -> CGKeyCode? {
-  namedKeys[name] ?? onMain { characterKeys() }[name]
+// The physical key, and the shift that characters such as * need on it.
+func physicalKey(named name: String) -> (code: CGKeyCode, flags: CGEventFlags)? {
+  if let code = namedKeys[name] ?? onMain({ characterKeys(shifted: false) })[name] { return (code, []) }
+  return onMain { characterKeys(shifted: true) }[name].map { ($0, .maskShift) }
 }
 
 func postKey(_ combination: KeyCombination, app: AppIdentity) throws {
-  guard let code = keyCode(named: combination.key) else {
+  guard let key = physicalKey(named: combination.key) else {
     throw HelperError(code: "invalid_key", message: "Unknown key \(combination.key).")
   }
   let input = try ProcessInput(keyReceiver(in: app))
   let start = try beginEffect()
   for down in [true, false] {
-    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
+    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: down) else {
       throw HelperError(code: "action_failed", message: "Could not create a key event.")
     }
-    event.flags = combination.flags
+    event.flags = combination.flags.union(key.flags)
     try input.postKey(event, start)
   }
 }

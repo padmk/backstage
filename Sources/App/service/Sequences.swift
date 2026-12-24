@@ -61,7 +61,7 @@ private func requireSound(_ tool: String, _ arguments: JSON) throws {
   case "close": try requireOneThingToClose(arguments)
   case "press_key":
     let key = try KeyCombination.parse(try string(arguments, "key")).key
-    guard keyCode(named: key) != nil else { throw HelperError(code: "invalid_key", message: "Unknown key \(key).") }
+    guard physicalKey(named: key) != nil else { throw HelperError(code: "invalid_key", message: "Unknown key \(key).") }
   case "press":
     if let shortcut = arguments["shortcut"] as? String { _ = try KeyCombination.parse(shortcut) }
   case "type_text":

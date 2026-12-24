@@ -40,6 +40,12 @@ private func code<Result>(of call: () throws -> Result) -> String? {
     #expect(try parse("ALT+CMD+ESC") == parse("alt+cmd+escape"))
   }
 
+  // Every layout has + or *, on some of them behind shift.
+  @Test func findsCharactersBehindShift() {
+    for key in ["+", "*", "?", "a", "return"] { #expect(physicalKey(named: key) != nil) }
+    #expect(physicalKey(named: "nonsense") == nil)
+  }
+
   @Test func refusesUnknownModifiersAndMissingKeys() {
     #expect(code { try parse("hyper+s") } == "invalid_key")
     #expect(code { try parse("cmd++s") } == "invalid_key")

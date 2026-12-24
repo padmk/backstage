@@ -112,6 +112,7 @@ func callTool(_ given: [String], directories: Directories) -> Int32 {
   } catch {
     return fail(describe(error), status: 2)
   }
+  arguments = readingNumbersAsText(name, arguments)
   do {
     if let problem = validateArguments(name, arguments) { return fail("invalid_arguments: \(problem)", status: 2) }
     // The output often goes through grep, which would hide that a read lists only what changed since the last one.

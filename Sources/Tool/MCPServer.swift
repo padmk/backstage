@@ -309,7 +309,7 @@ final class MCPServer: @unchecked Sendable {
     }
     // A missing or null argument object counts as an empty one.
     let given = params?["arguments"]
-    let arguments: Any = given == nil || given is NSNull ? [:] as JSON : given!
+    let arguments: Any = given == nil || given is NSNull ? [:] as JSON : (given as? JSON).map { readingNumbersAsText(name, $0) } ?? given!
     if let problem = validateArguments(name, arguments) {
       reply(errorResult("invalid_arguments: \(problem)"))
       return
