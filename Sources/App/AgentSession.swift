@@ -1,11 +1,12 @@
 // What the app keeps for one agent's session: its element numbers, its last reads and the apps it used.
 
+import ApplicationServices
 import Foundation
 import HelperLink
 import Synchronization
 
 // Outlives a connection, so a reconnecting server keeps its element numbers and reads.
-// Unchecked: the apps used, the reads and the client's name are read and written holding `lock`, the connection
+// Unchecked: the apps used, the reads, the written fields and the client's name are read and written holding `lock`, the connection
 // count and the time it fell to none holding the session registry's lock, and the element table guards itself.
 final class AgentSession: @unchecked Sendable {
   let lock = NSLock()
@@ -13,6 +14,10 @@ final class AgentSession: @unchecked Sendable {
   var usedApps = Set<String>()
   let table = ElementTable()
   var lastReads: [pid_t: LastRead] = [:]
+  // The field each app's last action wrote in, where Return right after it is meant to go.
+  var writtenFields: [pid_t: AXUIElement] = [:]
+  // What select_text left in each app, for the text that comes next.
+  var selections: [pid_t: LeftSelection] = [:]
   // The process each pid last served in this session, which its element numbers and last read came from.
   var servedProcesses: [pid_t: ProcessStart] = [:]
   var clientName: String?

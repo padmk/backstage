@@ -102,9 +102,9 @@ An agent works on windows the way a person works from a picture of the screen. T
 | `get_window_state` | The same picture, with the text recognized on this Mac by Vision. Each line comes with the point in its middle: `"Load Later" 57,420` |
 | `name` in `press`, `click_at`, `scroll` and `drag` | The line that says exactly that, in the window asked for or in the app's first five windows, looked for until it is there (3 s by default); the windows behind the front one are searched once that time is over. Several are `ambiguous`, listed with their points; `near` picks the one in the same row as that text and never one in another row. A line that says more, such as Don't Save for Save, is only listed as close |
 | A click, drag or scroll | Posted to the app's process and addressed to the window number and point, the background route used when unlocked. The app is told it is active for as long as a click takes, since many views ignore the first click otherwise; macOS's own idea of the front app does not change. A sheet is drawn through a larger glass window centered on it, while the sheet itself is listed as not on screen; the click goes to the sheet |
-| `press_key` | A menu command's shortcut runs that command; other keys go as key events to whatever element has focus |
-| `type_text` | Each character as key events to the focused element; line breaks and tabs are refused, as when unlocked. `window` is refused, since nothing tells which window has the focus: click the field first |
-| `wait_for` | Looks at the pictures four times a second. With `gone`, the text has to be missing twice in a row, since recognition can miss a line once |
+| `press_key` | A menu command's shortcut runs that command; other keys go as key events to whatever element has focus. |
+| `type_text` | Each character as key events to the focused element; line breaks, tabs and other control characters are refused, as when unlocked. `window` is refused, since nothing tells which window has the focus: click the field first. |
+| `wait_for` | Looks at the pictures again and again, 0.25 s after it is done with the last ones. Text in a window behind the front one counts at once when that window or the text is new, and otherwise when the time is up, as when unlocked. What counts as missing, with `gone` or before it is new, has to be missing twice in a row, since recognition can miss a line once |
 
 For Chromium and Electron apps a click first makes the target window key inside the app, as when unlocked, because they take input only in their key window; keys then go to that window, so click before typing. Nothing activates the app, moves the cursor or touches the lock screen.
 
@@ -121,6 +121,8 @@ press       name=Open Sheet, press name=Close Sheet    → new_window "Fixture S
 ```
 
 Right before each action, and before each picture of the report, the helper checks again that the screen is still locked, the app still allowed and its process the same. A user who comes back while an agent looks for a button gets the app as it was.
+
+A sign-in view that macOS puts inside an app's own window looks like any other part of it in the picture. Unlocked, Accessibility tells which process it belongs to and Backstage refuses it; locked, nothing does.
 
 ### Why it is built this way
 

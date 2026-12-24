@@ -402,8 +402,9 @@ func toolReply(_ name: String, _ result: Any) -> JSON {
     let tree = fields["tree"] as? String ?? ""
     let text = (fields["screenshot_error"] as? String).map { "\(tree)\n[No screenshot: \($0)]" } ?? tree
     guard let image = fields["png_base64"] else { return textResult(text) }
+    let note = (fields["note"] as? String).map { "\n[\($0)]" } ?? ""
     let size = "[Screenshot: \(fields["width"].map { "\($0)" } ?? "?")×\(fields["height"].map { "\($0)" } ?? "?"), one pixel per window point, as click_at takes them]"
-    return ["content": [["type": "text", "text": "\(text)\n\(size)"], ["type": "image", "data": image, "mimeType": "image/png"]]]
+    return ["content": [["type": "text", "text": "\(text)\n\(size)\(note)"], ["type": "image", "data": image, "mimeType": "image/png"]]]
   }
   return textResult(result)
 }

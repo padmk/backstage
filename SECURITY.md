@@ -6,7 +6,7 @@ Report a vulnerability privately with GitHub's private vulnerability reporting (
 
 Agents you connect may use every app on this Mac through Backstage. That is a deliberate choice: an agent with a terminal can already control your Mac through AppleScript and other tools, so a list of allowed apps guarded little and only slowed the work. Backstage guards what is worth guarding here:
 
-- **Secrets stay out of reach.** Password managers, Keychain Access, authenticators, wallets, the system's sign-in, authentication and permission prompts, and Backstage itself are never operated, whatever the settings. The value of a secure field is never returned.
+- **Secrets stay out of reach.** Password managers, Keychain Access, authenticators, wallets, the system's sign-in, payment, authentication and permission prompts, and Backstage itself are never operated, whatever the settings, nor is a view of theirs inside another app's window, except that nothing tells such a view apart in the picture that agents work from while the screen is locked. The value of a secure field is never returned.
 - **You can keep agents out of any other app** under Settings in the window. It takes effect with the next request, also in a plan that is running.
 - **Nothing is claimed that was not seen, and nothing is repeated by itself.** A retried click, message or event would be a duplicate.
 - **Your typing is protected** from menus and windows that agents' work could open over it.
@@ -25,7 +25,7 @@ Backstage tells agents to send, buy, publish or delete only what you asked for, 
 ### Access
 
 - The helper app holds the macOS permissions and decides every request (`Sources/App/Access.swift`). The `backstage` command only checks arguments and forwards requests; it holds no permission.
-- Never available are, by bundle id and without regard to case: Passwords and its helpers, Keychain Access, `loginwindow`, `SecurityAgent`, the Local Authentication and permission prompt agents, the prompt for a server's password, the user notification center, Backstage, and families of other makers' password managers (such as 1Password, Bitwarden, LastPass, Dashlane, Keeper, KeePassXC, Strongbox, Proton Pass and Enpass), authenticators (Yubico Authenticator, Ente Auth) and wallets (such as Ledger Live, Trezor Suite, Sparrow, Electrum and Bitcoin Core). An app of that kind that is not in the list in the source can be excluded in the window.
+- Never available are, by bundle id and without regard to case: Passwords and its helpers, Keychain Access, `loginwindow`, `SecurityAgent`, the Local Authentication and permission prompt agents, the prompt for a server's password, the user notification center (except that an agent may put away its notice that an app crashed), Backstage, and families of other makers' password managers (such as 1Password, Bitwarden, LastPass, Dashlane, Keeper, KeePassXC, Strongbox, Proton Pass and Enpass), authenticators (Yubico Authenticator, Ente Auth) and wallets (such as Ledger Live, Trezor Suite, Sparrow, Electrum and Bitcoin Core). An app of that kind that is not in the list in the source can be excluded in the window.
 - When the settings file or its list of excluded apps cannot be read, no app is available until the user corrects or deletes the file.
 - Excluding an app, allowing it again and the switches change only in the window. The socket offers no request for them, and the window ignores every pointer event the helper itself posted, so an agent cannot click there through Backstage.
 - **Updating from 0.6 or earlier.** Whoever used such a version is asked once in the window whether agents may use every app, the other Macs `ssh` reaches, and windows while the screen is locked. Until they agree, only what they allowed before works: the apps on their list that had not run out, or every app if that was switched on, the Macs they had approved, and windows on a locked screen if that was switched on. Everything else answers `not_confirmed`, so access never grows unseen.
@@ -68,7 +68,7 @@ Backstage never unlocks the Mac, keeps no password and does not wake the display
 
 ### Private macOS calls
 
-They are looked up at run time and fall back to public ones, or fail with a clear error, when missing: SkyLight's `SLEventPostToPid`, `CGEventSetWindowLocation` and `SLPSPostEventRecordTo` for background input, `SLSHWCaptureWindowList` and `SLSMainConnectionID` for capture while locked, and `_AXUIElementGetWindow` for window numbers. Backstage uses them only for what its grants already cover.
+They are looked up at run time and fall back to public ones, or fail with a clear error, when missing: SkyLight's `SLEventPostToPid`, `CGEventSetWindowLocation` and `SLPSPostEventRecordTo` for background input, `SLSHWCaptureWindowList` and `SLSMainConnectionID` for capture while locked or while ScreenCaptureKit refuses, `SLSCopyAssociatedWindows` for what is attached to a window in its picture, `SLSCopyManagedDisplaySpaces`, `SLSCopySpacesForWindows` and `_AXUIElementCreateWithRemoteToken` for windows on other Spaces, `_AXUIElementGetWindow` for window numbers, and `TCCAccessPreflight` to see, without asking, which recording permissions are granted. Backstage uses them only for what its grants already cover.
 
 ### The activity log
 

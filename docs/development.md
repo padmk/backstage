@@ -14,6 +14,7 @@ make hooks     # lint the staged Swift files before each commit: puts a hook tha
 make check     # what CI runs: make lint, make app, then the tests
 make live      # LIVE=1: the installed app operates the fixture app in the background
 make bench     # BENCH=1: latency against the installed app
+python3 bench/apps/trial.py native webkit electron chrome qt --runtimes <folder>   # the installed app on every kind of app (bench/apps/README.md)
 make clean     # remove build/ and .build/
 ```
 
@@ -110,9 +111,12 @@ The tag starts `.github/workflows/release.yml`. It builds the app and runs the t
 | `Sources/App/Apps.swift` | Finding apps, starting them in the background and handing them files |
 | `Sources/App/ProcessIdentity.swift` | Kernel process start times and checking that a resolved process is still the same one |
 | `Sources/App/Accessibility.swift`, `Tree.swift` | Reading apps and numbering elements; rendering windows as lines |
-| `Sources/App/Targets.swift` | Finding a control by what it says, and waiting for it |
+| `Sources/App/Targets.swift`, `OtherWindowSearch.swift` | Finding a control by what it says, and waiting for it; the app's windows behind the front one |
+| `Sources/App/WebContent.swift`, `FormattedText.swift` | Pages of Chromium and WebKit, and input into them; putting text into formatted text |
+| `Sources/App/CoveredPages.swift`, `HiddenApps.swift`, `OtherSpaces.swift` | Pages in windows others cover, and the window that shows its edge so that they draw; what hidden apps cannot do; windows on other Spaces |
+| `Sources/App/SystemDialogs.swift` | What macOS itself asks or tells over everything, and putting away a crash notice |
 | `Sources/App/AppCard.swift` | `describe_app` and `note` |
-| `Sources/App/Actions.swift`, `TextSelection.swift` | Acting on windows; reading and selecting text by what it says |
+| `Sources/App/Actions.swift`, `Pressing.swift`, `PopUpValue.swift`, `VisibleClick.swift`, `Typing.swift`, `TextSelection.swift` | Acting on windows; choosing a title in a pop-up button; clicks in JUCE windows, which take them only on top; putting text at the cursor and checking what arrived; reading and selecting text by what it says |
 | `Sources/App/Observation.swift`, `Sequences.swift` | Change reports after actions, the per-app lock, and `run_actions` |
 | `Sources/App/Input.swift`, `BackgroundEvents.swift`, `Capture.swift` | Key and pointer events, background delivery through private calls, screenshots |
 | `Sources/App/Effects.swift` | The gate every effect of a request passes: its cancel and deadline checked right before the effect, and `outcome_unknown` for a stop after one began |
@@ -130,6 +134,7 @@ The tag starts `.github/workflows/release.yml`. It builds the app and runs the t
 | `Sources/App/apps/` (the other files) | One file per app: Notes, Reminders, Calendar (`CalendarApp.swift`), Contacts, Mail, Messages and its history (`MessagesHistory.swift`), Music, Finder, Pages and Numbers (`IWork.swift`), Shortcuts, System Settings (`Settings.swift`), WhatsApp, Photos, Home, and the hint-only apps (`HintsOnly.swift`) |
 | `Tests/ToolTests/` | Protocol tests against a fake helper (`ServerTests`), app tests against a bare build (`HelperTests`), access as clients meet it (`AccessTests`), the shell commands (`CallTests`), calls to another Mac through a stand-in for ssh (`RemoteComputerTests`), the command's socket, cancels and setup lock called directly (`ClientTests`), the live test and the benchmark |
 | `Tests/AppTests/` | The app's pure functions through `@testable import App`: ready operations' paths, values, scripts and databases, access rules, finding controls by name, menu openers and key combinations, change reports, recording and window rules, and text recognition (`TextRecognitionTests`) |
+| `bench/apps/` | The trial of the installed app on apps of every kind, and the survey of this Mac's apps ([bench/apps/README.md](../bench/apps/README.md)) |
 | `Tests/Fixtures/target/` | The fixture app the live test and the benchmark operate |
 
 ## Icon artwork

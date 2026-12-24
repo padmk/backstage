@@ -9,6 +9,9 @@ private let launchFocusWatchSeconds = 8.0
 private let launchQuietSeconds = 1.5
 // About one frame, so a window an app puts up as it starts hardly shows before the app is hidden again.
 private let launchLookSeconds = 0.016
+private let gateLookSeconds = 0.5
+// A Chromium app takes the front as it starts, whatever it is asked, so it is looked at more often then.
+private let launchWatchGapSeconds = 0.004
 // How long an app started hidden for an operation may take to finish starting.
 private let startSeconds = 20.0
 
@@ -42,14 +45,43 @@ func resolve(_ query: String) throws -> AppIdentity {
   let find = { (apps: [NSRunningApplication]) in
     apps.first { $0.bundleIdentifier?.lowercased() == lowered }
       ?? apps.first { $0.localizedName?.lowercased() == lowered }
+      // Launching takes the name of its file too, which can differ: VoiceMemos.app is called Voice Memos.
+      ?? apps.first { $0.bundleURL?.deletingPathExtension().lastPathComponent.lowercased() == lowered }
       ?? Int(query).flatMap { pid in apps.first { Int($0.processIdentifier) == pid } }
   }
   let match = find(visibleApps()) ?? find(onMain { NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .accessory } })
     .flatMap { app in hasMenuExtras(pid: app.processIdentifier) ? app : nil }
   guard let match else {
-    throw HelperError(code: "app_not_found", message: "\(query) is not running. Use launch_app first.")
+    let isRunning = find(onMain { NSWorkspace.shared.runningApplications }) != nil
+    throw HelperError(code: "app_not_found", message: isRunning ? "\(query) runs, but in the background only: it has no window and nothing in the menu bar. launch_app may have it open one."
+      : "\(query) is not running. Use launch_app first.")
   }
   return identity(of: match)
+}
+
+private let firstWindowSeconds = 2.0
+
+// The app an agent wants to look at, started as launch_app does when it does not run.
+func resolveStarting(_ query: String, session: AgentSession, connection: Connection) throws -> (app: AppIdentity, isStarted: Bool) {
+  do {
+    return (try resolve(query), false)
+  } catch let error as HelperError where error.code == "app_not_found" {
+    let reply = try launch(query, session: session, connection: connection)
+    // One that runs in the background only has nothing to look at.
+    guard reply["already_running"] == nil, let bundleId = reply["bundle_id"] as? String else { throw error }
+    let app = try resolve(bundleId)
+    let application = AXUIElementCreateApplication(app.pid), deadline = Date().addingTimeInterval(firstWindowSeconds)
+    while AXIsProcessTrusted(), windows(of: application).isEmpty, Date() < deadline {
+      try connection.throwIfStopped()
+      sleep(seconds: launchLookSeconds)
+    }
+    return (app, true)
+  }
+}
+
+func notingStart(of app: AppIdentity, in reply: JSON) -> JSON {
+  guard let tree = reply["tree"] as? String else { return reply.merging(["started": true]) { $1 } }
+  return reply.merging(["tree": tree + "\n[\(app.name) was not running, so it was started in the background.]"]) { $1 }
 }
 
 private func hasMenuExtras(pid: pid_t) -> Bool {
@@ -94,6 +126,7 @@ func launch(_ query: String, files paths: [String] = [], session: AgentSession, 
   guard !files.isEmpty else {
     // Opening a running app sends it a reopen event, which can show a window and take the focus, so it is left as it is.
     func alreadyRunning() -> JSON? { runningApp(bundleId).map { describe($0).merging(["already_running": true]) { $1 } } }
+    if runningApp(bundleId)?.isFinishedLaunching == false, isStartGateShown() { throw startsWithConsent(name) }
     if let reply = alreadyRunning() { return reply }
     // In turn with other requests too, so one that shows the app comes after the start, which keeps it hidden.
     return try AppLocks.with(bundleId, connection: connection) {
@@ -149,20 +182,31 @@ private func launchResult(_ result: Result<NSRunningApplication, any Error>?, na
 
 // Whether an app Backstage starts stays hidden, where it works the same and covers nothing. Chromium draws no page
 // while hidden, so its apps start behind the user's windows.
-func startsHidden(path: String) -> Bool { !isChromiumApp(path: path) }
+// A Flutter app can take it for being put away and stays without a window, as LocalSend does.
+func startsHidden(path: String) -> Bool { !isChromiumApp(path: path) && !isFlutterApp(path: path) }
+
+// Flutter draws its window itself, and only its picture is used.
+func isFlutterApp(path: String?) -> Bool { path.map { FileManager.default.fileExists(atPath: $0 + "/Contents/Frameworks/FlutterMacOS.framework") } ?? false }
+
+// Chromium builds no page in a window that others cover whole, and shows no change of one it built. This switch of its own
+// makes it go on as in a window that shows, so a page that works while nobody looks gets on. Reads do not rely on it: once the app
+// was hidden it stops all the same (Chrome for Testing, macOS 27.3.1).
+private let coveredDrawingSwitch = "--disable-backgrounding-occluded-windows"
 
 // Starts the app, or hands a running one the files where it is, and keeps the focus where it was.
 private func openInApp(_ url: URL, files: [URL], bundleId: String, name: String) throws -> JSON {
   let view = UsersView.now()
-  return try view.keptClear(of: { runningApp(bundleId)?.processIdentifier }) { try openInApp(url, files: files, bundleId: bundleId, name: name, view: view) }
+  return try view.keptClear(of: { runningApp(bundleId)?.processIdentifier }, every: launchWatchGapSeconds) { try openInApp(url, files: files, bundleId: bundleId, name: name, view: view) }
 }
 
 private func openInApp(_ url: URL, files: [URL], bundleId: String, name: String, view: UsersView) throws -> JSON {
+  let isNew = runningApp(bundleId) == nil
   let staysHidden = runningApp(bundleId).map { running in onMain { running.isHidden } } ?? startsHidden(path: url.path)
   let configuration = NSWorkspace.OpenConfiguration()
   configuration.activates = false
   configuration.hides = staysHidden
   configuration.addsToRecentItems = false
+  if isNew, isChromiumApp(path: url.path) { configuration.arguments = [coveredDrawingSwitch] }
   let outcome = AsyncOutcome<NSRunningApplication>()
   let opened = launchHandler(outcome, name: name)
   try beginEffect()
@@ -171,11 +215,18 @@ private func openInApp(_ url: URL, files: [URL], bundleId: String, name: String,
   } else {
     NSWorkspace.shared.open(files, withApplicationAt: url, configuration: configuration, completionHandler: opened)
   }
+  let gateWasShown = isNew && isStartGateShown()
+  var nextGateLook = Date().addingTimeInterval(gateLookSeconds)
   let launchDeadline = Date().addingTimeInterval(TimeInterval(launchTimeoutSeconds))
   var result = outcome.wait(until: .now() + launchLookSeconds)
   while result == nil {
     if staysHidden, let starting = runningApp(bundleId) { keepHidden(starting, view: view) }
+    if Date() >= nextGateLook {
+      nextGateLook = Date().addingTimeInterval(gateLookSeconds)
+      if !gateWasShown, waitsToStart(bundleId), isStartGateShown() { throw startsWithConsent(name, files: !files.isEmpty) }
+    }
     guard Date() < launchDeadline else {
+      if gateWasShown, waitsToStart(bundleId), isStartGateShown() { throw startsWithConsent(name, files: !files.isEmpty) }
       // Files handed over may still open, and handing them over again would open them twice.
       throw files.isEmpty ? HelperError(code: "timeout", message: "\(name) did not start in time.")
         : HelperError(code: "outcome_unknown", message: "\(name) did not say in time whether it opened the files. Look at its windows before trying again.")
@@ -184,11 +235,29 @@ private func openInApp(_ url: URL, files: [URL], bundleId: String, name: String,
   }
   let launched = try launchResult(result, name: name)
   waitWhileStarting(launched, staysHidden: staysHidden, view: view)
+  if isNew, staysHidden {
+    if interfaces(path: url.path).contains(.iPad), holdsBackContent(launched) { UsersView.showBehind(launched) }
+    // Not once the user has shown it themselves.
+    else if onMain({ launched.isHidden }) { StartedHidden.add(launched.processIdentifier) }
+  }
   let focusReturned = view.restore(from: launched.processIdentifier)
-  var reply = describe(launched)
+  // Some hand over to a copy that runs already, or to a helper with the same id, and end.
+  let left = onMain { launched.isTerminated } ? runningApp(bundleId) : launched
+  guard let left else {
+    throw HelperError(code: files.isEmpty ? "action_failed" : "outcome_unknown", message: "\(name) started and quit again right away. list_apps tells whether another app runs in its place.")
+  }
+  var reply = describe(left)
   if focusReturned { reply["focus_returned"] = true }
   if !files.isEmpty { reply["opened"] = files.map(\.path) }
   return reply
+}
+
+// Its process can be there already while macOS asks.
+private func waitsToStart(_ bundleId: String) -> Bool { runningApp(bundleId)?.isFinishedLaunching != true }
+
+private func startsWithConsent(_ name: String, files: Bool = false) -> HelperError {
+  HelperError(code: files ? "outcome_unknown" : "timeout", message: "\(name) has not started: macOS asks the user something first, as it does before an app from the internet opens for the first time. Only they answer it, so tell them."
+    + (files ? " It opens the files once they agree, so do not hand them over again." : ""))
 }
 
 // Many apps activate or show themselves as they start, despite the request not to. Until that is over, `view` gives the

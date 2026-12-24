@@ -76,59 +76,89 @@ func worksInLockedWindows() -> Bool { isScreenLocked() && Preferences.worksInWin
 
 // The window server lists the windows of a hidden app as not on screen, with others it never shows, such as a closed
 // sheet. So while the screen is locked and no one sees it, a hidden app is shown for as long as a request works in it.
-final class ShownWhileLocked: Sendable {
+// On an unlocked screen the same goes for what a hidden app cannot do (see HiddenApps.swift).
+final class ShownForRequest: Sendable {
   // How many requests work in each app shown this way. Used on the main thread only, together with what it decides, so an
   // app shown for good is never hidden by a request that ends at that moment.
-  private static let uses = Mutex<[pid_t: Int]>([:])
-  private let pid: pid_t
+  // Of the process that has the number now.
+  private static let uses = Mutex<[pid_t: (start: ProcessStart?, count: Int)]>([:])
+  private let identity: AppIdentity
+  private var pid: pid_t { identity.pid }
   private let isUsing = Mutex(false)
+  // Shown for an action, which an unlocked screen does not end.
+  private let isForAction = Mutex(false)
 
-  init(_ app: AppIdentity) { pid = app.pid }
+  init(_ app: AppIdentity) { identity = app }
+
+  // Asked before each action. An app Backstage started stays shown from then on, behind the user's windows, so it does not
+  // come and go with every press; one the user hid is hidden again after the request, and keeps the sheet.
+  func beginForAction(_ tool: String, app: AppIdentity) {
+    guard let running = NSRunningApplication(processIdentifier: pid), onMain({ running.isHidden }), needsShownApp(tool, app: app) else { return }
+    if StartedHidden.forget(pid) {
+      Self.show(running)
+      waitUntilShown()
+    } else {
+      isForAction.withLock { $0 = true }
+      show(running)
+    }
+  }
 
   // Asked before each action too, since the screen can lock while a plan runs.
   func begin() {
     guard worksInLockedWindows(), let app = NSRunningApplication(processIdentifier: pid) else { return }
+    show(app)
+  }
+
+  private func show(_ app: NSRunningApplication) {
     isUsing.withLock { isUsing in
       guard !isUsing else { return }
       isUsing = onMain {
         Self.uses.withLock { uses in
-          guard uses[self.pid] != nil || app.isHidden else { return false }
-          uses[self.pid, default: 0] += 1
+          let count = uses[self.pid].flatMap { $0.start == self.identity.processStart ? $0.count : nil }
+          guard count != nil || app.isHidden else { return false }
+          uses[self.pid] = (self.identity.processStart, (count ?? 0) + 1)
           return true
         }
       }
     }
     guard isUsing.withLock({ $0 }), onMain({ app.isHidden }) else { return }
-    _ = onMain { app.unhide() }
+    UsersView.showBehind(app)
+    waitUntilShown()
+  }
+
+  private func waitUntilShown() {
     let deadline = Date().addingTimeInterval(windowAppearsSeconds)
     while lockedWindows(pid: pid).isEmpty, Date() < deadline { sleep(seconds: showPollSeconds) }
   }
 
   // Someone who unlocks the screen finds the app hidden, as they left it.
   func endIfUnlocked() {
-    if !isScreenLocked() { end() }
+    if !isScreenLocked(), !isForAction.withLock({ $0 }) { end() }
   }
 
   // An agent showed the app for good, so no request hides it again when it ends.
   static func show(_ app: NSRunningApplication) {
+    _ = StartedHidden.forget(app.processIdentifier)
     onMain {
       uses.withLock { $0[app.processIdentifier] = nil }
-      _ = app.unhide()
     }
+    UsersView.showBehind(app)
   }
 
   // Unless the user came back and went to the app.
   func end() {
     guard isUsing.withLock({ isUsing in defer { isUsing = false }; return isUsing }) else { return }
+    // try?: an app that ended needs no hiding, and its pid may be another one's by now.
+    let running = try? runningApplication(identity)
     onMain {
       let isLast = Self.uses.withLock { uses in
         // Shown for good meanwhile.
-        guard let count = uses[self.pid] else { return false }
-        uses[self.pid] = count > 1 ? count - 1 : nil
-        return count <= 1
+        guard let use = uses[self.pid], use.start == self.identity.processStart else { return false }
+        uses[self.pid] = use.count > 1 ? (use.start, use.count - 1) : nil
+        return use.count <= 1
       }
-      guard isLast, let app = NSRunningApplication(processIdentifier: self.pid), !app.isActive else { return }
-      app.hide()
+      guard isLast, let running, !running.isActive else { return }
+      running.hide()
     }
   }
 }
@@ -154,7 +184,7 @@ func worksOnLockedWindows(_ method: String, params: JSON) -> Bool {
 
 // One request on a locked window. An action reports what its windows show afterwards.
 func lockedWindowRequest(_ method: String, app: AppIdentity, params: JSON, session: AgentSession) throws -> JSON {
-  let shown = ShownWhileLocked(app)
+  let shown = ShownForRequest(app)
   shown.begin()
   defer { shown.end() }
   switch method {
@@ -185,7 +215,12 @@ func requireStillLocked(_ app: AppIdentity, session: AgentSession) throws {
 
 // Runs one action without looking at its effect, which the caller does once for one action or a plan.
 func lockedAction(_ method: String, app: AppIdentity, params: JSON, session: AgentSession) throws -> JSON {
+  try performLocked(method, app: app, params: params, session: session)
+}
+
+private func performLocked(_ method: String, app: AppIdentity, params: JSON, session: AgentSession) throws -> JSON {
   let check = { try requireStillLocked(app, session: session) }
+  session.lock.withLock { session.writtenFields[app.pid] = nil }
   switch method {
   case "press" where params["menu"] != nil || params["shortcut"] != nil:
     return try runMenuCommand(app: app, params: params, beforeRunning: check)
@@ -212,7 +247,7 @@ func lockedAction(_ method: String, app: AppIdentity, params: JSON, session: Age
     let place = try lockedPlace(app: app, params: params, session: session)
     try check()
     try place.requireUnchanged(app: app)
-    try postScroll(at: place.onScreen, target: place.target, app: app, lines: Int32((direction == "down" ? -10 : 10) * pages), check: check)
+    try postScroll(at: place.onScreen, target: place.target, app: app, pages: direction == "down" ? pages : -pages, check: check)
     return posted(place.matched, in: place.window)
   case "drag":
     let start = try lockedPlace("from_", app: app, params: params, session: session)

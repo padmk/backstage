@@ -41,4 +41,22 @@ import Testing
     #expect { try table.element(otherNumber, pid: pid) } throws: { ($0 as? HelperError)?.code == "unknown_element" }
     _ = try table.element(number, pid: pid)
   }
+
+  // A window that was there before counts only once it was seen without the text, which one missed look at its picture is not.
+  @Test func anOlderWindowIsNewsOnceItWasSeenWithoutTheText() {
+    var others = OlderWindows([7])
+    #expect(others.isNews(8))
+    #expect(!others.isNews(nil))
+    others.note(7, says: true, looksNeeded: 2)
+    others.note(7, says: false, looksNeeded: 2)
+    #expect(!others.isNews(7))
+    others.note(7, says: true, looksNeeded: 2)
+    others.note(7, says: false, looksNeeded: 2)
+    #expect(!others.isNews(7))
+    others.note(7, says: false, looksNeeded: 2)
+    #expect(others.isNews(7))
+    var read = OlderWindows([7])
+    read.note(7, says: false)
+    #expect(read.isNews(7))
+  }
 }

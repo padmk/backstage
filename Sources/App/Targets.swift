@@ -9,11 +9,13 @@ private let defaultWaitSeconds = 3.0
 private let maxWaitSeconds = 30.0
 private let targetPollSeconds = 0.15
 // A window cut at the usual limit is searched once more this far before the name counts as missing.
-private let deepSearchElements = 4000
+let deepSearchElements = 4000
 private let maxListedMatches = 8
 // Windows behind the front one that are searched too, once the wait for the front one is over.
-private let maxOtherWindows = 5
-private let minOtherWindowsSeconds = 2.0
+let maxOtherWindows = 5
+let minOtherWindowsSeconds = 2.0
+private let menuBarSeconds = 1.0
+private let elsewhereAfterSeconds = 1.0
 // Elements whose place on the screen is read to tell which is near; each costs two round trips to the app. When the
 // structure of the window leaves more than this many as close, none of them is chosen.
 private let maxMeasured = 400
@@ -31,6 +33,8 @@ struct TreeNode {
   let enabled: Bool
   let editable: Bool
   let actions: [String]
+  // Told apart from the other names, since nobody sees it.
+  var identifier: String?
 
   var texts: [String] { names + [value].compactMap { $0 } }
 }
@@ -136,7 +140,7 @@ private func isSeparator(_ text: Substring) -> Bool {
 
 private let pressRoles: Set<String> = [kAXButtonRole, "AXLink", kAXCheckBoxRole, kAXRadioButtonRole, kAXPopUpButtonRole, kAXMenuButtonRole,
                                        kAXMenuItemRole, kAXDisclosureTriangleRole]
-private let editRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField", kAXPopUpButtonRole, kAXSliderRole,
+private let editRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField", kAXPopUpButtonRole, kAXMenuButtonRole, kAXSliderRole,
                                       kAXIncrementorRole, kAXDateFieldRole]
 // Controls that press something else than the field beside them, so their title is no label.
 private let commandRoles: Set<String> = [kAXButtonRole, "AXLink", kAXMenuButtonRole, kAXMenuItemRole]
@@ -195,6 +199,24 @@ struct TargetFinder {
     return result(found)
   }
 
+  // Whether rows that a list left out may hold a match too, or the only one.
+  func mayBeInUnreadRow(_ match: TargetMatch, lists: Set<Int>) -> Bool {
+    guard !lists.isEmpty, case .one(let index) = match else { return !lists.isEmpty }
+    var current = parents[index]
+    while let parent = current {
+      if lists.contains(parent) { return true }
+      current = parents[parent]
+    }
+    return false
+  }
+
+  // Lists of SwiftUI describe rows out of view with texts that do not know what they are in, so the row such a text was
+  // read in is what gets pressed.
+  func rowIfDetached(_ index: Int, isDetached: (AXUIElement) -> Bool = isWithoutParent) -> Int {
+    guard nodes[index].role == kAXStaticTextRole, nodes[index].enabled, nodes[index].actions.isEmpty, let row = row(index), row != index, nodes[row].role == kAXRowRole, isDetached(nodes[index].element) else { return index }
+    return row
+  }
+
   private func result(_ found: [Int]) -> TargetMatch { found.count == 1 ? .one(found[0]) : .several(found) }
 
   private func narrowed(_ found: [Int], query: TargetQuery, for use: TargetUse) -> [Int] {
@@ -202,7 +224,13 @@ struct TargetFinder {
     switch use {
     case .press: return outermost(pressable(found), use: use)
     case .edit: return outermost(editable(found), use: use)
-    case .read, .any: return outermost(found, use: use)
+    case .read:
+      // The label of a field says no more than its name, so the field is what is asked about.
+      let more = found.filter { index in nodes[index].role != kAXStaticTextRole || names(index, for: use).contains { plain($0) != plain(query.name) && $0 != nodes[index].identifier } }
+      if more.contains(where: isField) { return outermost(more, use: use) }
+      let fields = more.isEmpty ? labelled(by: found, among: nodes.indices.filter(isField)) : []
+      return outermost(fields.isEmpty ? found : fields, use: use)
+    case .any: return outermost(found, use: use)
     }
   }
 
@@ -232,7 +260,8 @@ struct TargetFinder {
     let wanted = plain(name)
     if wanted.isEmpty { return candidates }
     let exact = candidates.filter { names($0, for: use).contains { plain($0) == wanted } }
-    return exact.isEmpty ? candidates.filter { names($0, for: use).contains { withoutEllipsis(plain($0)) == withoutEllipsis(wanted) } } : exact
+    if !exact.isEmpty { return exact }
+    return candidates.filter { names($0, for: use).contains { withoutEllipsis(plain($0)) == withoutEllipsis(wanted) } }
   }
 
   // What `near` names: the elements that say exactly that, or else those that have its words among others.
@@ -275,7 +304,14 @@ struct TargetFinder {
     // Inside the text, or around it.
     if [label, field].contains(sharedPart(label, field)) { return true }
     guard let place = frameOf(label), let box = frameOf(field) else { return parents[label] == parents[field] }
-    if isOnOneLine(place, box) { return box.midX >= place.midX ? box.minX - place.maxX <= maxLabelGapBeside : place.minX - box.maxX <= maxLabelGapAfter }
+    if isOnOneLine(place, box) {
+      // Another label between them names the field instead.
+      let between = nodes.indices[min(label, field)...max(label, field)].dropFirst().dropLast().filter { nodes[$0].role == kAXStaticTextRole }
+      guard between.count <= maxMeasured, !between.contains(where: { index in
+        frameOf(index).map { isOnOneLine($0, box) && $0.midX > min(place.midX, box.midX) && $0.midX < max(place.midX, box.midX) } ?? false
+      }) else { return false }
+      return box.midX >= place.midX ? box.minX - place.maxX <= maxLabelGapBeside : place.minX - box.maxX <= maxLabelGapAfter
+    }
     return box.minY >= place.midY && box.minY - place.maxY <= maxLabelGapAbove && box.minX < place.maxX && box.maxX > place.minX
   }
 
@@ -426,7 +462,7 @@ struct TargetFinder {
     let down = max(0, max(box.minY - place.maxY, place.minY - box.maxY))
     let distance = hypot(across, down)
     let isBefore = sameRow ? box.midX < place.midX : box.midY < place.midY
-    return Nearness(index: index, sameRow: sameRow, distance: isBefore ? distance * 2 + 1 : distance)
+    return Nearness(index: index, sameRow: sameRow, distance: isBefore ? distance * 2 + 2 : distance)
   }
 
   // The innermost element that holds both, which can be one of them.
@@ -481,7 +517,7 @@ struct TargetSearch {
 // Looks for the control until it is there and enabled, for `timeout` seconds at most. Called under the app's lock.
 func findTarget(_ query: TargetQuery, tool: String, app: AppIdentity, params: JSON, session: AgentSession) throws -> TargetSearch {
   let seconds = min(max((params["timeout"] as? NSNumber)?.doubleValue ?? defaultWaitSeconds, 0), maxWaitSeconds)
-  let deadline = Date().addingTimeInterval(seconds)
+  let started = Date(), deadline = started.addingTimeInterval(seconds)
   let scope = params.filter { ["window", "root", "menu_bar", "menu_extras"].contains($0.key) }
   let use = TargetUse(tool: tool)
   // Numbers from here on were given out by these looks; only those shown to the agent stay.
@@ -501,7 +537,9 @@ func findTarget(_ query: TargetQuery, tool: String, app: AppIdentity, params: JS
   }
   var watch: ChangeWatch?
   var triedText = false
+  var triedElsewhere = false
   var triedPartial = false
+  var wentDeep = false
   func pause() {
     if watch == nil { watch = ChangeWatch(app: app) }
     let next = min(Date().addingTimeInterval(targetPollSeconds), deadline)
@@ -513,6 +551,29 @@ func findTarget(_ query: TargetQuery, tool: String, app: AppIdentity, params: JS
     try AccessGate.require(app, session: session)
     try requireSameProcess(app)
   }
+  // What the windows do not have may be a command of the app's own item in the menu bar, the only place some apps have.
+  func menuBarItem() throws -> TargetSearch? {
+    guard use == .press, scope.isEmpty else { return nil }
+    // try?: most apps have no such item.
+    guard let read = try? readTree(app: app, params: ["menu_extras": true], session: session, shownToAgent: false, seconds: menuBarSeconds, includeHeader: false),
+          read.tree.partialReason == nil, case .one(let index) = TargetFinder(nodes: read.tree.nodes).find(query, for: use), read.tree.nodes[index].enabled
+    else { return nil }
+    try requireAccess()
+    let line = show([index], of: read.tree)[0]
+    return number(ofLine: line).map { TargetSearch(found: .element(number: $0, line: "\(line) in the menu bar"), baseline: nil) }
+  }
+  // Whether another window has it outside its lists, asked once and again at the end, where the answer is also the result.
+  var wasElsewhere = false
+  var lastSearch: OtherWindows?
+  func isElsewhere() throws -> Bool {
+    let isLast = Date() >= deadline
+    guard isLast || !wasElsewhere else { return true }
+    let others = try findInOtherWindows(query, for: use, app: app, session: session, until: deadline, rowsToo: false)
+    wasElsewhere = others.outside == 1
+    if isLast, wasElsewhere { lastSearch = others }
+    return wasElsewhere
+  }
+  // Each such look takes a picture and reads it.
   while true {
     try requireAccess()
     // Whether what this look found lies in another window while some of the app's windows went unread.
@@ -523,25 +584,33 @@ func findTarget(_ query: TargetQuery, tool: String, app: AppIdentity, params: JS
     } catch let error as HelperError where error.code == "window_not_found" {
       // A screen that locked meanwhile takes every window away.
       try requireScreenUnlocked(tool, params: params, app: app, session: session, byPicture: false)
+      if let item = try menuBarItem() { return item }
       guard Date() < deadline else { throw error }
       // The step before may be opening it.
       pause()
       continue
     }
-    var match = TargetFinder(nodes: read.tree.nodes).find(query, for: use)
+    let finder = TargetFinder(nodes: read.tree.nodes)
+    var match = finder.find(query, for: use)
     var baseline = LastRead(request: scope, root: read.root, lines: read.tree.lines, isPartial: read.tree.partialReason != nil, cutAtLimit: read.tree.cutAtLimit)
-    // One match in the first part of a window says nothing about the rest of it.
-    if read.tree.cutAtLimit, !match.isSeveral {
+    // One match in the first part of a window says nothing about the rest of it, and one in a row nothing about the rows out
+    // of view. A control outside a list is the one meant, whatever the rows say.
+    // Such a read takes long, so while nothing has the name yet it is made at first and at the end, and not at all when another
+    // window has it outside its lists.
+    if !match.isSeveral, !wentDeep || !match.indices.isEmpty || Date() >= deadline, read.tree.cutAtLimit || finder.mayBeInUnreadRow(match, lists: read.tree.shortLists),
+       try read.tree.cutAtLimit || !scope.isEmpty || !match.indices.isEmpty || !isElsewhere() {
+      wentDeep = true
       var wide = scope
       wide["max_elements"] = deepSearchElements
-      read = try readTree(app: app, params: wide, session: session, shownToAgent: false, includeHeader: false)
+      read = try readTree(app: app, params: wide, session: session, shownToAgent: false, includeHeader: false, allRows: true)
       match = TargetFinder(nodes: read.tree.nodes).find(query, for: use)
     }
     let late = Date() >= deadline
     var otherWindow: String?
     // What the front window is about to show must not be taken from another one that says the same.
     if case .none = match, scope.isEmpty, late {
-      let (others, complete) = try findInOtherWindows(query, for: use, app: app, session: session, until: deadline)
+      let search = try lastSearch ?? findInOtherWindows(query, for: use, app: app, session: session, until: deadline)
+      let (others, complete) = (search.found, search.complete)
       otherwiseIncomplete = !complete || read.tree.partialReason != nil
       try requireAccess()
       if others.count > 1 {
@@ -555,7 +624,8 @@ func findTarget(_ query: TargetQuery, tool: String, app: AppIdentity, params: JS
     }
     try requireAccess()
     switch match {
-    case .one(let index):
+    case .one(let match):
+      let index = use == .press ? TargetFinder(nodes: read.tree.nodes).rowIfDetached(match) : match
       if let reason = read.tree.partialReason ?? (otherwiseIncomplete ? "not every window of the app could be searched" : nil) {
         // An app that answered in part may do better a moment later; a window too large to search in full will not.
         if !read.tree.cutAtLimit, !triedPartial, !late {
@@ -570,21 +640,30 @@ func findTarget(_ query: TargetQuery, tool: String, app: AppIdentity, params: JS
         }
         let line = show([index], of: read.tree)[0]
         guard let number = number(ofLine: line) else { throw HelperError(code: "action_failed", message: "The element has no number: \(usedUpNumbers).") }
-        return TargetSearch(found: .element(number: number, line: line), baseline: baseline, otherWindow: otherWindow)
+        // A row says little itself, so what named it is told too.
+        let named = index == match ? line : "\(line) with \(read.tree.lines[match].trimmingCharacters(in: .whitespaces).drop { $0.isNumber }.trimmingCharacters(in: .whitespaces))"
+        return TargetSearch(found: .element(number: number, line: named), baseline: baseline, otherWindow: otherWindow)
       }
     case .several(let indices):
       let lines = show(Array(indices.prefix(maxListedMatches)), of: read.tree)
       throw HelperError(code: "ambiguous", message: "\(indices.count) elements fit \(query.text). Give element with one of these numbers, or add role or near:\n" + lines.joined(separator: "\n"))
     case .none(let closest):
-      // A view that shows almost no elements is looked at as a picture at once, any other only when the wait is over.
-      if use != .edit, !query.name.isEmpty, !triedText || late, late || isOpaque(read.tree), let hit = try recognizedTarget(query, app: app, params: params) {
+      // A control that is about to come has mostly come by then; one in the menu bar, or only drawn, never will.
+      let isDue = late || !triedElsewhere && Date().timeIntervalSince(started) >= elsewhereAfterSeconds
+      if isDue, let item = try menuBarItem() { return item }
+      // A view that shows almost no elements is looked at as a picture at once.
+      if use != .edit, !query.name.isEmpty, isDue || !triedText && isOpaque(read.tree), let hit = try recognizedTarget(query, app: app, params: params) {
         return TargetSearch(found: .text(hit.line, window: hit.window), baseline: baseline)
       }
       triedText = true
+      triedElsewhere = triedElsewhere || isDue
       if late {
         let near = show(closest, of: read.tree)
         var message = "Nothing in \(app.name) says just \(query.text)\(seconds > 0 ? " after waiting \(shortSeconds(seconds)) s" : "")."
         message += near.isEmpty ? " Read the window with get_window_state, or look at a screenshot." : " Give the element's number if one of these is meant:\n" + near.joined(separator: "\n")
+        if read.mayBeOld { message += "\n" + oldTreeNote }
+        // Qt, and many lists on web pages, have only the rows in view.
+        if use != .edit, !near.isEmpty { message += "\nIf it is further down a list, scroll there first." }
         throw HelperError(code: "not_found", message: message)
       }
     }
@@ -592,35 +671,13 @@ func findTarget(_ query: TargetQuery, tool: String, app: AppIdentity, params: JS
   }
 }
 
-private struct OtherWindow {
-  let window: Int
-  let title: String
-  let read: WindowRead
-  let match: TargetMatch
-}
-
-// What the front window does not have may be in other ones of the app. `complete` tells whether all of them were read in
-// full; the search ends once two have it.
-private func findInOtherWindows(_ query: TargetQuery, for use: TargetUse, app: AppIdentity, session: AgentSession, until deadline: Date) throws
-  -> (found: [OtherWindow], complete: Bool) {
-  let count = windows(of: AXUIElementCreateApplication(app.pid)).count
-  let end = max(deadline, Date().addingTimeInterval(minOtherWindowsSeconds))
-  var found: [OtherWindow] = []
-  var complete = count <= maxOtherWindows + 1
-  for index in 1..<max(1, min(count, maxOtherWindows + 1)) where found.count < 2 {
-    try currentConnection()?.throwIfStopped()
-    let left = end.timeIntervalSinceNow
-    // try?: a window that closed meanwhile, or does not answer, leaves the search incomplete.
-    guard left > 0, let read = try? readTree(app: app, params: ["window": index, "max_elements": deepSearchElements], session: session,
-                                             shownToAgent: false, seconds: left, includeHeader: false) else {
-      complete = false
-      continue
-    }
-    if read.tree.partialReason != nil { complete = false }
-    let match = TargetFinder(nodes: read.tree.nodes).find(query, for: use)
-    if !match.indices.isEmpty { found.append(OtherWindow(window: index, title: read.root.flatMap { stringAttribute($0, kAXTitleAttribute) } ?? "", read: read, match: match)) }
+// Or already replaced by another one, as SwiftUI does with such texts at every read. One that does not answer now may well
+// be in something.
+func isWithoutParent(_ element: AXUIElement) -> Bool {
+  switch readAttribute(element, kAXParentAttribute) {
+  case .absent, .unreadable(.invalidUIElement): true
+  default: false
   }
-  return (found, complete)
 }
 
 func shortSeconds(_ seconds: Double) -> String {
@@ -632,14 +689,14 @@ func isOpaque(_ tree: RenderedTree) -> Bool {
 }
 
 // The one place the picture of the window says the name. Recognition can misread, so only a whole line counts, and two
-// of them are no answer.
+// of them are no answer. What a picture says that may be old is no place to click.
 private func recognizedTarget(_ query: TargetQuery, app: AppIdentity, params: JSON) throws -> (line: RecognizedLine, window: PicturedWindow)? {
   guard query.role == nil, query.near == nil, params["action"] == nil, params["root"] == nil, params["menu_bar"] == nil, params["menu_extras"] == nil,
         permissionState(.screenRecording) == .granted else { return nil }
   let window = try selectWindow(try applicationElement(app), params: params)
   guard let size = frame(of: window)?.size else { return nil }
   // A picture that cannot be taken or read leaves the name not found.
-  guard let image = try? captureImage(pid: app.pid, window: window).image, let lines = try? recognizedLines(in: image) else { return nil }
+  guard let picture = try? captureImage(app: app, window: window), !picture.mayBeOld, let lines = try? recognizedLines(in: picture.image) else { return nil }
   let matches = lines.filter { plain($0.text) == plain(query.name) && $0.confidence >= 0.5 }
   return matches.count == 1 ? (matches[0], PicturedWindow(element: window, size: size)) : nil
 }

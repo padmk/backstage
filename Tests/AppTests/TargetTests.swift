@@ -12,13 +12,14 @@ private struct Item {
   var frame = CGRect.zero
   var editable = false
   var value: String?
+  var pressable: Bool?
 }
 
 private func finder(_ items: [Item]) -> TargetFinder {
   let element = AXUIElementCreateSystemWide()
   let nodes = items.map { item in
     TreeNode(element: element, depth: item.depth, role: item.role, subrole: nil, names: item.text.isEmpty ? [] : [item.text], value: item.value,
-             enabled: true, editable: item.editable, actions: item.role == "AXButton" ? ["AXPress"] : [])
+             enabled: true, editable: item.editable, actions: item.pressable ?? (item.role == "AXButton") ? ["AXPress"] : [])
   }
   return TargetFinder(nodes: nodes) { items[$0].frame }
 }
@@ -46,6 +47,28 @@ private func finder(_ items: [Item]) -> TargetFinder {
     #expect(found.find(TargetQuery(name: "Save As"), for: .press) == .one(1))
     // Reading changes nothing.
     #expect(found.find(TargetQuery(name: "Total"), for: .read) == .one(2))
+  }
+
+  // A web page tells the label as a text of its own beside the field it also names.
+  @Test func readingWhatALabelAndItsFieldAreBothCalledReadsTheField() {
+    let form = finder([
+      Item(depth: 0, role: "AXStaticText", text: "", frame: CGRect(x: 0, y: 0, width: 40, height: 20), value: "Notes "),
+      Item(depth: 0, role: "AXTextArea", text: "Notes", frame: CGRect(x: 45, y: 0, width: 200, height: 40), editable: true, value: "first line"),
+    ])
+    #expect(form.find(TargetQuery(name: "Notes"), for: .read) == .one(1))
+    // Qt gives its labels identifiers.
+    let label = TreeNode(element: AXUIElementCreateSystemWide(), depth: 0, role: "AXStaticText", subrole: nil, names: ["Window.QLabel"], value: "Notes",
+                         enabled: true, editable: false, actions: [], identifier: "Window.QLabel")
+    let field = TreeNode(element: AXUIElementCreateSystemWide(), depth: 0, role: "AXTextArea", subrole: nil, names: ["Notes", "Window.QTextEdit"], value: "first line",
+                         enabled: true, editable: true, actions: [], identifier: "Window.QTextEdit")
+    #expect(TargetFinder(nodes: [label, field]) { _ in .zero }.find(TargetQuery(name: "Notes"), for: .read) == .one(1))
+    let two = finder([Item(depth: 0, role: "AXTextArea", text: "Notes", editable: true), Item(depth: 0, role: "AXTextArea", text: "Notes", editable: true)])
+    #expect(two.find(TargetQuery(name: "Notes"), for: .read) == .several([0, 1]))
+  }
+
+  @Test func dotsInPlaceOfAPasswordAreNoOtherValue() {
+    #expect(isMasked("•••••••", for: "hunter2"))
+    #expect(!isMasked("•••", for: "hunter2") && !isMasked("hunter", for: "hunter2") && !isMasked("", for: "") && !isMasked("••", for: "••"))
   }
 
   @Test func whatAFieldHoldsIsNotItsName() {
@@ -300,5 +323,34 @@ private func finder(_ items: [Item]) -> TargetFinder {
     let trimmed = trimmingCutEnds(before: before, after: after)
     #expect(trimmed.before == Array(before.prefix(2)))
     #expect(trimmed.after == after)
+  }
+
+  // A row out of view may say the same, so one found in a shortened list is checked against the whole of it.
+  @Test func onlyAMatchInAShortenedListIsLookedUpInAllRows() {
+    let found = finder([Item(depth: 0, role: "AXWindow", text: ""), Item(depth: 1, role: "AXButton", text: "Open"), Item(depth: 1, role: "AXTable", text: ""),
+                        Item(depth: 2, role: "AXRow", text: ""), Item(depth: 3, role: "AXStaticText", text: "Report")])
+    #expect(!found.mayBeInUnreadRow(.one(1), lists: [2]))
+    #expect(found.mayBeInUnreadRow(.one(4), lists: [2]))
+    #expect(found.mayBeInUnreadRow(.none(closest: []), lists: [2]))
+    #expect(!found.mayBeInUnreadRow(.one(4), lists: []))
+  }
+
+  // Labels and buttons in one line without a gap: a label names what follows it.
+  @Test func nearTakesWhatFollowsTheLabelInALineWithoutGaps() {
+    let line = finder([
+      Item(depth: 0, role: "AXStaticText", text: "Alpha ", frame: CGRect(x: 0, y: 0, width: 40, height: 20)), Item(depth: 0, role: "AXButton", text: "Remove", frame: CGRect(x: 40, y: 0, width: 60, height: 20)),
+      Item(depth: 0, role: "AXStaticText", text: "Beta ", frame: CGRect(x: 100, y: 0, width: 40, height: 20)), Item(depth: 0, role: "AXButton", text: "Remove", frame: CGRect(x: 140, y: 0, width: 60, height: 20)),
+    ])
+    #expect(line.find(TargetQuery(name: "Remove", near: "Beta"), for: .press) == .one(3))
+  }
+
+  @Test func aTextThatDoesNotKnowItsRowIsPressedAsTheRow() {
+    let found = finder([Item(depth: 0, role: "AXWindow", text: ""), Item(depth: 1, role: "AXOutline", text: ""), Item(depth: 2, role: "AXRow", text: ""),
+                        Item(depth: 3, role: "AXCell", text: ""), Item(depth: 4, role: "AXStaticText", text: "Row 40"),
+                        Item(depth: 4, role: "AXButton", text: "Remove"), Item(depth: 1, role: "AXStaticText", text: "Title")])
+    #expect(found.rowIfDetached(4) { _ in true } == 2)
+    #expect(found.rowIfDetached(4) { _ in false } == 4)
+    #expect(found.rowIfDetached(5) { _ in true } == 5)
+    #expect(found.rowIfDetached(6) { _ in true } == 6)
   }
 }

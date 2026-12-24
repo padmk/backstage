@@ -115,6 +115,10 @@ private func run(_ all: [Step], session: AgentSession, connection: Connection) t
         throw PlanStop(failure: ["step": step.index + 1, "tool": step.tool, "code": "value_differs",
                                  "message": "The element now shows \"\(value)\" instead of the value given, so the plan stopped. Set a value the app takes, or go on if this one is right."])
       }
+      // The same goes for a doubt, such as about which field took the text.
+      if ["set_value", "type_text", "set_window"].contains(step.tool) && outcome["verified"] as? Bool == false || step.tool == "select_text", let doubt = outcome["note"] as? String {
+        throw PlanStop(failure: ["step": step.index + 1, "tool": step.tool, "code": "outcome_unknown", "message": doubt])
+      }
       // What a step says beyond its own evidence is in the plan's `state`.
       outcome["action"] = nil
       if outcome["delivery"] as? String == "accessibility" { outcome["delivery"] = nil }
@@ -211,7 +215,7 @@ private func runGroup(_ group: [Step], query: String, session: AgentSession, con
                       run: (Step, () throws -> JSON) throws -> Void) throws -> (app: String, state: JSON?, focusReturned: Bool, failure: JSON?) {
   let app: AppIdentity
   do {
-    app = try resolve(query)
+    app = try group[0].tool == "get_window_state" ? resolveStarting(query, session: session, connection: connection).app : resolve(query)
     try AccessGate.require(app, session: session)
     try requireAccessibility(for: app)
     try waitForUser(in: app, connection: connection)
@@ -221,7 +225,7 @@ private func runGroup(_ group: [Step], query: String, session: AgentSession, con
   return try AppLocks.with(app.bundleId, connection: connection) { try session.table.holdingNumbers(of: app.pid) {
     let view = UsersView.now()
     let watch = ChangeWatch(app: app)
-    let shown = ShownWhileLocked(app)
+    let shown = ShownForRequest(app)
     defer { shown.end() }
     var focusReturned = false
     return try view.keptClear(of: { app.pid }) {
@@ -263,7 +267,7 @@ private func runGroup(_ group: [Step], query: String, session: AgentSession, con
             acted = true
             latest?.read = prepared.baseline
             let press = PressEvidence(prepared, app: app, session: session)
-            var reply = try performAction(prepared, app: app, session: session)
+            var reply = try performAction(prepared, app: app, session: session) { shown.beginForAction(prepared.tool, app: app) }
             // An error the app answered a press with is settled by what only this press explains. Any other change may come
             // from an earlier step or the app itself, and the next step would act on a guess.
             if reply[appErrorKey] != nil, let press, press.showsEffect(waiting: pressEffectSeconds) { reply[appErrorKey] = nil }

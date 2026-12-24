@@ -46,8 +46,7 @@ private func scheduleReopen() {
 
 func restartApp() {
   scheduleReopen()
-  unlink(Configuration.socketPath)
-  exit(0)
+  quitHelper()
 }
 
 @MainActor private final class ControlWindowCloser: NSObject, NSWindowDelegate {

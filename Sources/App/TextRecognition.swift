@@ -67,14 +67,64 @@ struct RecognizedLine: Equatable {
   }
 }
 
+// Vision makes a large image smaller before it reads it, and small text is lost then: of a 3440x1410 window of Blender it
+// found 2 lines, and 131 when the same picture was read in parts of this size, which took 0.45 s instead of 0.17 s.
+private let largestWhole = 1400
+private let partSize = CGSize(width: 1300, height: 1000)
+private let partOverlap = 120.0
+
 // The lines in the image, top to bottom and left to right within a row, without empty ones.
 func recognizeText(in image: CGImage) async throws -> [RecognizedLine] {
+  let parts = recognitionParts(width: image.width, height: image.height)
+  guard parts.count > 1 else { return readingOrder(try await linesInPart(image)) }
+  let found = try await withThrowingTaskGroup(of: [RecognizedLine].self) { group in
+    // The whole too, for lines longer than a part.
+    group.addTask { try await linesInPart(image) }
+    for part in parts {
+      guard let cut = image.cropping(to: part) else { continue }
+      group.addTask {
+        try await linesInPart(cut).map { RecognizedLine(text: $0.text, confidence: $0.confidence, frame: $0.frame.offsetBy(dx: part.minX, dy: part.minY)) }
+      }
+    }
+    return try await group.reduce(into: []) { $0 += $1 }
+  }
+  return readingOrder(withoutRepeats(found))
+}
+
+// Parts that overlap, so a word at the edge of one is whole in the next.
+func recognitionParts(width: Int, height: Int) -> [CGRect] {
+  let all = CGRect(x: 0, y: 0, width: width, height: height)
+  guard max(width, height) > largestWhole else { return [all] }
+  let columns = Int((all.width / partSize.width).rounded(.up)), rows = Int((all.height / partSize.height).rounded(.up))
+  let size = CGSize(width: all.width / CGFloat(columns), height: all.height / CGFloat(rows))
+  return (0..<rows).flatMap { row in
+    (0..<columns).map { column in
+      CGRect(x: CGFloat(column) * size.width, y: CGFloat(row) * size.height, width: size.width, height: size.height)
+        .insetBy(dx: -partOverlap, dy: -partOverlap / 4).intersection(all).integral
+    }
+  }
+}
+
+// Of lines read twice, the longer one, since the other was cut off at the edge of its part.
+func withoutRepeats(_ lines: [RecognizedLine]) -> [RecognizedLine] {
+  var kept: [RecognizedLine] = []
+  for line in lines.sorted(by: { ($0.frame.width, $0.confidence) > ($1.frame.width, $1.confidence) }) {
+    let isRepeat = kept.contains { other in
+      let shared = other.frame.intersection(line.frame)
+      return !shared.isNull && shared.width * shared.height > line.frame.width * line.frame.height / 2
+    }
+    if !isRepeat { kept.append(line) }
+  }
+  return kept
+}
+
+private func linesInPart(_ image: CGImage) async throws -> [RecognizedLine] {
   var request = RecognizeTextRequest()
   request.recognitionLevel = .accurate
   request.automaticallyDetectsLanguage = true
   let size = CGSize(width: image.width, height: image.height)
   let observations = try await request.perform(on: image)
-  let lines = observations.compactMap { observation -> RecognizedLine? in
+  return observations.compactMap { observation -> RecognizedLine? in
     guard let best = observation.topCandidates(1).first else { return nil }
     let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return nil }
@@ -85,7 +135,6 @@ func recognizeText(in image: CGImage) async throws -> [RecognizedLine] {
     let frame = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
     return RecognizedLine(text: text, confidence: Double(min(max(best.confidence, 0), 1)), frame: frame)
   }
-  return readingOrder(lines)
 }
 
 // Lines whose middles lie within half a line's height of a row's first line share that row.

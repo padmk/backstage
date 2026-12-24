@@ -10,8 +10,22 @@ private let captureTimeoutSeconds = 15
 struct CapturedWindow: Sendable {
   let image: CGImage
   let title: String
+  // The app draws only while its window can be seen, and this one could not.
+  var mayBeOld = false
 }
 private let maxFrameDifference: CGFloat = 24
+
+private typealias MainConnection = @convention(c) () -> Int32
+private typealias AssociatedWindows = @convention(c) (Int32, CGWindowID) -> Unmanaged<CFArray>?
+private let mainConnection = lookUp("SLSMainConnectionID", as: MainConnection.self, in: skyLight)
+private let associatedWindows = lookUp("SLSCopyAssociatedWindows", as: AssociatedWindows.self, in: skyLight)
+let attachedWindowsAreKnown = mainConnection != nil && associatedWindows != nil
+
+// The windows macOS keeps together with this one, such as its sheet, a popover or the toolbar in full screen. Nil when it does not say.
+private func attachedWindows(of number: CGWindowID) -> [CGWindowID]? {
+  guard let mainConnection, let associatedWindows else { return nil }
+  return associatedWindows(mainConnection(), number)?.takeRetainedValue() as? [CGWindowID]
+}
 
 // One of the app's ordinary windows as ScreenCaptureKit lists it.
 struct CaptureCandidate {
@@ -43,18 +57,20 @@ func captureMatch(_ candidates: [CaptureCandidate], number: CGWindowID?, frame t
   return .success(picked)
 }
 
-func captureWindow(pid: pid_t, window: AXUIElement, recognizeText: Bool = false) throws -> JSON {
-  let captured = try captureImage(pid: pid, window: window)
+func captureWindow(app: AppIdentity, window: AXUIElement, recognizeText: Bool = false) throws -> JSON {
+  let captured = try captureImage(app: app, window: window)
   let image = captured.image
   guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
     throw HelperError(code: "action_failed", message: "The image could not be encoded.")
   }
-  let reply: JSON = ["png_base64": png.base64EncodedString(), "width": image.width, "height": image.height, "title": captured.title]
+  var reply: JSON = ["png_base64": png.base64EncodedString(), "width": image.width, "height": image.height, "title": captured.title]
+  if captured.mayBeOld { reply["note"] = "This app draws only while its window can be seen, and this window is in the Dock, hidden or on another Space, so the picture may be older than what get_window_state tells." + (NSRunningApplication(processIdentifier: app.pid)?.isHidden == true ? " set_window with state shown has it draw, behind the user's windows." : "") }
   return recognizeText ? addingRecognizedText(to: reply, image: image) : reply
 }
 
-func captureImage(pid: pid_t, window: AXUIElement) throws -> CapturedWindow {
+func captureImage(app: AppIdentity, window: AXUIElement) throws -> CapturedWindow {
   try requirePermission(.screenRecording, for: "A screenshot")
+  let pid = app.pid, isFresh = bringPictureUpToDate(of: window, app: app)
   guard let target = frame(of: window) else {
     throw HelperError(code: "action_failed", message: "The window has no position.")
   }
@@ -69,12 +85,36 @@ func captureImage(pid: pid_t, window: AXUIElement) throws -> CapturedWindow {
         CaptureCandidate(number: $0.windowID, frame: $0.frame, title: $0.title)
       }
       let match = windows[try captureMatch(candidates, number: number, frame: target, title: title).get()]
+      // macOS pictures what is attached to a window along with it and scales the whole down when that reaches beyond the window. So
+      // the picture is made as large as all of it and cut to the window; its points must be those of the window.
+      let attached = attachedWindows(of: match.windowID)
+      let area = content.windows.filter { window in
+        window.owningApplication?.processID == pid && window.isOnScreen == match.isOnScreen && attached?.contains(window.windowID) == true
+      }.reduce(match.frame) { $0.union($1.frame) }
       let configuration = SCStreamConfiguration()
-      configuration.width = Int(match.frame.width)
-      configuration.height = Int(match.frame.height)
+      configuration.width = Int(area.width)
+      configuration.height = Int(area.height)
+      configuration.includeChildWindows = attached != nil
       configuration.showsCursor = false
       let filter = SCContentFilter(desktopIndependentWindow: match)
-      let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+      var image: CGImage
+      do {
+        image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+      } catch {
+        // For some seconds after Spaces change, macOS refuses to begin (27.3.1). The route for a locked screen still works.
+        // try?: one more try is left.
+        if let picture = try? lockedImage(of: LockedWindow(number: match.windowID, title: match.title ?? "", bounds: match.frame)) {
+          return outcome.set(.success(CapturedWindow(image: picture, title: match.title ?? "")))
+        }
+        try await Task.sleep(for: .seconds(0.5))
+        image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+      }
+      if area != match.frame {
+        guard let own = image.cropping(to: match.frame.offsetBy(dx: -area.minX, dy: -area.minY)) else {
+          throw HelperError(code: "action_failed", message: "The window could not be cut out of its picture.")
+        }
+        image = own
+      }
       outcome.set(.success(CapturedWindow(image: image, title: match.title ?? "")))
     } catch {
       outcome.set(.failure(error))
@@ -83,5 +123,7 @@ func captureImage(pid: pid_t, window: AXUIElement) throws -> CapturedWindow {
   guard let result = outcome.wait(until: .now() + .seconds(captureTimeoutSeconds)) else {
     throw HelperError(code: "timeout", message: "The capture did not finish in time.")
   }
-  return try result.get()
+  var captured = try result.get()
+  captured.mayBeOld = !isFresh
+  return captured
 }

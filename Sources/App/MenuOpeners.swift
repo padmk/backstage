@@ -162,30 +162,33 @@ func requireNoMenuOpener(at point: CGPoint, app: AppIdentity, target: PointerTar
   let reader = MenuReader(appName: app.name)
   var hit: AXUIElement?
   let found = AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &hit) == .success ? hit : nil
+  if let found { try requireNoSecretOwner(found, in: app.pid) }
   let role = try found.flatMap { found in try reader.known { try reader.string(found, kAXRoleAttribute) } } ?? ""
   // AppKit sometimes answers with a bare menu bar over a covered control, or with another window of the app that lies
   // on top. The control in the window the click goes to is then looked up from that window.
   if try role == kAXMenuBarRole || answersForAnotherWindow(found, role: role, at: point, target: target.window, pid: app.pid, reader: reader) {
     if role == kAXMenuBarRole {
-      let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-      guard isWindowPoint(point, target: target, pid: app.pid, screens: displays(), windows: listed) else { throw menuRequiresUser }
+      var listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+      if let number = target.window, OtherSpaces.isElsewhere(number) { listed += CGWindowListCopyWindowInfo([.optionIncludingWindow], number) as? [[String: Any]] ?? [] }
+      guard isWindowPoint(point, target: target, pid: app.pid, screens: displays(), windows: listed, isPeeking: PeekingWindow.isOut(target.window)) else { throw menuRequiresUser }
     }
     guard let window = windows(of: application).first(where: { windowNumber(of: $0) == target.window }) else {
       throw HelperError(code: "stale_element", message: "The window is gone. Read the state again.")
     }
-    return try requireNoMenuOpener(at: point, in: window, reader: reader)
+    return try requireNoMenuOpener(at: point, in: window, reader: reader) { try requireNoSecretOwner($0, in: app.pid) }
   }
   if let found { try requireNoMenuOpener(found, reader: reader) }
 }
 
 // Every control of the window that holds the point, including buttons under a label.
-func requireNoMenuOpener(at point: CGPoint, in window: AXUIElement, reader: MenuReader) throws {
+func requireNoMenuOpener(at point: CGPoint, in window: AXUIElement, reader: MenuReader, check: (AXUIElement) throws -> Void = { _ in }) throws {
   var pending = [window]
   var visited = Set<AXUIElement>()
   while let parent = pending.popLast() {
     guard visited.insert(parent).inserted else { continue }
     for child in try reader.known({ try reader.elements(parent) }) ?? [] {
       if let box = frame(of: child), !box.contains(point) { continue }
+      try check(child)
       if let block = try reader.activationBlock(child, role: reader.known { try reader.string(child, kAXRoleAttribute) } ?? "") { throw block }
       pending.append(child)
     }
@@ -196,8 +199,10 @@ func requireNoMenuOpener(at point: CGPoint, in window: AXUIElement, reader: Menu
 // it. A sheet is a window of its own for the window server but part of its window for Accessibility, so a hit in it
 // still belongs to the target.
 private func answersForAnotherWindow(_ hit: AXUIElement?, role: String, at point: CGPoint, target: CGWindowID?, pid: pid_t, reader: MenuReader) throws -> Bool {
-  guard let target, let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
-    let top = ownWindowOnTop(listed, at: point, pid: pid), top != target else { return false }
+  guard let target, let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return false }
+  // None there: the target is on another Space, for which the hit test does not answer.
+  guard let top = ownWindowOnTop(listed, at: point, pid: pid) else { return true }
+  guard top != target else { return false }
   guard let hit else { return true }
   let window = role == kAXWindowRole ? hit : try reader.element(hit, kAXWindowAttribute)
   return window.flatMap(windowNumber(of:)) != target
@@ -218,8 +223,9 @@ func ownWindowOnTop(_ windows: [[String: Any]], at point: CGPoint, pid: pid_t) -
   return (top?[kCGWindowNumber as String] as? Int).map { CGWindowID($0) }
 }
 
-func isWindowPoint(_ point: CGPoint, target: PointerTarget, pid: pid_t, screens: [Display], windows: [[String: Any]]) -> Bool {
-  guard let number = target.window, screens.contains(where: {
+func isWindowPoint(_ point: CGPoint, target: PointerTarget, pid: pid_t, screens: [Display], windows: [[String: Any]], isPeeking: Bool = false) -> Bool {
+  // Most of a window that only shows its edge lies beyond the display, far from any menu bar.
+  guard let number = target.window, isPeeking || screens.contains(where: {
     $0.visible.contains(point) && point.y >= $0.frame.minY + 32
   }) else { return false }
   return windows.contains { info in
@@ -232,17 +238,21 @@ func isWindowPoint(_ point: CGPoint, target: PointerTarget, pid: pid_t, screens:
 
 // The background clicks and drags, wherever their point came from (coordinates or an element's center), so what lies
 // under each point is checked right before the events are posted.
-func postCheckedClick(at point: CGPoint, app: AppIdentity, target: PointerTarget, count: Int, style: ClickStyle = ClickStyle()) throws {
+// `aim` is what the click is for; what lies at the point is looked at again right before the press, since a page can
+// change while the click is prepared, or as the pointer comes over it.
+func postCheckedClick(at point: CGPoint, app: AppIdentity, target: PointerTarget, count: Int, style: ClickStyle = ClickStyle(), for aim: Aim? = nil) throws {
   try requireNoMenuOpener(at: point, app: app, target: target)
   guard style.uncounted, try usesCustomWindowRuntime(app) else {
-    return try postClick(at: point, target: target, app: app, count: count, style: style)
+    return try withPagePointer(at: [point], app: app, target: target) {
+      try postClick(at: point, target: target, app: app, count: count, style: style, check: pressCheck(for: aim, count: count, app: app))
+    }
   }
   guard let number = target.window, let window = windows(of: AXUIElementCreateApplication(app.pid)).first(where: { windowNumber(of: $0) == number }),
         let original = frame(of: window), original.origin == target.origin, original.contains(point) else {
     throw HelperError(code: "stale_element", message: "The window changed. Read it again before clicking.")
   }
   // The window must stay uncovered while it is clicked.
-  try UsersView.whileForward {
+  try UsersView.whileForward(app.pid) {
     try withVisibleClick(app: app, window: window, number: number, original: original, point: point) { box, location in
       let current = PointerTarget(window: number, origin: box.origin)
       try requireNoMenuOpener(at: location, app: app, target: current)
@@ -253,16 +263,29 @@ func postCheckedClick(at point: CGPoint, app: AppIdentity, target: PointerTarget
   }
 }
 
-func postCheckedDrag(from start: CGPoint, to end: CGPoint, app: AppIdentity, target: PointerTarget) throws {
+func postCheckedDrag(from start: CGPoint, to end: CGPoint, app: AppIdentity, target: PointerTarget, for aims: [Aim] = []) throws {
   try requireNoMenuOpener(at: start, app: app, target: target)
   try requireNoMenuOpener(at: end, app: app, target: target)
-  try postDrag(from: start, to: end, target: target, app: app)
+  try withPagePointer(at: [start, end], app: app, target: target) {
+    try postDrag(from: start, to: end, target: target, app: app) {
+      for aim in aims { try requireShowing(aim, app: app) }
+    }
+  }
 }
 
 // Control-return opens a context menu, and return or space activates a focused button. In a combo box, which is a text
 // field with a list, they commit and type.
 func requireNoMenuKey(_ combination: KeyCombination, app: AppIdentity) throws {
-  try requireNoMenuKey(combination, application: applicationElement(app), reader: MenuReader(appName: app.name))
+  let application = try applicationElement(app)
+  let focus = readFocus(of: application, app: app)
+  if case .value(let element) = focus, let element = cfCast(element, to: AXUIElement.self, typeID: AXUIElementGetTypeID()) { try requireNoSecretOwner(element, in: app.pid) }
+  if combination.modifiers.isEmpty, ["return", "space"].contains(combination.key), interfaces(path: app.path).contains(.webKit), case .unreadable = focus {
+    throw HelperError(code: "action_failed", message: "What has the focus in this page cannot be told, and the key could open a menu there, so it was not sent. Press the control by name instead.")
+  }
+  let reader = MenuReader(appName: app.name) { element, name in
+    name == kAXFocusedUIElementAttribute ? focus : readAttribute(element, name)
+  }
+  try requireNoMenuKey(combination, application: application, reader: reader)
 }
 
 func requireNoMenuKey(_ combination: KeyCombination, application: AXUIElement, reader: MenuReader) throws {
@@ -274,8 +297,11 @@ func requireNoMenuKey(_ combination: KeyCombination, application: AXUIElement, r
   throw block
 }
 
-// Letters pick an item in an open menu and a space runs it, so text is typed only while none is open.
-func postCheckedText(_ text: String, app: AppIdentity, check: () throws -> Void = {}) throws {
+// Letters pick an item in an open menu and a space runs it, so text is typed only while none is open. A space also presses
+// what has the focus, which `isForList` allows for a list of options that takes it as part of a title.
+func postCheckedText(_ text: String, app: AppIdentity, isForList: Bool = false, check: () throws -> Void = {}) throws {
+  try requireTextForKeys(text)
+  if !isForList { try requireNoMenuKey(KeyCombination(modifiers: [], key: text.contains(" ") ? "space" : "a"), app: app) }
   try requireNoMenuShown(by: AXUIElementCreateApplication(app.pid), reader: MenuReader(appName: app.name))
   try postText(text, app: app, check: check)
 }

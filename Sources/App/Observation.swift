@@ -59,6 +59,7 @@ enum AppLocks {
     while !lock.lock(before: Date().addingTimeInterval(0.1)) { try connection.throwIfStopped() }
     thread[heldKey] = held.union([bundleId])
     defer {
+      PeekingWindow.requestEnded(bundleId)
       thread[heldKey] = held
       lock.unlock()
     }
@@ -136,6 +137,7 @@ func serve(_ app: AppIdentity, in session: AgentSession) {
     let previous = session.servedProcesses.updateValue(start, forKey: app.pid)
     guard let previous, previous != start else { return false }
     session.lastReads[app.pid] = nil
+    session.writtenFields[app.pid] = nil
     return true
   }
   if replaced { session.table.forget(numbersFrom: 0, pid: app.pid, keeping: []) }
@@ -160,7 +162,7 @@ func windowState(app: AppIdentity, params: JSON, session: AgentSession) throws -
       let root = try (params["root"] as? Int).map { try session.table.element($0, pid: app.pid) }
       let window = try root.flatMap { elementAttribute($0, kAXWindowAttribute) }
         ?? selectWindow(try applicationElement(app), params: params)
-      reply.merge(try captureWindow(pid: app.pid, window: window)) { current, _ in current }
+      reply.merge(try captureWindow(app: app, window: window)) { current, _ in current }
     } catch let error as HelperError {
       reply["screenshot_error"] = "\(error.code): \(error.message)"
     }
@@ -169,15 +171,16 @@ func windowState(app: AppIdentity, params: JSON, session: AgentSession) throws -
 }
 
 private let maxQueryLines = 60
+let oldTreeNote = "[This may be old or only the frame of the window: the app tells nothing new while its window is in the Dock, on another Space or hidden. set_window with state shown brings a hidden app back, behind the user's windows.]"
 
 // Only the lines that hold the text, from as deep a read as needed. It is no read of the window for later reports.
 private func matchingLines(_ query: String, app: AppIdentity, params: JSON, session: AgentSession) throws -> JSON {
   let mintedFrom = session.table.nextFreeNumber
   var shown = Set<Int>()
   defer { session.table.forget(numbersFrom: mintedFrom, pid: app.pid, keeping: shown) }
-  var read = try readTree(app: app, params: params, session: session, shownToAgent: false)
+  var read = try readTree(app: app, params: params, session: session, shownToAgent: false, allRows: true)
   if read.tree.cutAtLimit, params["max_elements"] == nil {
-    read = try readTree(app: app, params: params.merging(["max_elements": 5000]) { $1 }, session: session, shownToAgent: false)
+    read = try readTree(app: app, params: params.merging(["max_elements": 5000]) { $1 }, session: session, shownToAgent: false, allRows: true)
   }
   let wanted = plain(query)
   let found = read.tree.lines.filter { plain($0).contains(wanted) }
@@ -187,6 +190,7 @@ private func matchingLines(_ query: String, app: AppIdentity, params: JSON, sess
   var text = [read.header] + (lines.isEmpty ? ["Nothing contains \"\(query)\"."] : lines.map { $0.trimmingCharacters(in: .whitespaces) })
   if found.count > lines.count { text.append("[\(found.count - lines.count) more]") }
   if let reason = read.tree.partialReason { text.append("[Partial: \(reason)]") }
+  if read.mayBeOld { text.append(oldTreeNote) }
   return ["tree": text.joined(separator: "\n")]
 }
 
@@ -194,17 +198,17 @@ private func treeState(app: AppIdentity, params: JSON, session: AgentSession) th
   if let query = params["query"] as? String, !plain(query).isEmpty { return try matchingLines(query, app: app, params: params, session: session) }
   let read = try readTree(app: app, params: params, session: session, shownToAgent: true)
   let previous = session.lock.withLock { session.lastReads[app.pid] }
-  let isPartial = read.tree.partialReason != nil
+  let isPartial = read.tree.partialReason != nil, age = read.mayBeOld ? "\n" + oldTreeNote : ""
   remember(LastRead(request: params, root: read.root, lines: read.tree.lines, isPartial: isPartial, cutAtLimit: read.tree.cutAtLimit), pid: app.pid, session: session)
 
   if params["full"] as? Bool != true, !isPartial, let previous, !previous.isPartial, !previous.reportedInPart,
      previous.covers(params, root: read.root) {
     switch treeDifference(before: previous.lines, after: read.tree.lines) {
     case .none:
-      return ["tree": "\(read.header)\nNo change since your last read of this window. Pass full: true to see all of it."] as JSON
+      return ["tree": "\(read.header)\nNo change since your last read of this window. Pass full: true to see all of it.\(age)"] as JSON
     case .lines(let changes):
       let text = [read.header, "Changes since your last read of this window (+ new or changed, - gone); pass full: true to see all of it:"] + changes
-      return ["tree": text.joined(separator: "\n")] as JSON
+      return ["tree": text.joined(separator: "\n") + age] as JSON
     case .whole:
       break
     }
@@ -212,7 +216,7 @@ private func treeState(app: AppIdentity, params: JSON, session: AgentSession) th
   let knowledge = knowledgeLines(forBundleId: app.bundleId)
   var text = ([read.header] + knowledge + read.tree.lines).joined(separator: "\n")
   if let reason = read.tree.partialReason { text += "\n[Partial: \(reason)]" }
-  return ["tree": text] as JSON
+  return ["tree": text + age] as JSON
 }
 
 enum TreeDifference: Equatable {
@@ -370,9 +374,9 @@ struct PressEvidence {
 func actionReport(_ delivery: JSON, state: JSON) throws -> JSON {
   var result = delivery
   // The change in `state` is the evidence then, and a false beside it only makes the agent look again. A value that was
-  // read back and is not the one given stays false, whatever else changed.
+  // read back and is not the one given stays false, whatever else changed, and so does what the action itself doubts in a note.
   let differs = result["value"] != nil
-  if state["changed"] as? Bool == true, result["verified"] as? Bool == false, !differs { result["verified"] = nil }
+  if state["changed"] as? Bool == true, result["verified"] as? Bool == false, !differs, result["note"] == nil { result["verified"] = nil }
   if differs, result["verified"] as? Bool == false { result["note"] = "The element shows another value than the one given." }
   if result["verified"] as? Bool == false, result["note"] == nil, state["changed"] as? Bool != true {
     if result["delivery"] as? String == "pointer_event" {
@@ -446,7 +450,7 @@ func observeChange(app: AppIdentity, session: AgentSession, watch: ChangeWatch?,
   let start = latest.flatMap { !$0.isPartial && $0.covers(last.request, root: last.root) ? $0.lines : nil } ?? last.lines
   var after = start
   var afterContent = content(of: start)
-  var afterRoot = last.root
+  var afterRoot = last.root, isOld = false
   var afterCut = last.cutAtLimit
   var completeReads = 0
   var afterFingerprints: [Int: [String?]] = [:]
@@ -510,7 +514,7 @@ func observeChange(app: AppIdentity, session: AgentSession, watch: ChangeWatch?,
       after = read.tree.lines
       afterContent = readContent
     }
-    afterRoot = read.root
+    (afterRoot, isOld) = (read.root, read.mayBeOld)
     afterCut = read.tree.cutAtLimit
     afterFingerprints = read.tree.fingerprints
     let waited = now.timeIntervalSince(started)
@@ -532,6 +536,9 @@ func observeChange(app: AppIdentity, session: AgentSession, watch: ChangeWatch?,
   let report = stateReport(baseline, after: after, sameRoot: sameElement(last.root, afterRoot), cut: afterCut,
                            windows: shownWindows(of: AXUIElementCreateApplication(app.pid)))
   var state = report.state
+  if isOld, state["changed"] as? Bool == false {
+    return ["unknown": true, "reason": "The app tells nothing new while its window is in the Dock, on another Space or hidden"] as JSON
+  }
   // The agent's own read stays complete with this report, so every number it holds stays; of a read made only for the
   // report, the numbers in the lines shown.
   let shown = Set(report.shown.compactMap(number(ofLine:)))

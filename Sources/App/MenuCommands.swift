@@ -154,7 +154,7 @@ func isChecked(_ mark: AttributeRead) -> Bool? {
 
 private func checked(_ item: AXUIElement) -> Bool? { isChecked(readAttribute(item, "AXMenuItemMarkChar")) }
 
-private func appIsActive(_ app: AppIdentity) -> Bool {
+func appIsActive(_ app: AppIdentity) -> Bool {
   onMain { NSRunningApplication(processIdentifier: app.pid)?.isActive ?? false }
 }
 

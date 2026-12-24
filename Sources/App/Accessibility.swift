@@ -224,33 +224,49 @@ func requireNotTurnedAway(_ read: AttributeRead, isTrusted: Bool) throws {
 // While the screen is locked the app answers with itself in place of each window, which is no window.
 func windows(of application: AXUIElement) -> [AXUIElement] { windowList(of: application) ?? [] }
 
+// Without those on other Spaces, which take up to a quarter of a second to find.
+func listedWindows(of application: AXUIElement) -> [AXUIElement] {
+  (attribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []).filter { !CFEqual($0, application) && !isPasswordSuggestions($0) }
+}
+
 // macOS 27.3 gives an app with a password field a window for AutoFill's suggestions, unseen until there are some and often
 // first in the list, where it would pass for the window the user has in front.
 private func isPasswordSuggestions(_ window: AXUIElement) -> Bool {
   stringAttribute(window, "AXIdentifier") == "SafariPlatformSupportAutoCompleteWindow"
 }
 
-// Nil when the app did not answer, which is not the same as having no window.
+// Nil when the app did not answer, which is not the same as having no window. Those on other Spaces come last.
 func windowList(of application: AXUIElement) -> [AXUIElement]? {
+  let listed: [AXUIElement]
   switch readAttribute(application, kAXWindowsAttribute) {
-  case .value(let list): (list as? [AXUIElement] ?? []).filter { !CFEqual($0, application) && !isPasswordSuggestions($0) }
-  case .absent: []
-  case .unreadable: nil
+  case .value(let list): listed = (list as? [AXUIElement] ?? []).filter { !CFEqual($0, application) && !isPasswordSuggestions($0) }
+  case .absent: listed = []
+  case .unreadable: return nil
   }
+  let all = listed + OtherSpaces.windows(of: application, besides: listed)
+  guard all.count > 1, stringAttribute(all[0], kAXTitleAttribute)?.isEmpty != false, let full = all.first(where: { boolAttribute($0, "AXFullScreen") }).flatMap(frame(of:)) else { return all }
+  let isStrip = all.map { window in stringAttribute(window, kAXTitleAttribute)?.isEmpty != false && frame(of: window).map { isFullScreenStrip($0, over: full) } == true }
+  return zip(all, isStrip).filter { !$1 }.map(\.0) + zip(all, isStrip).filter(\.1).map(\.0)
 }
 
-// Electron builds its accessibility tree only when asked to, and asynchronously.
-private let preparedProcesses = Mutex(Set<pid_t>())
+// Chrome lays its tabs and toolbar over a window in full screen, or right above it, as windows of their own, without a title and
+// first in the list, where one would pass for the window in front.
+func isFullScreenStrip(_ box: CGRect, over full: CGRect) -> Bool {
+  box.minX == full.minX && box.width == full.width && box.height < full.height / 4 && box.minY >= full.minY - full.height / 4 && box.maxY <= full.maxY
+}
 
-func prepareAccessibility(of application: AXUIElement, pid: pid_t) {
-  let isNew = preparedProcesses.withLock { $0.insert(pid).inserted }
-  guard isNew else { return }
-  // Not through the effect gate: it only lets the app be read, and reads precede every effect.
-  let outcome = AXUIElementSetAttributeValue(application, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-  guard outcome == .success else { return }
-  let deadline = Date().addingTimeInterval(2)
-  while windows(of: application).isEmpty, Date() < deadline { sleep(seconds: 0.1) }
-  sleep(seconds: 0.2)
+private let rowSearchDepth = 4
+
+// The element when it can be selected, else the row it sits in when that can.
+func selectableSelfOrRow(_ element: AXUIElement) -> AXUIElement? {
+  if isSettable(element, kAXSelectedAttribute) { return element }
+  var current = element
+  for _ in 0..<rowSearchDepth {
+    guard let parent = elementAttribute(current, kAXParentAttribute) else { return nil }
+    if stringAttribute(parent, kAXRoleAttribute) == kAXRowRole { return isSettable(parent, kAXSelectedAttribute) ? parent : nil }
+    current = parent
+  }
+  return nil
 }
 
 private let maxRememberedElements = 40000
@@ -333,6 +349,24 @@ struct ElementAttributes {
   }
   func bool(_ name: String) -> Bool? { values[name] as? Bool }
   var children: [AXUIElement] { (values[kAXChildrenAttribute] as? [AXUIElement]) ?? [] }
+}
+
+// macOS puts views of other processes into an app's window, such as an open panel or a sign-in. One of a process that is
+// never operated stays the user's there too.
+func requireNoSecretOwner(_ element: AXUIElement, in host: pid_t) throws {
+  var owner = pid_t(0)
+  guard AXUIElementGetPid(element, &owner) == .success, owner != host, let path = executablePath(of: owner), let bundle = bundleAround(path),
+        isNeverAvailable(bundle) else { return }
+  throw HelperError(code: "not_allowed", message: "This part of the window belongs to macOS (\(bundle)), which asks for a sign-in, a payment or a permission here. Leave it to the user.")
+}
+
+private func bundleAround(_ executable: String) -> String? {
+  var folder = URL(fileURLWithPath: executable).deletingLastPathComponent()
+  for _ in 0..<4 {
+    if ["app", "xpc", "appex", "bundle"].contains(folder.pathExtension) { return Bundle(url: folder)?.bundleIdentifier }
+    folder.deleteLastPathComponent()
+  }
+  return nil
 }
 
 // What an element is, without its value. A list may reuse an element for another row, and a number must not
@@ -543,6 +577,7 @@ final class ElementTable {
     guard let entry = known, entry.pid == pid else {
       throw HelperError(code: "unknown_element", message: "Element \(number) does not belong to this app in this session. Read the window state.")
     }
+    try requireNoSecretOwner(entry.element, in: pid)
     guard fingerprint(of: entry.element) == meant ?? entry.fingerprint else {
       throw HelperError(code: "stale_element", message: "Element \(number) is no longer what was read. Read the window state again.")
     }

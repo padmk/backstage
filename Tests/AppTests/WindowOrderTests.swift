@@ -21,6 +21,32 @@ import Testing
     #expect(raised(order((1, 1, left), (2, 2, right)), order((10, 9, right), (1, 1, left), (2, 2, right))) == [2])
   }
 
+  // Becoming the main window of its app raises a window right below the app in front.
+  @Test func aWindowGetsTheKeysOnlyWhereNothingNewShows() {
+    let wide = CGRect(x: 0, y: 0, width: 300, height: 100)
+    // Under the window in front, whatever lies between them.
+    #expect(order((1, 1, left), (2, 2, wide), (9, 9, left)).showsTheSame(raising: 9, front: 1))
+    #expect(!order((1, 1, left), (2, 2, wide), (9, 9, right)).showsTheSame(raising: 9, front: 1))
+    // Over another window of its own app counts as well.
+    #expect(!order((1, 1, left), (10, 9, right), (9, 9, right)).showsTheSame(raising: 9, front: 1))
+    #expect(order((1, 1, left), (9, 9, right), (2, 2, wide)).showsTheSame(raising: 9, front: 1))
+    // On another Space, hidden or in the Dock.
+    #expect(order((1, 1, left)).showsTheSame(raising: 9, front: 1))
+  }
+
+  // An app that slides its window to a new place was taken for the user moving it, so the window stayed where it was put.
+  @Test func aWindowOnItsWayIsNotMovedByTheUser() {
+    let origin = CGPoint(x: 1320, y: 406), place = CGPoint(x: 3040, y: 1124)
+    for point in [origin, place, CGPoint(x: 1538, y: 497), CGPoint(x: 2033, y: 704), CGPoint(x: 3039, y: 1124)] {
+      #expect(isOnTheWay(point, from: origin, to: [place]))
+    }
+    #expect(!isOnTheWay(CGPoint(x: 2033, y: 760), from: origin, to: [place]))
+    #expect(!isOnTheWay(CGPoint(x: 3200, y: 1190), from: origin, to: [place]))
+    // Where macOS put it instead of the place asked for.
+    #expect(isOnTheWay(CGPoint(x: 1300, y: 900), from: origin, to: [place, CGPoint(x: 1300, y: 900)]))
+    #expect(!isOnTheWay(CGPoint(x: 5, y: 5), from: .zero, to: [.zero]))
+  }
+
   @Test func nothingIsRaisedWhenTheUserSeesTheSame() {
     let same = order((1, 1, left), (9, 9, left))
     #expect(raised(same, same) == [])

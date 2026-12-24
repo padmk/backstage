@@ -324,6 +324,14 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     #expect(!allowed(point, origin: .zero))
     #expect(!allowed(CGPoint(x: -1390, y: 36)))
     #expect(!allowed(CGPoint(x: -500, y: 353)))
+    // A window that only shows its edge lies mostly beyond the display.
+    let beyond = CGRect(x: -400, y: 800, width: 440, height: 342), below = CGPoint(x: -200, y: 1000)
+    var far = info
+    far[kCGWindowBounds as String] = beyond.dictionaryRepresentation
+    let target = PointerTarget(window: 10, origin: beyond.origin)
+    #expect(isWindowPoint(below, target: target, pid: 42, screens: [screen], windows: [far], isPeeking: true))
+    #expect(!isWindowPoint(below, target: target, pid: 42, screens: [screen], windows: [far]))
+    #expect(!isWindowPoint(CGPoint(x: 100, y: 100), target: target, pid: 42, screens: [screen], windows: [far], isPeeking: true))
   }
 
   // A background click goes to its window even under another window of the same app, while the hit test answers for

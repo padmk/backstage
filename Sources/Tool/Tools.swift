@@ -91,7 +91,7 @@ let tools: [ToolDefinition] = [
     required: ["app", "operation"], annotations: changes),
   ToolDefinition(
     name: "get_window_state",
-    description: "Read a window as lines of numbered elements. Numbers last for the session. Reading the same place again returns only what changed.",
+    description: "Read a window as lines of numbered elements; starts the app if needed. Numbers last for the session. Reading the same place again returns only what changed.",
     properties: [
       ("app", app),
       ("window", window),
@@ -106,7 +106,7 @@ let tools: [ToolDefinition] = [
     required: ["app"], annotations: reads),
   ToolDefinition(
     name: "read_text",
-    description: "Read an element's whole text where get_window_state cut it (length= shows how long it is).",
+    description: "Read an element's whole text where get_window_state cut it (length= shows how long it is), or a link's address.",
     properties: [("app", app)] + target() + [("window", window), timeout, ("start", ["type": "integer", "minimum": 0]), ("length", ["type": "integer", "minimum": 1, "maximum": 50000])],
     required: ["app"], annotations: reads),
   ToolDefinition(
@@ -134,7 +134,7 @@ let tools: [ToolDefinition] = [
     required: ["app", "value"], annotations: changes),
   ToolDefinition(
     name: "type_text",
-    description: "Insert text at a field's cursor, or without a target as keys into the app's focused element.",
+    description: "Insert text at a field's cursor or over its selection, or without a target as keys into the app's focused element.",
     properties: [("app", app), ("text", ["type": "string", "maxLength": 100000])] + target() + [("window", window), timeout],
     required: ["app", "text"], annotations: changes),
   ToolDefinition(
@@ -205,7 +205,7 @@ let tools: [ToolDefinition] = [
     required: ["steps"], annotations: changes),
   ToolDefinition(
     name: "list_windows",
-    description: "List windows of all apps with title, frame, display and Space, and the displays. Only windows on the current Space can be read or used.",
+    description: "List windows of all apps with title, frame, display and Space, and the displays. Windows on other Spaces can be used too.",
     properties: [("app", ["type": "string", "description": "Only this app's"])],
     required: [], annotations: reads),
   ToolDefinition(

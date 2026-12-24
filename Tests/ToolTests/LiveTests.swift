@@ -471,6 +471,19 @@ struct LiveTests {
     #expect(try !frontApp().contains(app))
   }
 
+  // An app that is not running is started by looking at it, and shows as little as with launch_app.
+  @Test(.timeLimit(.minutes(1)))
+  func readingStartsTheApp() throws {
+    let fixture = try Fixture(isOpened: false)
+    let server = try LiveServer()
+    let watch = ScreenWatch()
+    let read = textOf(try server.call("get_window_state", ["window": "Fixture Main"], app: fixture.bundleId))
+    #expect(read.contains("Press Me") && read.contains("was not running, so it was started"), "\(read)")
+    #expect(!textOf(try server.call("get_window_state", ["full": true], app: fixture.bundleId)).contains("was not running"))
+    #expect(watch.stop().isEmpty)
+    #expect(try !frontApp().contains(fixture.bundleId))
+  }
+
   // The routes of a locked screen, in a development build that acts as if it were locked, so the Mac stays usable. It
   // has the grants of the terminal that runs the test.
   @Test(.timeLimit(.minutes(4)), .enabled(if: AXIsProcessTrusted() && CGPreflightScreenCaptureAccess(), "The terminal needs Accessibility and Screen Recording"))

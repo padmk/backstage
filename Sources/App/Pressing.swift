@@ -1,0 +1,162 @@
+// What a press does to an element: the action it offers, the selection of a list row, or a click at its middle.
+
+import AppKit
+import ApplicationServices
+import HelperLink
+
+private let pressActions = ["AXPress", "AXConfirm", "AXPick", "AXOpen"]
+
+func isShowMenuAction(_ name: String) -> Bool { name == "ShowMenu" || name == kAXShowMenuAction }
+
+// A nil action permits selection or a click. A refused press must never fall through to either.
+func backgroundPressAction(_ element: AXUIElement, name: String?, available: [String]?, reader: MenuReader) throws -> String? {
+  // Standard actions may be named without their AX prefix, and an app's own ones as the state shows them.
+  let action = name.map { name in
+    if available?.contains(name) == true || name.hasPrefix("AX") { return name }
+    return available?.first { shownAction($0) == name } ?? "AX\(name)"
+  }
+  if action != kAXCancelAction { try requireNoMenuOpener(element, reader: reader) }
+  if let action, isShowMenuAction(action) { throw menuRequiresUser }
+  guard let available else {
+    throw HelperError(code: "action_failed", message: "The element's actions could not be read, so nothing was pressed. Read the state again.")
+  }
+  if let action, let name {
+    guard available.contains(action) else {
+      let offered = available.filter { !isShowMenuAction($0) }
+      throw HelperError(code: "action_failed", message: "The element does not offer \(name). It offers: \(offered.map(shownAction).joined(separator: ", ")).")
+    }
+    return action
+  }
+  if let action = pressActions.first(where: available.contains) { return action }
+  // A track header offered only ShowMenu. A default press must not turn it into a click.
+  if available.contains(where: isShowMenuAction) { throw menuRequiresUser }
+  return nil
+}
+
+func press(_ asked: AXUIElement, app: AppIdentity, name: String?) throws -> JSON {
+  // Every element of a page offers a context menu, also plain text, whose press is a click.
+  let isInPage = name == nil && pageEngine(of: asked) != nil
+  let element = isInPage ? pressableRow(around: asked) ?? asked : asked
+  var available = actions(of: element).map { offered in isInPage ? offered.filter { !isShowMenuAction($0) } : offered }
+  // Qt takes a press of what is in a list and does nothing, while a click selects it.
+  if name == nil, isQtElement(element), let parent = elementAttribute(element, kAXParentAttribute), stringAttribute(parent, kAXRoleAttribute) == kAXRowRole { available = [] }
+  if let action = try backgroundPressAction(element, name: name, available: available, reader: MenuReader(appName: app.name)) {
+    let outcome = try performAXAction(element, action)
+    return try pressReply(outcome, name.map { "performing \($0)" } ?? "pressing the element", ["delivery": "accessibility", "action": action])
+  }
+  // A list row, or the text in one, is selected the way a click would, since background clicks often miss
+  // lists such as System Settings' privacy lists.
+  if let selectable = selectableSelfOrRow(element) {
+    let outcome = try setAXAttribute(selectable, kAXSelectedAttribute, kCFBooleanTrue)
+    guard outcome == .success else { throw axFailure(outcome, "selecting the element") }
+    return ["delivery": "accessibility", "action": "select", "verified": boolAttribute(selectable, kAXSelectedAttribute) == true]
+  }
+  try scrollIntoPageView(element, app: app)
+  guard let box = frame(of: element) else {
+    throw HelperError(code: "action_failed", message: "The element has no action and no position.")
+  }
+  try requireShowing(element, app: app)
+  let point = CGPoint(x: box.midX, y: box.midY), aim = Aim(element, at: point)
+  try prepareInput(app: app, window: elementAttribute(element, kAXWindowAttribute), points: [point])
+  try postCheckedClick(at: point, app: app, target: pointerTarget(for: element), count: 1, for: aim)
+  return ["delivery": "pointer_event", "verified": false]
+}
+
+// Return right after text was put in a one-line field confirms that field, as it does for a person. Some apps, such as
+// those built with SwiftUI, take the text without the focus and drop keys in the background, so Return would go nowhere or
+// to whatever else has the focus. Nil where the key itself reaches the field, or where the field cannot be confirmed.
+func confirmField(_ field: AXUIElement, app: AppIdentity) throws -> JSON? {
+  guard !boolAttribute(field, kAXFocusedAttribute), stringAttribute(field, kAXRoleAttribute) == kAXTextFieldRole,
+        actions(of: field)?.contains(kAXConfirmAction) == true else { return nil }
+  return try press(field, app: app, name: kAXConfirmAction)
+}
+
+// Qt names its elements by the classes they are in, from the application down.
+func isQtElement(_ element: AXUIElement, named type: String = "") -> Bool {
+  stringAttribute(element, kAXIdentifierAttribute).map { $0.hasPrefix("QApplication.") && ($0.hasSuffix(type)) } ?? false
+}
+
+// A secure field cannot be read back. A SwiftUI one shows a value set without the focus and keeps it from the app (macOS 27.3.1).
+func setSecret(_ element: AXUIElement, to text: String, inPage: Bool) throws -> JSON {
+  var isSure = inPage || boolAttribute(element, kAXFocusedAttribute)
+  if !isSure {
+    // Taken at its word: the first time in an app's life the field has the focus and does not say so.
+    isSure = try setAXAttribute(element, kAXFocusedAttribute, kCFBooleanTrue) == .success
+    sleep(seconds: 0.05)
+  }
+  let outcome = try setAXAttribute(element, kAXValueAttribute, text as NSString)
+  guard outcome == .success else { throw axFailure(outcome, "setting the value") }
+  var reply: JSON = ["delivery": "accessibility", "verified": false]
+  if !isSure { reply["note"] = "The field did not take the focus, and without it some apps show a password they never got. Check that the app has it." }
+  return reply
+}
+
+private let keysBetweenQuestions = 16
+private let letterToldSeconds = 0.3
+
+// A page may move the focus on while text is typed, and the rest of it must not go into another field. Asked before every key; a
+// page that nobody sees is made to tell what changed after the first one and then now and again, since that takes 40 ms.
+func focusCheck(for element: AXUIElement, app: AppIdentity) -> () throws -> Void {
+  guard pageEngine(of: element) != nil else {
+    // An element that has gone tells no page either.
+    guard stringAttribute(element, kAXRoleAttribute) == nil else { return {} }
+    return { throw HelperError(code: "stale_element", message: "The field has gone, so nothing more was typed. Read the state before going on.") }
+  }
+  func value() -> String? { textAttribute(element, kAXValueAttribute) }
+  var sent = 0, before: String?
+  return {
+    if sent == 0 {
+      before = value()
+      _ = waitAsking(around: element, app: app, seconds: focusToldSeconds) { boolAttribute(element, kAXFocusedAttribute) }
+    } else if sent == 1 {
+      // What the page does about a letter it tells together with the letter.
+      _ = waitAsking(around: element, app: app, seconds: letterToldSeconds) { value() != before }
+    } else if sent % keysBetweenQuestions == 1 {
+      askForChanges(around: element, app: app)
+    }
+    sent += 1
+    guard boolAttribute(element, kAXFocusedAttribute) else {
+      throw HelperError(code: "action_failed", message: "The page moved the focus to another field. Read the state; type_text without a field goes on where the focus is now.")
+    }
+  }
+}
+
+// Text for no field in particular may go on in the next one, as a code with a field for each digit does. A password may not.
+func secretCheck(for element: AXUIElement?, app: AppIdentity) -> () throws -> Void {
+  guard let element, isSecureField(element) else { return {} }
+  return focusCheck(for: element, app: app)
+}
+
+let focusToldSeconds = 0.4
+
+// Keys go to the app's main window. Becoming that raises a window right below those of the app in front, which must show the
+// user nothing new.
+func makeMain(_ window: AXUIElement?, app: AppIdentity) throws -> Bool {
+  guard let window, !appIsActive(app), !boolAttribute(window, kAXMainAttribute), let number = windowNumber(of: window),
+        WindowOrder.now().showsTheSame(raising: number, front: onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier }) else { return false }
+  return try setAXAttribute(window, kAXMainAttribute, kCFBooleanTrue) == .success
+}
+
+private let keysElsewhere = "Another window of the app has the keys, and this one would come over the user's windows to get them. Click the field first."
+
+// Keys go wherever the app's focus is, so they are sent only once it is on this element.
+func focusForKeys(_ element: AXUIElement, app: AppIdentity) throws {
+  try prepareInput(app: app, window: elementAttribute(element, kAXWindowAttribute))
+  func takesFocus() throws -> Bool {
+    try setAXAttribute(element, kAXFocusedAttribute, kCFBooleanTrue)
+    sleep(seconds: 0.05)
+    return waitAsking(around: element, app: app, seconds: focusToldSeconds) { focusedElement(of: app).map { CFEqual($0, element) } == true }
+  }
+  // Another window of the app has its keys, maybe one on another Space.
+  guard try takesFocus() || makeMain(elementAttribute(element, kAXWindowAttribute), app: app) && takesFocus() else {
+    var message = "Could not focus this element, so nothing was typed."
+    if elementAttribute(element, kAXWindowAttribute).map({ boolAttribute($0, kAXMinimizedAttribute) }) == true {
+      message += " Its window is in the Dock, where it takes no keys. Bring it back with set_window, minimized: false and foreground: true, if the user agrees."
+    } else if NSRunningApplication(processIdentifier: app.pid)?.isHidden == true {
+      message += " The app is hidden, where it takes no keys. Show it behind the user's windows with set_window, state: shown."
+    } else if elementAttribute(element, kAXWindowAttribute).map({ boolAttribute($0, kAXMainAttribute) }) == false {
+      message += " " + keysElsewhere
+    }
+    throw HelperError(code: "action_failed", message: message)
+  }
+}

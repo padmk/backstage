@@ -24,7 +24,8 @@ private let windowOfElement = lookUp("_AXUIElementGetWindow", as: WindowOfElemen
 // Which private calls this macOS still has; each missing one falls back to a public call or a clear error.
 func privateCallAvailability() -> JSON {
   ["post_to_pid": postToPid != nil, "set_window_location": setEventWindowLocation != nil, "window_of_element": windowOfElement != nil,
-   "post_event_record": postEventRecord != nil, "capture_locked_window": lockedCaptureAvailable]
+   "post_event_record": postEventRecord != nil, "windows_on_other_spaces": OtherSpaces.areReachable, "capture_locked_window": lockedCaptureAvailable,
+   "attached_windows": attachedWindowsAreKnown]
 }
 
 let pointerEventGap = 0.03
@@ -75,7 +76,7 @@ private func windowRecord(kind: UInt8, window: CGWindowID) -> [UInt8] {
 // Some custom views explicitly activate their process on mouseDown if NSApp.isActive is false.
 // Pair the app-local AppKit notifications without making a window key or sending a second click.
 // The matching notification must go out even if the request times out or the menu check fails.
-func withLocalActivation(window: CGWindowID, app: AppIdentity, perform: () throws -> Void) throws {
+func withLocalActivation(window: CGWindowID, app: AppIdentity, makingKey: Bool = false, perform: () throws -> Void) throws {
   let unavailable = HelperError(code: "action_failed", message: "Cannot prepare this window for background input. Nothing was clicked.")
   guard let postEventRecord, let processForPid else { throw unavailable }
   try requireSameProcess(app)
@@ -92,6 +93,10 @@ func withLocalActivation(window: CGWindowID, app: AppIdentity, perform: () throw
   let result = Result {
     sleep(seconds: keyRecordSettleSeconds)
     try requireSameProcess(app)
+    if makingKey {
+      try postKeyRecords(window: window, serial: serial, input: input, start)
+      sleep(seconds: keyRecordSettleSeconds)
+    }
     try perform()
   }
   // If the user switched to this app, its actual activation takes precedence.
@@ -118,13 +123,21 @@ func makeKeyInApp(window: CGWindowID, app: AppIdentity, _ start: EffectStart) th
   focus[0x8A] = 0x01
   var posted = try input.postRecord(start) { postEventRecord(serial, focus) == 0 }
   sleep(seconds: keyRecordSettleSeconds)
+  posted = try postKeyRecords(window: window, serial: serial, input: input, start) && posted
+  sleep(seconds: keyRecordSettleSeconds)
+  return posted
+}
+
+@discardableResult
+private func postKeyRecords(window: CGWindowID, serial: [UInt8], input: ProcessInput, _ start: EffectStart) throws -> Bool {
+  guard let postEventRecord else { return false }
+  var posted = true
   for kind: UInt8 in [0x01, 0x02] {
     var makeKey = windowRecord(kind: kind, window: window)
     makeKey[0x3A] = 0x10
     for index in 0x20..<0x30 { makeKey[index] = 0xFF }
     posted = try input.postRecord(start) { postEventRecord(serial, makeKey) == 0 } && posted
   }
-  sleep(seconds: keyRecordSettleSeconds)
   return posted
 }
 

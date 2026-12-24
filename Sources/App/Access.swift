@@ -1,4 +1,4 @@
-// Which apps agents may use: every app, except those that keep secrets or ask for a sign-in or a permission, and those
+// Which apps agents may use: every app, except those that keep secrets or ask for a sign-in, a payment or a permission, and those
 // the user excluded in the window. It lives in the helper, which holds the macOS permissions, so every client meets
 // the same rule. It guards against mistakes, not against an agent with a shell, which can control the Mac without
 // Backstage.
@@ -22,6 +22,8 @@ private let neverAvailable: Set<String> = Set([
   "Electrum",
   // The windows in which macOS asks for a permission.
   "com.apple.tcc.AuthorizationPromptService", "com.apple.UserNotificationCenter", "com.apple.accessibility.universalAccessAuthWarn",
+  // Asks whether an app may read the clipboard, in that app's own window.
+  "com.apple.appkit.xpc.TrustedUIService",
   // Asks for the password of a server.
   "com.apple.NetAuthAgent",
 ].map { $0.lowercased() })
@@ -30,7 +32,10 @@ private let neverAvailable: Set<String> = Set([
 // authenticators and wallets from other makers hold the same kind of secret; their ids are the makers' own, as
 // Homebrew's casks record them. Bundle ids compare without case, as LaunchServices compares them.
 private let neverAvailablePrefixes = [
-  "com.apple.Passwords.", "com.apple.keychainaccess.",
+  "com.apple.Passwords.", "com.apple.keychainaccess.", "com.apple.LocalAuthentication", "com.apple.AuthenticationServices",
+  // What macOS puts into other apps' windows to sign in with Apple, to a store or a TV provider, and to pay.
+  "com.apple.AuthKit", "com.apple.AMSUIAuthenticationViewService", "com.apple.AMSUIPaymentViewService", "com.apple.PassKit.PaymentAuthorization",
+  "com.apple.VideoSubscriberAccount",
   "com.1password.", "com.agilebits.", "com.bitwarden.", "org.keepassxc.", "org.keepassx.", "com.hicknhacksoftware.MacPass",
   "me.proton.pass", "in.sinew.", "com.lastpass.", "com.keepersecurity.", "com.nordsec.nordpass", "com.sibersystems.roboform",
   "app.elpass.", "com.safeincloud.", "pw.buttercup.", "net.antelle.keeweb", "com.jumpcloud.pwm.",
@@ -69,7 +74,7 @@ enum AccessGate {
     let name = readableAppName(app.name) ?? id
     switch access(app) {
     case .neverAvailable:
-      throw HelperError(code: "not_allowed", message: "\(name) (\(id)) keeps secrets or asks for a sign-in or a permission, so agents never operate it. Leave that step to the user.")
+      throw HelperError(code: "not_allowed", message: "\(name) (\(id)) keeps secrets or asks for a sign-in, a payment or a permission, so agents never operate it. Leave that step to the user.")
     case .excluded:
       throw HelperError(code: "not_allowed", message: "The user excluded \(name) (\(id)) in Backstage. Do not use it another way; tell the user if the task needs it.")
     case .unknown:

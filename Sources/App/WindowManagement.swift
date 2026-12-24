@@ -43,9 +43,9 @@ private func displayContaining(_ rect: CGRect, in all: [Display]) -> Display? {
   return all.first { $0.frame.contains(center) } ?? all.max { $0.frame.intersection(rect).area < $1.frame.intersection(rect).area }
 }
 
-private extension CGRect {
+extension CGRect {
   var area: CGFloat { isNull ? 0 : width * height }
-  var json: [Int] { [wholePoints(minX), wholePoints(minY), wholePoints(width), wholePoints(height)] }
+  fileprivate var json: [Int] { [wholePoints(minX), wholePoints(minY), wholePoints(width), wholePoints(height)] }
 }
 
 private func describe(_ display: Display) -> JSON {
@@ -54,7 +54,7 @@ private func describe(_ display: Display) -> JSON {
 
 // MARK: Listing
 
-private struct ServerWindow {
+struct ServerWindow {
   let id: CGWindowID
   let pid: pid_t
   let frame: CGRect
@@ -64,17 +64,24 @@ private struct ServerWindow {
   let named: Bool
 }
 
-// The ordinary windows (layer 0) the window server knows, front to back.
-private func serverWindows() -> [ServerWindow] {
+// Of a window on any layer.
+func windowOrigin(_ number: CGWindowID) -> CGPoint? {
+  guard let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], number) as? [[String: Any]])?.first(where: { $0[kCGWindowNumber as String] as? CGWindowID == number }),
+        let box = info[kCGWindowBounds as String] as? NSDictionary else { return nil }
+  return CGRect(dictionaryRepresentation: box as CFDictionary)?.origin
+}
+
+// The windows the window server knows, front to back, also while the app does not answer: the ordinary ones (layer 0) or those on these layers.
+func serverWindows(layers: Range<Int> = 0..<1) -> [ServerWindow] {
   let all = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]]) ?? []
   return all.enumerated().compactMap { order, info in
-    guard info[kCGWindowLayer as String] as? Int == 0,
+    guard let layer = info[kCGWindowLayer as String] as? Int, layers.contains(layer),
       let id = info[kCGWindowNumber as String] as? CGWindowID,
       let pid = info[kCGWindowOwnerPID as String] as? pid_t,
       let box = info[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: box as CFDictionary),
       frame.width > 1, frame.height > 1
     else { return nil }
-    return ServerWindow(id: id, pid: pid, frame: frame, onScreen: info[kCGWindowIsOnscreen as String] as? Bool == true, order: order,
+    return ServerWindow(id: id, pid: pid, frame: PeekingWindow.home(of: id).map { CGRect(origin: $0, size: frame.size) } ?? frame, onScreen: info[kCGWindowIsOnscreen as String] as? Bool == true, order: order,
                         named: !((info[kCGWindowName as String] as? String) ?? "").isEmpty)
   }
 }
@@ -163,6 +170,8 @@ func listWindows(params: JSON) throws -> JSON {
   if !locked, isScreenLocked() { return try listWindows(params: params) }
   var result: JSON = ["displays": allDisplays.map(describe), "windows": entries, "screen_locked": locked]
   if let front = onMain({ NSWorkspace.shared.frontmostApplication }) { result["front_app"] = front.localizedName ?? front.bundleIdentifier ?? "" }
+  let dialogs = systemDialogs()
+  if !dialogs.isEmpty { result["system_dialogs"] = dialogs.map(\.json) }
   if locked { result["note"] = "The screen is locked, so windows come from the window server only: no titles or states." }
   return result
 }
@@ -299,6 +308,8 @@ func frameReport(requested target: CGRect, before: CGRect?, after: CGRect, refus
     } else {
       "the app placed the window elsewhere"
     }
+    // Which stops a plan. A window in its place that keeps its own size does not.
+    if refused != nil || !moved { result["note"] = "The window is not where it was asked to be. Look at its frame before using points in it." }
   }
   return result
 }
@@ -311,7 +322,7 @@ func windowFlagReport(_ key: String, wanted: Bool, value: Bool?, written: AXErro
   guard let value else {
     throw HelperError(code: "outcome_unknown", message: "The window's \(key) state cannot be read back, so it is unknown whether it changed. Read the state before trying again.")
   }
-  return ["delivery": "accessibility", key: value, "verified": false]
+  return ["delivery": "accessibility", key: value, "verified": false, "note": "The app took the call and the window stayed as it was. Look at it before going on."]
 }
 
 private func waitFor(_ check: () -> Bool, seconds: Double) -> Bool {
@@ -350,9 +361,11 @@ func windowChange(_ params: JSON) throws -> String {
 }
 
 // One change per call. Bringing a window back from the Dock or into full screen puts it in front, so those need
-// the caller's foreground consent, and the app the user was in gets the focus back.
+// the caller's foreground consent. After the first the app the user was in gets the focus back; full screen stays in
+// view, since that is what was asked for.
 func setWindow(app: AppIdentity, params: JSON) throws -> JSON {
   let change = try windowChange(params)
+  PeekingWindow.putBack(app.bundleId)
   if change == "state" { return try setAppState(app: app, params: params) }
   let window = try targetWindow(app: app, params: params)
   let foreground = params["foreground"] as? Bool == true
@@ -377,8 +390,12 @@ func setWindow(app: AppIdentity, params: JSON) throws -> JSON {
     }
     guard isSettable(window, kAXMinimizedAttribute) else { throw HelperError(code: "not_settable", message: "This window cannot be minimized.") }
     let view = UsersView.now()
-    let written = try setAXAttribute(window, kAXMinimizedAttribute, wanted as CFBoolean)
-    _ = waitFor({ optionalBoolAttribute(window, kAXMinimizedAttribute) == wanted }, seconds: settleSeconds)
+    func write() throws -> AXError {
+      let written = try setAXAttribute(window, kAXMinimizedAttribute, wanted as CFBoolean)
+      _ = waitFor({ optionalBoolAttribute(window, kAXMinimizedAttribute) == wanted }, seconds: settleSeconds)
+      return written
+    }
+    let written = try wanted ? putAwayUnseen(window, of: app, write) : write()
     let value = optionalBoolAttribute(window, kAXMinimizedAttribute)
     // Before the report, which may fail: the window may have come forward either way.
     let focusReturned = !wanted && view.restore(from: app.pid)
@@ -390,13 +407,61 @@ func setWindow(app: AppIdentity, params: JSON) throws -> JSON {
       throw HelperError(code: "needs_foreground", message: "Full screen moves the window to a Space of its own and switches to it. Pass foreground: true to do it anyway, and tell the user.")
     }
     guard isSettable(window, "AXFullScreen") else { throw HelperError(code: "not_settable", message: "This window has no full screen.") }
+    let number = windowNumber(of: window), before = number.flatMap(shownWindow)?.frame, isNew = optionalBoolAttribute(window, "AXFullScreen") != wanted
     let written = try setAXAttribute(window, "AXFullScreen", wanted as CFBoolean)
     _ = waitFor({ optionalBoolAttribute(window, "AXFullScreen") == wanted }, seconds: 3)
+    let hasArrived = if written == .success, isNew { number.map { waitUntilArrived($0, from: before) } ?? false } else { true }
     result = try windowFlagReport("fullscreen", wanted: wanted, value: optionalBoolAttribute(window, "AXFullScreen"), written: written,
                                   doing: wanted ? "entering full screen" : "leaving full screen")
+    if result["verified"] as? Bool != true {
+      result["note"] = "The app took the call and says that its window is \(wanted ? "not" : "still") in full screen. Look at a screenshot before going on."
+    } else if !hasArrived {
+      (result["verified"], result["note"]) = (false, "The app says that it is done, but the window was not seen in its new size. Look at a screenshot before going on.")
+    }
   }
   result["window"] = reference(window)
   return result
+}
+
+private let restSeconds = 0.15
+private let mostRestSeconds = 2.5
+private let animationSeconds = 1.5
+
+private func shownWindow(_ number: CGWindowID) -> ServerWindow? { serverWindows().first { $0.id == number && $0.onScreen } }
+
+// The window says that it is in full screen as macOS begins to move it there. Another one stands in for it during the
+// animation of half a second, and what is asked of it meanwhile goes wrong. It is over when the window itself shows in its
+// new size, or after that time in the same one, as a window that filled the display before.
+private func waitUntilArrived(_ number: CGWindowID, from before: CGRect?) -> Bool {
+  let started = Date(), deadline = Date().addingTimeInterval(mostRestSeconds)
+  var last: CGRect?, since = Date()
+  while Date() < deadline, currentConnection()?.stopCause == nil {
+    let now = shownWindow(number)?.frame
+    if now != last { (last, since) = (now, Date()) }
+    if now != nil, now != before || Date().timeIntervalSince(started) >= animationSeconds, Date().timeIntervalSince(since) >= restSeconds { return true }
+    sleep(seconds: 0.03)
+  }
+  return false
+}
+
+// The way of a window into the Dock runs over the windows of the user. An app that is hidden meanwhile shows nothing of it
+// (AppKit, WebKit and Electron 44, macOS 27.3.1). Not where the app has other windows to see, which would go away and come back.
+private func putAwayUnseen(_ window: AXUIElement, of app: AppIdentity, _ write: () throws -> AXError) throws -> AXError {
+  // A video in a small window of its own floats above the ordinary ones.
+  let shown = serverWindows(layers: 0..<Int(CGWindowLevelForKey(.mainMenuWindow))).filter { $0.pid == app.pid && $0.onScreen }.map(\.id)
+  guard let running = NSRunningApplication(processIdentifier: app.pid), shown == [windowNumber(of: window)].compactMap({ $0 }),
+        onMain({ !running.isHidden && !running.isActive }) else { return try write() }
+  try beginEffect()
+  _ = onMain { running.hide() }
+  // One that does not hide in time goes there in sight, and is shown again should it hide later.
+  _ = waitFor({ onMain { running.isHidden } }, seconds: settleSeconds)
+  let written = Result { try write() }
+  let isInSight = optionalBoolAttribute(window, kAXMinimizedAttribute) != true && onMain { running.isHidden }
+  if isInSight { UsersView.showBehind(running) } else { _ = onMain { running.unhide() } }
+  guard waitFor({ onMain { !running.isHidden } }, seconds: settleSeconds) else {
+    throw HelperError(code: "outcome_unknown", message: "\(app.name) was hidden to put its window into the Dock, and did not show again. Show it with set_window and state: shown.")
+  }
+  return try written.get()
 }
 
 // MARK: Apps
@@ -415,9 +480,10 @@ private func setAppState(app: AppIdentity, params: JSON) throws -> JSON {
   }
   let view = UsersView.now()
   try beginEffect()
-  if hide { _ = onMain { running.hide() } } else { ShownWhileLocked.show(running) }
+  if hide { _ = onMain { running.hide() } } else { ShownForRequest.show(running) }
   let reached = waitFor({ onMain { running.isHidden } == hide }, seconds: settleSeconds)
   var result: JSON = ["delivery": "app", "hidden": onMain { running.isHidden }, "verified": reached]
+  if !reached { result["note"] = "The app did not \(hide ? "hide" : "show") in time. Look at it before going on." }
   if !hide, view.restore(from: app.pid) { result["focus_returned"] = true }
   return result
 }
@@ -429,7 +495,8 @@ struct WindowAfterClose {
   var wasOnScreen: Bool
   var inWindowServer: Bool
   var onScreen: Bool
-  // Whether the app still lists it among its windows; nil when the app's list cannot be read.
+  // Whether the app still lists it among its windows, or for one on another Space whether it still is on any; nil when
+  // that cannot be read.
   var inAccessibility: Bool?
   var minimized: Bool
   var appHidden: Bool
@@ -456,6 +523,7 @@ func requireOneThingToClose(_ params: JSON) throws {
 
 func closeWindowOrApp(app: AppIdentity, params: JSON) throws -> JSON {
   try requireOneThingToClose(params)
+  PeekingWindow.putBack(app.bundleId)
   if params["quit"] as? Bool == true {
     guard let running = try runningApplication(app) else {
       return ["delivery": "app", "quit": true, "verified": true]
@@ -475,6 +543,8 @@ func closeWindowOrApp(app: AppIdentity, params: JSON) throws -> JSON {
   let reference = reference(window)
   let wasOnScreen = number.map { id in serverWindows().contains { $0.id == id && $0.onScreen } } ?? false
   let application = try applicationElement(app)
+  // The app does not list a window on another Space, so that it is missing there says nothing.
+  let wasListed = (attribute(application, kAXWindowsAttribute) as? [AXUIElement])?.contains { CFEqual($0, window) } == true
   let outcome = try performAXAction(button, kAXPressAction)
   guard outcome == .success else { throw axFailure(outcome, "pressing the close button") }
   let gone = waitFor({
@@ -485,7 +555,7 @@ func closeWindowOrApp(app: AppIdentity, params: JSON) throws -> JSON {
     let running = onMain { NSRunningApplication(processIdentifier: app.pid) }
     return windowHasClosed(WindowAfterClose(
       wasOnScreen: wasOnScreen, inWindowServer: server != nil, onScreen: server?.onScreen == true,
-      inAccessibility: listed.map { $0.contains { CFEqual($0, window) } },
+      inAccessibility: wasListed ? listed.map { $0.contains { CFEqual($0, window) } } : OtherSpaces.isOnSpace(id),
       minimized: boolAttribute(window, kAXMinimizedAttribute), appHidden: running?.isHidden == true))
   }, seconds: closeSeconds)
   if gone { return ["delivery": "accessibility", "closed": reference, "verified": true] }

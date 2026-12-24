@@ -19,7 +19,22 @@ struct RenderedTree {
   var nodes: [TreeNode] = []
   // Partial only because it holds as many elements as asked for: what it holds is right and in order.
   var cutAtLimit = false
+  // Lists show only their rows in view, by the index of the line.
+  var shortLists = Set<Int>()
 }
+
+// The rows of a long list that are in view or selected, and how many it has. Nil for a short list and for one that does
+// not say which rows it shows. Besides being long to read, rows out of view cost the app: AppKit builds each row's view
+// anew whenever one is asked about, and gets slower each time (200 rows took from 0.8 to 18 s on macOS 27.3.1).
+func rowsInView(of element: AXUIElement, role: String) -> (shown: Set<AXUIElement>, all: Set<AXUIElement>)? {
+  guard longListRoles.contains(role), let all = attribute(element, kAXRowsAttribute) as? [AXUIElement], all.count > shortListRows,
+        let visible = attribute(element, kAXVisibleRowsAttribute) as? [AXUIElement], !visible.isEmpty else { return nil }
+  let shown = Set(visible).union(attribute(element, kAXSelectedRowsAttribute) as? [AXUIElement] ?? [])
+  return all.count - shown.count > shortListRows ? (shown, Set(all)) : nil
+}
+
+private let longListRoles: Set<String> = [kAXTableRole, kAXOutlineRole]
+private let shortListRows = 20
 
 // FNV-1a over the UTF-8 bytes, the same in every run.
 private func digest(_ text: String) -> String {
@@ -45,6 +60,12 @@ func shownAction(_ name: String) -> String {
   return first.hasPrefix("Name:") ? String(first.dropFirst(5)) : shortName(first)
 }
 
+// Whether a field shows only dots in place of what was put into it.
+func isMasked(_ shown: String?, for text: String) -> Bool {
+  guard let shown, !shown.isEmpty, shown != text else { return false }
+  return shown.allSatisfy { "•●".contains($0) } && [text.count, text.utf16.count].contains(shown.count)
+}
+
 // A text field whose app does not say what kind it is may hold a password, so it counts as one.
 func isSecureField(role: String?, subrole: AttributeRead) -> Bool {
   switch subrole {
@@ -65,10 +86,10 @@ private func node(for element: AXUIElement, attributes: ElementAttributes, role:
   let names = [attributes.string(kAXTitleAttribute), attributes.string(kAXDescriptionAttribute),
                attributes.string(kAXPlaceholderValueAttribute), attributes.string(kAXIdentifierAttribute)].compactMap { $0 }
   return TreeNode(element: element, depth: depth, role: role, subrole: subrole, names: names, value: value, enabled: attributes.bool(kAXEnabledAttribute) != false,
-                  editable: editable, actions: actionNames)
+                  editable: editable, actions: actionNames, identifier: attributes.string(kAXIdentifierAttribute))
 }
 
-private func line(attributes: ElementAttributes, role: String, number: Int, depth: Int, actionNames: [String], editable: Bool) -> String {
+private func line(attributes: ElementAttributes, role: String, number: Int, depth: Int, actionNames: [String], editable: Bool, opens: Bool) -> String {
   let subrole = attributes.string(kAXSubroleAttribute)
   let isSecure = isSecureField(attributes, role: role)
   var text = String(repeating: "  ", count: depth) + "\(number) \(shortName(role))"
@@ -89,19 +110,33 @@ private func line(attributes: ElementAttributes, role: String, number: Int, dept
   if let placeholder = attributes.string(kAXPlaceholderValueAttribute) { text += " placeholder=\"\(clamped(placeholder))\"" }
   if let identifier = attributes.string(kAXIdentifierAttribute) { text += " id=\"\(clamped(identifier))\"" }
   if attributes.bool(kAXEnabledAttribute) == false { text += " disabled" }
-  if attributes.bool(kAXFocusedAttribute) == true { text += " focused" }
+  // Every cell of an AppKit table answers that it has the focus.
+  if attributes.bool(kAXFocusedAttribute) == true, role != kAXCellRole { text += " focused" }
   if attributes.bool(kAXSelectedAttribute) == true { text += " selected" }
-  if let expanded = attributes.bool(kAXExpandedAttribute) { text += expanded ? " expanded" : " collapsed" }
+  if let expanded = attributes.bool(kAXExpandedAttribute), expanded || opens { text += expanded ? " expanded" : " collapsed" }
   if editable { text += " editable" }
   if !actionNames.isEmpty { text += " [\(actionNames.map(shownAction).joined(separator: ","))]" }
   return text
+}
+
+// Pages answer that every element is collapsed, also a plain text, but list the attribute only for one that opens.
+private let neverOpen: Set<String> = [kAXStaticTextRole, kAXTextFieldRole, kAXTextAreaRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXSliderRole, kAXImageRole,
+                                      "AXWebArea", "AXHeading"]
+
+private func canOpen(_ element: AXUIElement, role: String) -> Bool {
+  guard !neverOpen.contains(role) else { return false }
+  var names: CFArray?
+  // An element that does not list its attributes is taken at its word.
+  guard AXUIElementCopyAttributeNames(element, &names) == .success, let list = names as? [String] else { return true }
+  return list.contains(kAXExpandedAttribute)
 }
 
 func visibleActions(_ offered: [String], element: AXUIElement, role: String, reader: MenuReader) -> [String] {
   guard !offered.isEmpty else { return [] }
   do {
     let blocked = try reader.activationBlock(element, role: role) != nil
-    return offered.filter { !isShowMenuAction($0) && (!blocked || $0 == kAXCancelAction) }
+    // Every element of a page can be scrolled to, which acting on it does anyway.
+    return offered.filter { !isShowMenuAction($0) && $0 != "AXScrollToVisible" && (!blocked || $0 == kAXCancelAction) }
   } catch {
     // An app too slow to describe the control: advertise only dismissal.
     return offered.filter { $0 == kAXCancelAction }
@@ -110,13 +145,14 @@ func visibleActions(_ offered: [String], element: AXUIElement, role: String, rea
 
 // `attributesOf` reads an element; the tests pass a stand-in.
 func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElements: Int, shownToAgent: Bool,
-                seconds: TimeInterval = treeDeadlineSeconds,
+                seconds: TimeInterval = treeDeadlineSeconds, allRows: Bool = false,
                 attributesOf: (AXUIElement) -> ElementAttributes = { ElementAttributes(of: $0) }) -> RenderedTree {
   var tree = RenderedTree(lines: [], partialReason: nil)
   let deadline = Date().addingTimeInterval(seconds)
   // An element that lists itself or an ancestor among its children, as apps do while the screen is locked, is
   // shown once.
   var visited = Set<AXUIElement>()
+  let connection = currentConnection()
 
   func visit(_ element: AXUIElement, depth: Int) {
     guard tree.partialReason == nil else { return }
@@ -124,6 +160,11 @@ func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElemen
     guard tree.lines.count < maxElements else {
       tree.partialReason = "limit of \(maxElements) elements; find a part with query, or read a subtree with root"
       tree.cutAtLimit = true
+      return
+    }
+    // A long list takes seconds, which nobody waits for any more.
+    guard connection?.stopCause == nil else {
+      tree.partialReason = "the request was stopped"
       return
     }
     guard Date() < deadline else {
@@ -165,10 +206,19 @@ func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElemen
     tree.fingerprints[number] = fingerprint(from: attributes)
     // Only an element that has a value can take a new one, and asking the others would cost a round trip each.
     let editable = attributes.value(kAXValueAttribute) != nil && isSettable(element, kAXValueAttribute)
-    tree.lines.append(line(attributes: attributes, role: role, number: number, depth: depth, actionNames: actionNames, editable: editable))
+    tree.lines.append(line(attributes: attributes, role: role, number: number, depth: depth, actionNames: actionNames, editable: editable,
+                           opens: attributes.bool(kAXExpandedAttribute) == false && canOpen(element, role: role)))
     tree.nodes.append(node(for: element, attributes: attributes, role: role, depth: depth, actionNames: actionNames, editable: editable))
     if attributes.childrenUnreadable {
       tree.partialReason = unreadKids
+      return
+    }
+    // A list read on its own is read whole.
+    if !allRows, depth > 0, let rows = rowsInView(of: element, role: role) {
+      let index = tree.lines.count - 1
+      tree.shortLists.insert(index)
+      tree.lines[index] += " (\(rows.shown.count) of \(rows.all.count) rows, those in view; give it as root for all)"
+      kids.filter { rows.shown.contains($0) || !rows.all.contains($0) }.forEach { visit($0, depth: depth + 1) }
       return
     }
     kids.forEach { visit($0, depth: depth + 1) }

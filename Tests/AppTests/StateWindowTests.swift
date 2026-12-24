@@ -141,6 +141,8 @@ import Testing
     let reply = try windowFlagReport("minimized", wanted: true, value: false, written: .success, doing: "minimizing the window")
     #expect(reply["verified"] as? Bool == false)
     #expect(reply["minimized"] as? Bool == false)
+    // Which stops a plan.
+    #expect(reply["note"] is String)
   }
 
   @Test func aRefusedMoveThatLeftTheWindowInPlaceFails() {
@@ -192,7 +194,7 @@ import Testing
   @Test func aCoveredWindowAfterAPressStopsTheNextOne() {
     var posted: [String] = []
     var checks = 0
-    helperError("not_allowed") {
+    helperError("outcome_unknown") {
       try pressThroughSystem(count: 3, events: { ("down \($0)", "up \($0)") }, windowCheck: {
         checks += 1
         if checks == 2 { throw HelperError(code: "not_allowed", message: "Another app's window is under the point now.") }

@@ -106,6 +106,7 @@ final class Connection: Sendable {
     var runningDeadline: Date?
     // Set by the running request's first effect: from then on a stop leaves its outcome unknown.
     var effectBegan = false
+    var effects = 0
     var queued = 0
     var currentSession: AgentSession
     var adoptedSession: AgentSession?
@@ -177,6 +178,8 @@ final class Connection: Sendable {
   // The stop itself (cancelled or expired), also after an effect began, for a caller that reports progress its own way.
   var stopCause: HelperError? { state.withLock { $0.stopCause(at: Date()) } }
   var effectBegan: Bool { state.withLock { $0.effectBegan } }
+  // How many began, over all requests.
+  var effects: Int { state.withLock { $0.effects } }
 
   // The check right before an effect, and the mark that one may have begun, in one step: a request stopped by now
   // does nothing, and one stopped later reports outcome_unknown. `progress` says what was done so far.
@@ -184,6 +187,7 @@ final class Connection: Sendable {
     let stop = state.withLock { state -> HelperError? in
       if let stop = state.stopReason(at: Date(), progress: progress) { return stop }
       state.effectBegan = true
+      state.effects += 1
       return nil
     }
     if let stop { throw stop }
@@ -374,6 +378,10 @@ enum RequestActivity {
     }
   }
 
+  // What a request that still runs leaves to be done after it, also while the app is about to restart. It has no reply.
+  static func startedCleanup() { state.withLock { $0.operations += 1 } }
+  static func ended() { state.withLock { $0.operations -= 1 } }
+
   static func replied() { state.withLock { $0.replies -= 1 } }
 
   // True for the first caller only, so one restart waits however often it is asked for.
@@ -394,8 +402,7 @@ enum RequestActivity {
       let end = Date().addingTimeInterval(quitWaitSeconds)
       while !isIdle, Date() < end { Thread.sleep(forTimeInterval: 0.02) }
       DispatchQueue.main.async {
-        unlink(Configuration.socketPath)
-        exit(0)
+        quitHelper()
       }
     }
   }
@@ -552,6 +559,7 @@ func startServer() {
   // A client that leaves during a reply must not end the helper for the other sessions.
   signal(SIGPIPE, SIG_IGN)
   guard let server = listen(at: Configuration.socketPath) else { exit(0) }
+  StartedHidden.watch()
 
   Thread.detachNewThread {
     while true {
@@ -572,9 +580,16 @@ func startServer() {
 
   Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
     forgetDetachedSessions()
-    if connections.shouldExit, !isControlWindowOpen, !Preferences.keepsRunning {
-      unlink(Configuration.socketPath)
-      exit(0)
+    // A window that waits for the screen to be unlocked is still to be put back.
+    if connections.shouldExit, RequestActivity.isIdle, !isControlWindowOpen, !Preferences.keepsRunning {
+      quitHelper()
     }
   }
+}
+
+// Leaves nothing behind: browsers get back the state they were in, and the next client starts the app anew.
+func quitHelper() -> Never {
+  ScreenReaderMode.turnOffAll()
+  unlink(Configuration.socketPath)
+  exit(0)
 }

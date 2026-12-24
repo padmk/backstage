@@ -1,5 +1,64 @@
 # Changelog
 
+## Unreleased
+
+Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome and Qt, and on the apps that come with macOS ([bench/apps](bench/apps/README.md)).
+
+**Works now**
+
+- Windows on other Spaces and in full screen can be read, pressed, typed into and pictured, without the Space changing.
+- Pages in Chrome and other Chromium browsers are read as elements. Before, only a picture of them was.
+- Chromium and Electron windows that others cover whole can be read and report what changed.
+- Fields, sliders, lists of options, drags and list rows in web pages; list rows, sliders and scrolling in Qt.
+- Pages of WebKit, as in Safari, Mail and many small apps: typing keeps formatted text as it is, and fields, sliders, lists of options, clicks and drags work while the app stays in the background.
+- A text of several lines goes into an empty chat or editor in Chrome and Electron or replaces what is there, and a long one goes in at once instead of letter by letter. A line break there never sends the message.
+- `get_window_state` and `screenshot` start an app that is not running, in the background, instead of failing.
+- `get_window_state` says what text is selected, and `read_text` gives a link's address.
+- A command of an app's own item in the menu bar runs by its name.
+- Sheets of SwiftUI and Catalyst apps that Backstage started hidden, such as the welcome at the first start.
+- A dialog macOS shows over everything is told as `system_dialogs`, and the notice that an app crashed can be put away.
+
+**Better**
+
+- A picture of a large window comes in 0.4 s instead of 2 s, and its small text is recognized: 131 lines instead of 2 in a 3440x1410 window of Blender.
+- A long table is read in 0.1 s instead of up to 18 s: it shows the rows in view and says how many there are.
+- `wait_for` finds text in the app's other windows too: within about 2 s when it comes up there, and at the end when an older window has said it all along.
+- An agent that goes away in the middle of a long read frees the app at once.
+- Controls that are only drawn, and commands in the menu bar, are found after 1 s instead of 3.
+- An app shown behind your windows comes up behind the front one instead of over the others, wherever that one is large enough to hide it.
+- `launch_app` says so when an app quits right after it started. It answered as if it had worked, without a name.
+- When macOS asks you before it opens an app for the first time, `launch_app` says so instead of running out of time.
+
+**Fixed**
+
+- A label could name a control further along its line, past another one, so a value meant for a pop-up button reached a slider.
+- A slider that gives its value as text took a word for 0.
+- In a chat or editor in Chrome and Electron with several lines, `select_text` could select other text than it said, a letter or more away, and what was typed then replaced that. In formatted text of a page it is refused now; `set_value` replaces all of it.
+- Text meant for one field of a WebKit page could land in another one, the one with the focus.
+- A key sent after `select_text`, such as delete, could act in another field or window of the app, the one with the focus.
+- Space could open a list of options in a WebKit page of a background app over your work.
+- `scroll` with several pages moved some apps by one, and in a WebKit page it moved the page instead of the list in it.
+- A click or a drag in a web page could land on what covers the element, or beside it when it was out of view. It is refused now.
+- A sign-in, payment or permission view that macOS puts into another app's window can no longer be operated.
+- The picture of a Chromium or Electron window that others covered whole was the one from before it was covered.
+- `read_text` took a field and the label beside it for two things of the same name.
+- A plan stopped after writing into a password field of a Qt app, which shows dots.
+- `get_window_state` with a picture left out that the picture may be old, and so did every picture of a Qt window that is hidden, in the Dock or on another Space.
+- A Chromium or Electron app that was hidden before an agent first read it looked empty, and `wait_for` took that for a text being gone. The reply says now that only the window's frame is there.
+- `wait_for` left out that a long list was read only in part when it did not find the text in it.
+- Text put into a formatted field of a Chromium page, such as the message field of a chat, showed there and the page never heard of it, so nothing could be sent. The page hears of it now, whether it comes at once or with keys, and it goes to the cursor, over what is selected, or to the end of a field that had no focus.
+- `type_text` said it was verified as soon as anything in the field changed, also when the field took only a part of the text. A plan stops there now, also at a field that did not take the text at all.
+- Putting a window into the Dock ran its animation over the user's windows. It no longer shows where that is the app's only window in sight.
+- Control characters in a text that goes out as keys could act as Enter or Escape. They are refused.
+- A page that moved the focus on while text was typed got the rest of it into another field. The typing stops there now.
+- Without a field named, `type_text` could go over what another agent had chosen meanwhile.
+- A picture of a window with a wider sheet, or of a small window in full screen, was scaled down, so a point taken from it missed.
+- The second press of a double click could reach another control that the first one had put there in a web page, or another command that the first one had made of the same control. It is not made then.
+- `wait_for` could find words of Backstage's own, such as those about a long list, and could miss at the very end what an older window says.
+- A password put into a field of a SwiftUI app or a WebKit page showed there and never reached the app or the page.
+- A name was looked for in every row of a long table for up to 10 s before the app's other windows were asked.
+- An app whose file and name differ, such as VoiceMemos.app, was started by one and then not found.
+
 ## 0.7.0
 
 Agents get further with one call, and there is no list of allowed apps to keep any more.

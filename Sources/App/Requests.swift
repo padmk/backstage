@@ -64,6 +64,8 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
       if access != .allowed { entry["access"] = access.rawValue }
       return entry
     }
+    let dialogs = systemDialogs()
+    if !dialogs.isEmpty { reply["system_dialogs"] = dialogs.map(\.json) }
     return reply
 
   case "list_windows":
@@ -75,7 +77,7 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
     try AccessGate.require(app, session: session)
     try connection.throwIfStopped()
     try requireAccessibility(for: app)
-    return try waitFor(app: app, params: params, connection: connection)
+    return try PeekingWindow.waiting(for: app, connection: connection) { try waitFor(app: app, params: params, connection: connection) }
 
   case "launch_app":
     guard params["files"] == nil || params["files"] is [String] else {
@@ -96,6 +98,11 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
   case "run_operation":
     return try runOperation(params, session: session, connection: connection)
 
+  // The one thing agents may do in macOS's own dialogs, whose process is out of reach otherwise.
+  case "press" where isNoticeHost(params["app"]):
+    // In turn, so two agents do not answer one notice twice.
+    return try AppLocks.with("com.apple.UserNotificationCenter", connection: connection) { try ignoreCrashNotice(params: params) }
+
   default:
     break
   }
@@ -104,7 +111,16 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
     throw HelperError(code: "unknown_method", message: "Unknown method \(method).")
   }
 
-  let app = try resolve(string(params, "app"))
+  if appMethod == .getWindowState || appMethod == .screenshot {
+    let (app, isStarted) = try resolveStarting(string(params, "app"), session: session, connection: connection)
+    let reply = try handleAppRequest(appMethod, app: app, params: params, session: session, connection: connection)
+    return isStarted ? (reply as? JSON).map { notingStart(of: app, in: $0) } ?? reply : reply
+  }
+  return try handleAppRequest(appMethod, app: resolve(string(params, "app")), params: params, session: session, connection: connection)
+}
+
+private func handleAppRequest(_ appMethod: AppMethod, app: AppIdentity, params: JSON, session: AgentSession, connection: Connection) throws -> Any {
+  let method = appMethod.rawValue
   try AccessGate.require(app, session: session)
   try requireSameProcess(app)
   try requireScreenUnlocked(method, params: params, app: app, session: session)
@@ -165,7 +181,7 @@ private func performAppRequest(_ appMethod: AppMethod, app: AppIdentity, params:
 
   case .screenshot:
     let application = try applicationElement(app)
-    return try captureWindow(pid: app.pid, window: selectWindow(application, params: params), recognizeText: params["text"] as? Bool == true)
+    return try captureWindow(app: app, window: selectWindow(application, params: params), recognizeText: params["text"] as? Bool == true)
 
   case .readText:
     try requireAccessibility(for: app)
@@ -184,7 +200,11 @@ private func performAppRequest(_ appMethod: AppMethod, app: AppIdentity, params:
     return try session.table.holdingNumbers(of: app.pid) {
       let prepared = try prepareAction(appMethod.rawValue, app: app, params: params, session: session)
       let before = baseline(app: app, params: prepared.params, session: session, given: prepared.baseline)
-      return try acting(app: app, session: session, before: before) { try performAction(prepared, app: app, session: session) }
+      let shown = ShownForRequest(app)
+      defer { shown.end() }
+      return try acting(app: app, session: session, before: before) {
+        try performAction(prepared, app: app, session: session) { shown.beginForAction(prepared.tool, app: app) }
+      }
     }
   }
 }

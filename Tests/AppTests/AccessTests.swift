@@ -34,6 +34,8 @@ import Testing
 private let neverAvailable = [
     "com.apple.Passwords", "com.apple.Passwords.MenuBarExtra", "com.apple.keychainaccess", "com.apple.SecurityAgent",
     "com.apple.loginwindow", "com.apple.tcc.AuthorizationPromptService", "Electrum",
+    "com.apple.AuthKitUI.AKAuthorizationRemoteViewService", "com.apple.authkit.AuthKitHeadlessUIHelper", "com.apple.AMSUIAuthenticationViewService",
+    "com.apple.appkit.xpc.TrustedUIService", "com.apple.AMSUIPaymentViewService", "com.apple.PassKit.PaymentAuthorizationUIExtension",
     "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "org.keepassxc.keepassxc",
     "org.keepassx.keepassxc", "com.hicknhacksoftware.MacPass", "me.proton.pass.electron", "in.sinew.Enpass-Desktop",
     "com.lastpass.LastPass", "com.lastpass.lastpassmacdesktop", "com.keepersecurity.passwordmanager", "com.nordsec.nordpass",

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Backstage Web Trial</title>
+<style>body{font:15px system-ui;margin:12px}div.row{margin:7px 0}#list{display:inline-block;height:90px;width:260px;overflow:auto;border:1px solid #888}
+#list div{padding:3px}#handle,#target{display:inline-block;width:90px;height:34px;background:#9cf;margin-right:80px;user-select:none}#target{background:#fc9}
+[role=button]{display:inline-block;background:#ddd;padding:4px 9px}</style></head><body>
+<div class="row"><button id="press">Press Me</button> <a href="https://example.com/trial?of=links">Trial Link</a> <span id="count">presses: 0</span> <button id="later">Load Later</button> <button id="result" hidden>Take Result</button>
+<span role="button" tabindex="0" id="custom">Custom Control</span></div>
+<div class="row"><label>Plain <input id="plain"></label> <label>Secret <input id="secret" type="password"></label> <label>Short <input id="short" size="6"></label></div>
+<div class="row"><label>Notes <textarea id="notes" rows="3" cols="40">first line
+second line</textarea></label> <div id="rich" role="textbox" aria-label="Rich" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:300px"><b>bold</b> text</div> <div id="brief" role="textbox" aria-label="Brief" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:90px;height:20px"></div>
+<div id="closed" role="textbox" aria-label="Closed" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:90px;height:20px"></div> <div id="mover" role="textbox" aria-label="Mover" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:90px;height:20px"></div>
+<div id="single" role="textbox" aria-label="Single" aria-multiline="false" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:300px;height:20px"></div> <div id="outer" role="textbox" aria-label="Outer" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:200px">before<div tabindex="0" role="textbox" aria-label="Block" contenteditable="true">inner text</div>after</div> <label>Empty <textarea id="empty" rows="1" cols="12"></textarea></label> <label>Gaps <textarea id="gaps" rows="2" cols="12"></textarea></label></div>
+<div class="row">
+<div id="smile" role="textbox" aria-label="Smile" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:300px"><img alt="grin" width="12" height="12" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div> <div id="wave" role="textbox" aria-label="Wave" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:140px">hello<img alt="hand" width="12" height="12" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div> <div id="hollow" role="textbox" aria-label="Hollow" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:80px"><p><br></p><p><br></p><p><br></p></div> <div id="frame" role="textbox" aria-label="Frame" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:70px">old<img alt="wood" width="12" height="12" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div> <div id="shot" role="textbox" aria-label="Shot" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:70px"><img alt="dog" width="12" height="12" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div> <div id="void" role="textbox" aria-label="Void" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:60px"><p><br></p><p><br></p></div></div>
+<div class="row"><label><input type="checkbox" id="agree"> Agree</label> <label><input type="radio" name="o" id="a" checked> Option A</label> <label><input type="radio" name="o" id="b"> Option B</label></div>
+<div class="row"><label>Colour <select id="colour"><option>Red<option>Green<option>Blue<option>Dark Red<option>Dark Blue</select></label> <label>Volume <input type="range" id="volume" min="0" max="100" value="10"></label></div>
+<div class="row" id="rows"></div>
+<div class="row"><button id="open">Open Dialog</button> <dialog id="dialog"><p>Trial Dialog</p><button id="close">Close Dialog</button></dialog>
+<button id="tab1">First</button><button id="tab2">Second</button> <span id="pane">Inside First</span></div>
+<div class="row"><div id="list"></div> <canvas id="canvas" width="150" height="50" aria-hidden="true"></canvas></div>
+<div class="row"><span id="handle">Handle</span><span id="target">Target</span></div>
+<div class="row" style="position:relative;width:150px;height:26px"><button id="under">Under Layer</button><div id="layer" style="position:absolute;inset:0"></div></div>
+<div class="row"><span id="place"><button id="shy">Shy Button</button></span> <button id="go" style="width:90px">Go On</button></div>
+<div class="row" style="margin-top:1200px"><span id="far">Far Target</span></div>
+<script>
+const $ = id => document.getElementById(id)
+// To Electron's main process, or to the runner's server for a browser.
+let sent = Promise.resolve()
+const log = (event, detail = "") => {
+  if (window.trial) return window.trial.log(event, String(detail))
+  // One after another, so the log keeps the order.
+  sent = sent.then(() => fetch("/log", {method: "POST", body: JSON.stringify({event, detail: String(detail)})}))
+}
+let presses = 0
+$("press").onclick = () => { $("count").textContent = "presses: " + ++presses; log("press", presses) }
+$("custom").onclick = () => log("custom")
+$("under").onpointerdown = () => log("under")
+$("layer").onpointerdown = () => log("layer")
+// Another button takes its place as the pointer comes.
+$("shy").onpointerover = () => { log("replaced"); $("place").innerHTML = "<button>Bold Button</button>"; $("place").firstChild.onpointerdown = () => log("bold") }
+// Another command from the first click on.
+$("go").onclick = e => { log("went", e.target.textContent); e.target.textContent = "Pay" }
+$("later").onclick = () => setTimeout(() => { $("result").hidden = false }, 1500)
+$("result").onclick = () => log("result")
+$("plain").oninput = e => log("plain", e.target.value)
+$("plain").onkeydown = e => { if (e.key === "Enter") log("enter", e.target.value) }
+$("secret").oninput = e => log("secret", e.target.value)
+$("short").oninput = e => { e.target.value = e.target.value.slice(0, 4) }
+$("notes").oninput = e => log("notes", e.target.value)
+$("rich").oninput = e => { log("rich", e.target.textContent + (e.target.querySelector("b") ? " [bold]" : "")); log("lines", e.target.innerText.replace(/\n+$/, "")) }
+$("brief").oninput = e => { if (e.target.textContent.length > 3) e.target.textContent = e.target.textContent.slice(0, 3); log("brief", e.target.textContent) }
+$("outer").oninput = e => log("outer", e.target.innerText.replace(/\n+/g, "\n"))
+const order = id => log(id, [...$(id).childNodes].map(n => n.tagName == "IMG" ? "[picture]" : n.textContent).join(""))
+for (const id of ["smile", "wave", "frame", "shot"]) $(id).oninput = () => order(id)
+for (const id of ["hollow", "void"]) $(id).oninput = () => log(id, [...$(id).childNodes].map(n => n.textContent).join("|"))
+$("gaps").value = "\n\n"
+$("gaps").oninput = e => log("gaps", e.target.value)
+$("single").oninput = e => log("single", e.target.textContent)
+$("empty").oninput = e => log("empty", e.target.value)
+$("closed").onbeforeinput = e => e.preventDefault()
+$("mover").oninput = e => { log("mover", e.target.textContent); $("plain").focus() }
+$("agree").onchange = e => log("agree", e.target.checked)
+$("b").onchange = () => log("option", "B")
+$("colour").onchange = e => log("colour", e.target.value)
+$("volume").oninput = e => log("volume", e.target.value)
+for (const name of ["Alpha", "Beta", "Gamma"]) {
+  const row = document.createElement("span"), button = document.createElement("button")
+  row.setAttribute("role", "group"); row.append(name + " ", button); button.textContent = "Remove"; button.onclick = () => log("removed", name); $("rows").append(row, " ")
+}
+$("open").onclick = () => { $("dialog").showModal(); log("dialog", "open") }
+$("close").onclick = () => { $("dialog").close(); log("dialog", "closed") }
+$("tab1").onclick = () => { $("pane").innerHTML = "Inside First" }
+$("tab2").onclick = () => { $("pane").innerHTML = "<button>Inside Second</button>"; $("pane").firstChild.onclick = () => log("second") }
+for (let i = 1; i <= 60; i++) { const line = document.createElement("div"); line.textContent = "Row " + i; line.onclick = () => log("row", i); $("list").append(line) }
+$("list").onscroll = e => log("scrolled", Math.round(e.target.scrollTop))
+const c = $("canvas").getContext("2d"); c.fillStyle = "#4bb"; c.fillRect(0, 0, 150, 50); c.fillStyle = "#000"; c.font = "20px system-ui"; c.fillText("Drawing", 14, 32)
+$("canvas").onclick = () => log("canvas")
+let dragging = false
+$("handle").onpointerdown = () => { dragging = true; log("handle") }
+document.onpointerup = e => { if (dragging) { dragging = false; const box = $("target").getBoundingClientRect(); log("drag", e.clientX > box.left && e.clientX < box.right && e.clientY > box.top && e.clientY < box.bottom ? "target" : "missed") } }
+log("ready")
+</script></body></html>

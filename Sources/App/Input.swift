@@ -280,18 +280,32 @@ func postDrag(from start: CGPoint, to end: CGPoint, target: PointerTarget, app: 
   }
 }
 
-func postScroll(at point: CGPoint, target: PointerTarget, app: AppIdentity, lines: Int32, check: () throws -> Void = {}) throws {
+private let linesInPage: Int32 = 10
+
+func postScroll(at point: CGPoint, target: PointerTarget, app: AppIdentity, pages: Int, check: () throws -> Void = {}) throws {
   let input = ProcessInput(app)
   let source = CGEventSource(stateID: .hidSystemState)
   let start = try beginEffect()
   try postMove(to: point, source: source, target: target, input: input, gesture: Int64.random(in: 1...Int64(Int32.max)), start)
   try check()
-  guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0) else {
-    throw HelperError(code: "action_failed", message: "Could not create a scroll event.")
+  // Qt moves by one page at most for each event.
+  for page in 0..<abs(pages) {
+    if page > 0 {
+      do {
+        try check()
+        try beginEffect(progress: "\(page) of \(abs(pages)) pages were scrolled")
+      } catch let error as HelperError where error.code != "outcome_unknown" {
+        throw HelperError(code: "outcome_unknown", message: "Stopped (\(error.code)) after \(page) of \(abs(pages)) pages. \(error.message)")
+      }
+    }
+    guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: pages > 0 ? -linesInPage : linesInPage, wheel2: 0, wheel3: 0) else {
+      throw HelperError(code: "action_failed", message: "Could not create a scroll event.")
+    }
+    event.location = point
+    route(event, point: point, target: target, pid: app.pid, extra: [])
+    try input.postPointer(event, start)
+    sleep(seconds: pointerEventGap)
   }
-  event.location = point
-  route(event, point: point, target: target, pid: app.pid, extra: [])
-  try input.postPointer(event, start)
 }
 
 // The last resort for a window that ignores background input: the app comes forward, the click goes through
@@ -353,7 +367,7 @@ func bringForward(_ app: NSRunningApplication, waiting seconds: TimeInterval = 0
   return isFront()
 }
 
-func postForegroundClick(at point: CGPoint, window: AXUIElement, app identity: AppIdentity, count: Int, style: ClickStyle = ClickStyle()) throws {
+func postForegroundClick(at point: CGPoint, window: AXUIElement, app identity: AppIdentity, count: Int, style: ClickStyle = ClickStyle(), for aim: Aim? = nil) throws {
   let pid = identity.pid
   guard let app = try runningApplication(identity) else {
     throw HelperError(code: "app_not_found", message: "\(identity.name) is no longer running.")
@@ -380,6 +394,9 @@ func postForegroundClick(at point: CGPoint, window: AXUIElement, app identity: A
   postSystemWide(moved, start)
   PointerActivity.noteOwnSystemInput()
   sleep(seconds: pointerEventGap)
+  var hit: AXUIElement?
+  if AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid), Float(point.x), Float(point.y), &hit) == .success, let hit { try requireNoSecretOwner(hit, in: pid) }
+  let check = pressCheck(for: aim, count: count, app: identity)
   try pressThroughSystem(count: count, events: { click in
     let make = { (type: CGEventType) throws -> CGEvent in
       guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: style.button) else {
@@ -392,6 +409,7 @@ func postForegroundClick(at point: CGPoint, window: AXUIElement, app identity: A
     return (try make(style.types.down), try make(style.types.up))
   }, windowCheck: {
     try requireOwnWindowOnTop(at: point, pid: pid, window: number)
+    try check()
   }, post: { event, press in
     postSystemWide(event, press)
     PointerActivity.noteOwnSystemInput()
@@ -401,14 +419,18 @@ func postForegroundClick(at point: CGPoint, window: AXUIElement, app identity: A
 }
 
 // The presses of a click through the system. Both events of a press are made first; then, right before the button
-// goes down, the window asked for must be on top (`windowCheck`), and the effect gate checks the request's cancel and
+// goes down, the window asked for must be on top and still have there what the click is for (`windowCheck`), and the effect gate checks the request's cancel and
 // deadline, its permission covering that press alone: activating the app or an earlier press may have changed any of
 // them. A button that went down always comes up.
 func pressThroughSystem<Event>(count: Int, events: (Int) throws -> (down: Event, up: Event),
                                windowCheck: () throws -> Void, post: (Event, EffectStart) -> Void) throws {
   for click in 1...min(max(1, count), 3) {
     let press = try events(click)
-    try windowCheck()
+    do {
+      try windowCheck()
+    } catch let error as HelperError where click > 1 {
+      throw HelperError(code: "outcome_unknown", message: "Stopped (\(error.code)) after click \(click - 1). \(error.message)")
+    }
     let start = try beginEffect()
     post(press.down, start)
     post(press.up, start)

@@ -395,6 +395,11 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
     #expect(result.output.contains("backstage doctor"))
   }
 
+  @Test func readingAnAppThatIsNotInstalledSaysSo() throws {
+    let setup = try Setup()
+    #expect(textOf(try setup.server.call("get_window_state", ["app": "No Such App 123"])).hasPrefix("app_not_found: No Such App 123 is not installed"))
+  }
+
   @Test func theDockIsNotReachableAsAnApp() throws {
     let setup = try Setup()
     #expect(textOf(try setup.server.call("get_window_state", ["app": "Dock"])).hasPrefix("app_not_found"))

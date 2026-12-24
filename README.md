@@ -124,7 +124,7 @@ Home, Bear, Telegram, Discord and Chromium browsers get hints for their windows.
 
 ## What agents may use
 
-Every app, except the ones that hold your secrets: password managers (Passwords, 1Password, Bitwarden and others), Keychain Access, authenticators, wallets, the system's sign-in and permission prompts, and Backstage itself are never operated, and the value of a password field is never returned. Under Settings in the window you can keep agents out of any other app.
+Every app, except the ones that hold your secrets: password managers (Passwords, 1Password, Bitwarden and others), Keychain Access, authenticators, wallets, the system's sign-in, payment and permission prompts, and Backstage itself are never operated, and the value of a password field is never returned. Under Settings in the window you can keep agents out of any other app.
 
 There is no list of allowed apps. An agent with a terminal can control your Mac without Backstage, so such a list guarded little and only slowed the work. Connect only agents you trust with your apps. If you update from a version that had a list, the window asks you once before anything changes.
 

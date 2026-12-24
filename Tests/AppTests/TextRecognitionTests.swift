@@ -85,4 +85,20 @@ private func drawnImage(_ lines: [DrawnLine]) throws -> (CGImage, [CGRect]) {
     #expect(line.json["confidence"] as? Double == 0.88)
     #expect(line.json["frame"] as? [Int] == [10, 21, 100, 30])
   }
+
+  @Test func readsALargePictureInPartsThatOverlap() {
+    #expect(recognitionParts(width: 1339, height: 1207).count == 1)
+    let parts = recognitionParts(width: 3440, height: 1410), all = CGRect(x: 0, y: 0, width: 3440, height: 1410)
+    #expect(parts.count == 6)
+    #expect(parts.allSatisfy { all.contains($0) })
+    #expect(parts.dropFirst().reduce(parts[0]) { $0.union($1) } == all)
+    #expect(parts[0].intersection(parts[1]).width >= 200)
+  }
+
+  @Test func keepsTheLongerOfTwoReadingsOfALine() {
+    let cut = RecognizedLine(text: "Texture Pa", confidence: 1, frame: CGRect(x: 1180, y: 20, width: 66, height: 14))
+    let whole = RecognizedLine(text: "Texture Paint", confidence: 0.5, frame: CGRect(x: 1181, y: 20, width: 90, height: 14))
+    let next = RecognizedLine(text: "Shading", confidence: 1, frame: CGRect(x: 1290, y: 20, width: 60, height: 14))
+    #expect(Set(withoutRepeats([cut, whole, next]).map(\.text)) == ["Texture Paint", "Shading"])
+  }
 }
