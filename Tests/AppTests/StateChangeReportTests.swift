@@ -208,6 +208,25 @@ import Testing
     #expect(render(attributes, root: 800_000).partialReason != nil)
   }
 
+  // Reminders refuses the children of one heading in its sidebar, and the reminders themselves come after it.
+  @Test func whatComesAfterAnElementWithUnreadChildrenIsStillRead() {
+    func tree(refusing: [String: AnyObject]) -> RenderedTree {
+      render([800_000: ElementAttributes(values: [kAXRoleAttribute: kAXWindowRole as NSString,
+                                                  kAXChildrenAttribute: [AXUIElementCreateApplication(800_001), AXUIElementCreateApplication(800_002)] as NSArray]),
+              800_001: ElementAttributes(values: refusing, childrenUnreadable: true),
+              800_002: ElementAttributes(values: [kAXRoleAttribute: kAXButtonRole as NSString, kAXTitleAttribute: "Edit Details" as NSString])], root: 800_000)
+    }
+    for role in ["AXGroup", kAXButtonRole] {
+      let part = tree(refusing: [kAXRoleAttribute: role as NSString])
+      #expect(part.lines.contains { $0.contains("Edit Details") })
+      #expect(part.partialReason != nil)
+    }
+    // A text says itself what it holds, so nothing is missing.
+    let whole = tree(refusing: [kAXRoleAttribute: "AXUnknown" as NSString, kAXValueAttribute: "My Lists" as NSString])
+    #expect(whole.lines.contains { $0.contains("Edit Details") })
+    #expect(whole.partialReason == nil)
+  }
+
   // Numbers past the range the command gave this connection could be another connection's after a helper restart,
   // so the table stops at its end, and a read that needed one more says it is partial.
   @Test func aSessionStopsNumberingAtTheEndOfItsRange() {

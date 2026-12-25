@@ -7,7 +7,7 @@
 import AppKit
 import ApplicationServices
 
-let menuRequiresUser = HelperError(code: "menu_requires_user", message: "This would open a menu over the user's work and catch their typing, so it was not sent. Run the command with press and menu, press an exposed MenuItem, or give a PopUpButton its title with set_value, which takes foreground: true when the user agreed (also in standing instructions) or list_apps says screen_free.")
+let menuRequiresUser = HelperError(code: "menu_requires_user", message: "This would open a menu over the user's work and catch their typing, so it was not sent. Run the command with press and menu, press an exposed MenuItem, or give a PopUpButton its title with set_value. A MenuButton may open something else, such as a sheet: press it with foreground: true, which set_value takes too, when the user agreed (also in standing instructions) or list_apps says screen_free.")
 
 private let menuControls: Set<String> = [kAXMenuButtonRole, kAXPopUpButtonRole, kAXComboBoxRole,
                                          kAXMenuBarItemRole, kAXMenuBarRole, kAXMenuRole]

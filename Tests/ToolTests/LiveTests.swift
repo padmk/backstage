@@ -265,6 +265,8 @@ struct LiveForegroundTests {
     #expect((try server.call("screenshot")["content"] as? [Object])?.first?["type"] as? String == "image")
     _ = try server.call("press", ["name": "In Popover"])
     #expect(fixture.events("popover_press").count == 1)
+    // A menu inside it would take its place in the watch, and the popover would stay open for good.
+    #expect(textOf(try server.call("press", ["name": "More In Popover", "foreground": true])).contains("is still open"))
     #expect(try reply("press", ["element": popover])["verified"] as? Bool == true)
     #expect(fixture.events("popover_opened").count == 1 && fixture.events("popover_closed").count == 1)
     #expect(try frontApp() == front)
@@ -278,6 +280,37 @@ struct LiveForegroundTests {
     _ = try server.call("press", ["name": "Fixture Command"])
     _ = try until { fixture.events("status_command").count == 1 ? true : nil }
     #expect(!(try server.read(["menu_extras": true])).contains("\"Fixture Menu\" selected"))
+    #expect(try frontApp() == front)
+  }
+
+  // A menu button does not tell what it opens, so one that opens a sheet takes the same way.
+  @Test(.timeLimit(.minutes(2)))
+  func opensMenuButtonsOfAWindow() throws {
+    let fixture = try Fixture("--menu-bar"), server = try LiveServer(), window = "Fixture Other"
+    func reply(_ tool: String, _ arguments: Object) throws -> Object {
+      let text = textOf(try server.call(tool, arguments))
+      return try #require(parseLine(text), "\(text)")
+    }
+    let front = try frontApp()
+    for name in ["Fixture Actions", "Add Fixture"] {
+      #expect(textOf(try server.call("press", ["name": name, "window": window])).hasPrefix("menu_requires_user"))
+    }
+    #expect(fixture.events("add_fixture").isEmpty)
+
+    let menu = try reply("press", ["name": "Fixture Actions", "window": window, "foreground": true])
+    #expect(menu["verified"] as? Bool == true, "\(menu)")
+    #expect(try reply("press", ["name": "Fixture Actions", "window": window])["verified"] as? Bool == true)
+    #expect(fixture.events("button_command").isEmpty)
+    _ = try server.call("press", ["name": "Fixture Actions", "window": window, "foreground": true])
+    let pressed = textOf(try server.call("press", ["name": "Fixture Action", "window": window]))
+    _ = try until { fixture.events("button_command").count == 1 ? true : nil }
+    #expect(!pressed.hasPrefix("menu_requires_user"), "\(pressed)")
+
+    // No window of a hidden app becomes the key one.
+    _ = try reply("set_window", ["state": "shown"])
+    let sheet = try reply("press", ["name": "Add Fixture", "window": window, "foreground": true])
+    #expect(fixture.events("add_fixture").count == 1, "\(sheet)")
+    #expect("\(sheet["state"] ?? "")".contains("Sheet"), "\(fixture.events("add_fixture")) \(sheet)")
     #expect(try frontApp() == front)
   }
 }

@@ -215,10 +215,8 @@ private func findTargets(_ tool: String, app: AppIdentity, params: JSON, session
       try requireSaidTarget(params, prefix: prefix)
       continue
     }
-    // With foreground a press opens an item in the menu bar and nothing else, so what a window calls the same is not meant.
-    let opensItem = tool == "press" && params["foreground"] as? Bool == true
-    let search = try opensItem
-      ? findTarget(TargetQuery(name: query.name, role: query.role ?? "MenuBarItem", near: query.near), tool: tool, app: app, params: params.merging(["menu_extras": true]) { $1 }, session: session)
+    let search = try tool == "press" && params["foreground"] as? Bool == true
+      ? findOpener(query, app: app, params: params, session: session)
       : findTarget(query, tool: tool, app: app, params: params, session: session)
     prepared.baseline = prepared.baseline ?? search.baseline
     switch search.found {
@@ -244,6 +242,21 @@ private func findTargets(_ tool: String, app: AppIdentity, params: JSON, session
     }
   }
   return PreparedAction(tool: tool, params: filled, matched: found, baseline: prepared.baseline, pictured: prepared.pictured)
+}
+
+// With foreground a press opens an item in the menu bar or a menu button in a window, so nothing else that has the name is
+// meant. The item comes first: it is there from the start, while a button can still come.
+private func findOpener(_ query: TargetQuery, app: AppIdentity, params: JSON, session: AgentSession) throws -> TargetSearch {
+  func find(_ role: String, _ more: JSON) throws -> TargetSearch {
+    try findTarget(TargetQuery(name: query.name, role: query.role ?? role, near: query.near), tool: "press", app: app, params: params.merging(more) { $1 }, session: session)
+  }
+  do {
+    return try find("MenuBarItem", ["menu_extras": true, "timeout": 0])
+  } catch let error as HelperError where ["not_found", "window_not_found"].contains(error.code) {}
+  let search = try find("MenuButton", [:])
+  // A text in the picture tells no role, and the press of one is a click.
+  if case .text = search.found { throw HelperError(code: "not_found", message: "\(query.text) is neither the app's item in the menu bar nor a MenuButton, which are all that press takes foreground for. Press it without.") }
+  return search
 }
 
 // Runs one action without reporting its effect, which the caller does once for one action or a plan.

@@ -157,6 +157,8 @@ func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElemen
   // An element that lists itself or an ancestor among its children, as apps do while the screen is locked, is
   // shown once.
   var visited = Set<AXUIElement>()
+  // The rest is still read, so that one such element does not hide what comes after it.
+  var missesChildren = false
   let connection = currentConnection()
 
   func visit(_ element: AXUIElement, depth: Int) {
@@ -194,12 +196,8 @@ func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElemen
 
     // Containers that say nothing would only add noise.
     let says = attributes.string(kAXTitleAttribute) ?? attributes.string(kAXDescriptionAttribute)
-    let unreadKids = "the app did not give an element's children"
     if silentContainers.contains(role), says == nil, actionNames.isEmpty, describeValue(attributes.value(kAXValueAttribute)) == nil {
-      if attributes.childrenUnreadable {
-        tree.partialReason = unreadKids
-        return
-      }
+      if attributes.childrenUnreadable { missesChildren = true }
       kids.forEach { visit($0, depth: depth) }
       return
     }
@@ -215,7 +213,8 @@ func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElemen
                            opens: attributes.bool(kAXExpandedAttribute) == false && canOpen(element, role: role)))
     tree.nodes.append(node(for: element, attributes: attributes, role: role, depth: depth, actionNames: actionNames, editable: editable))
     if attributes.childrenUnreadable {
-      tree.partialReason = unreadKids
+      // A text is told by its value. Reminders never gives what is below its heading "My Lists" (macOS 27.3.1).
+      if attributes.string(kAXValueAttribute) == nil { missesChildren = true }
       return
     }
     // A list read on its own is read whole.
@@ -230,6 +229,7 @@ func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElemen
   }
 
   roots.forEach { visit($0, depth: 0) }
+  if missesChildren, tree.partialReason == nil { tree.partialReason = "the app did not give an element's children" }
   return tree
 }
 

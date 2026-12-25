@@ -45,11 +45,12 @@ final class RawClickView: NSView {
   }
 }
 
-// Items on the right of the menu bar, one with a menu and one with a popover, only with --menu-bar.
+// Items on the right of the menu bar, one with a menu and one with a popover, only with --menu-bar, which also adds menu buttons to the second window.
 final class MenuBarItems: NSObject {
   private let menuItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   private let popoverItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   private let popover = NSPopover()
+  private let menuInPopover = NSPopUpButton(frame: .zero, pullsDown: true)
 
   override init() {
     super.init()
@@ -59,9 +60,10 @@ final class MenuBarItems: NSObject {
     popoverItem.button?.title = "Fixture Popover"
     popoverItem.button?.target = self
     popoverItem.button?.action = #selector(togglePopover)
+    menuInPopover.addItems(withTitles: ["More In Popover", "More Command"])
     popover.behavior = .transient
     popover.contentViewController = NSViewController()
-    popover.contentViewController?.view = NSStackView(views: [NSButton(title: "In Popover", target: self, action: #selector(pressedInPopover))])
+    popover.contentViewController?.view = NSStackView(views: [NSButton(title: "In Popover", target: self, action: #selector(pressedInPopover)), menuInPopover])
   }
 
   @objc func ranCommand() { log("status_command") }
@@ -140,7 +142,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     second.title = "Fixture Other"
     otherField.placeholderString = "Other"
     otherField.delegate = self
-    let secondStack = NSStackView(views: [otherField])
+    let secondStack = NSStackView(views: [otherField] + (menuBarItems == nil ? [] : menuButtons()))
     secondStack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
     second.contentView = secondStack
     // On whatever Space the person switches to meanwhile; macOS gives out no elements of windows on another one.
@@ -170,6 +172,26 @@ final class Controller: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
       for window in [main, second] { window.alphaValue = 1 }
       log("ready", "\(Int(center.x)),\(Int(main.frame.height - center.y))")
     }
+  }
+
+  // Two menu buttons: one has a menu, and one opens a sheet and only from the key window, like the one that adds an alarm in
+  // Clock.
+  private func menuButtons() -> [NSView] {
+    let menu = NSPopUpButton(frame: .zero, pullsDown: true)
+    menu.addItems(withTitles: ["Fixture Actions", "Fixture Action"])
+    menu.item(at: 1)?.target = self
+    menu.item(at: 1)?.action = #selector(ranAction)
+    let sheet = NSButton(title: "Add Fixture", target: self, action: #selector(addFixture))
+    sheet.setAccessibilityRole(.menuButton)
+    return [menu, sheet]
+  }
+  @objc func ranAction() { log("button_command") }
+  @objc func addFixture() {
+    log("add_fixture", windows[1].isKeyWindow ? "key" : "not key")
+    guard windows[1].isKeyWindow else { return }
+    let alert = NSAlert()
+    alert.messageText = "Fixture Addition"
+    alert.beginSheetModal(for: windows[1])
   }
 
   @objc func pressed() {
