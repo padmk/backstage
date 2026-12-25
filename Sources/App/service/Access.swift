@@ -61,12 +61,24 @@ enum AppAccess: String {
 }
 
 enum AccessGate {
-  static func access(_ app: AppIdentity) -> AppAccess {
-    if app.bundleId.isEmpty || isNeverAvailable(app.bundleId) || app.pid == getpid() { return .neverAvailable }
-    guard let excluded = Preferences.exclusions else { return .unknown }
-    if excluded.contains(where: { $0.caseInsensitiveCompare(app.bundleId) == .orderedSame }) { return .excluded }
+  static func access(_ app: AppIdentity, settings: Preferences.AccessSettings? = nil) -> AppAccess {
+    access(bundleId: app.bundleId, pid: app.pid, settings: settings)
+  }
+
+  static func access(bundleId: String, pid: pid_t, settings: Preferences.AccessSettings? = nil) -> AppAccess {
+    if bundleId.isEmpty || isNeverAvailable(bundleId) || pid == getpid() { return .neverAvailable }
     let directories = Configuration.directories
-    return OpenAccess.isConfirmed(in: directories) || OpenAccess.wasAllowed(app.bundleId, in: directories) ? .allowed : .unconfirmed
+    switch settings ?? Preferences.readAccessSettings() {
+    case .unreadable:
+      return .unknown
+    case .missing:
+      if !FileManager.default.fileExists(atPath: directories.approvalsPath) { return .allowed }
+      return OpenAccess.earlierApps(in: directories).contains(bundleId) ? .allowed : .unconfirmed
+    case .valid(let excluded, let isConfirmed, let allowsEveryApp):
+      if excluded.contains(where: { $0.caseInsensitiveCompare(bundleId) == .orderedSame }) { return .excluded }
+      if isConfirmed || allowsEveryApp { return .allowed }
+      return OpenAccess.earlierApps(in: directories).contains(bundleId) ? .allowed : .unconfirmed
+    }
   }
 
   static func require(_ app: AppIdentity, session: AgentSession) throws {

@@ -190,8 +190,12 @@ private func run(_ all: [Step], session: AgentSession, connection: Connection) t
 // Steps that only look, which can sit between actions without giving up the app.
 private let inAppReads: Set<String> = ["wait_for", "get_window_state", "read_text"]
 
-private func reply(of step: Step, connection: Connection) throws -> JSON {
-  let result = try handle(method: step.tool, params: step.arguments, connection: connection)
+private func reply(of step: Step, pinnedApp: AppIdentity? = nil, connection: Connection) throws -> JSON {
+  let result = if let pinnedApp {
+    try handlePinnedRead(method: step.tool, app: pinnedApp, params: step.arguments, session: connection.session, connection: connection)
+  } else {
+    try handle(method: step.tool, params: step.arguments, connection: connection)
+  }
   var fields = result as? JSON ?? ["result": result]
   if step.tool == "wait_for", fields["timed_out"] != nil {
     throw HelperError(code: "timeout", message: fields["note"] as? String
@@ -250,7 +254,7 @@ private func runGroup(_ group: [Step], query: String, session: AgentSession, con
           try run(step) {
             session.table.beginStep()
             shown.endIfUnlocked()
-            guard step.isAction else { return try reply(of: step, connection: connection) }
+            guard step.isAction else { return try reply(of: step, pinnedApp: app, connection: connection) }
             // Checked before each action: the user may exclude the app or start working in it, the app may quit and the
             // screen may lock while the plan runs.
             try AccessGate.require(app, session: session)

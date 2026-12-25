@@ -58,10 +58,11 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
       reply["app"] = ["name": app.name, "bundle_id": app.bundleId, "running": app.pid != 0, "access": AccessGate.access(app).rawValue]
       return reply
     }
+    let accessSettings = Preferences.readAccessSettings()
     reply["apps"] = visibleApps().map { running in
       var entry = describe(running)
       // Most apps are allowed, so only the others say so.
-      let access = AccessGate.access(identity(of: running))
+      let access = AccessGate.access(bundleId: running.bundleIdentifier ?? "", pid: running.processIdentifier, settings: accessSettings)
       if access != .allowed { entry["access"] = access.rawValue }
       return entry
     }
@@ -118,6 +119,22 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
     return isStarted ? (reply as? JSON).map { notingStart(of: app, in: $0) } ?? reply : reply
   }
   return try handleAppRequest(appMethod, app: resolve(string(params, "app")), params: params, session: session, connection: connection)
+}
+
+// Runs a read step inside a same-app plan group against the group's already-resolved process, keeping every gate and
+// process-identity check without re-resolving or silently retargeting another copy.
+func handlePinnedRead(method: String, app: AppIdentity, params: JSON, session: AgentSession, connection: Connection) throws -> Any {
+  if method == "wait_for" {
+    try AccessGate.require(app, session: session)
+    try requireSameProcess(app)
+    try connection.throwIfStopped()
+    try requireAccessibility(for: app)
+    return try PeekingWindow.waiting(for: app, connection: connection) { try waitFor(app: app, params: params, connection: connection) }
+  }
+  guard let appMethod = AppMethod(rawValue: method) else {
+    throw HelperError(code: "unknown_method", message: "Unknown method \(method).")
+  }
+  return try handleAppRequest(appMethod, app: app, params: params, session: session, connection: connection)
 }
 
 private func handleAppRequest(_ appMethod: AppMethod, app: AppIdentity, params: JSON, session: AgentSession, connection: Connection) throws -> Any {

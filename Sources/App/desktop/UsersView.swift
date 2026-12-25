@@ -477,9 +477,7 @@ final class UsersView: Sendable {
     }
     // An app may tell the new place before its window has it.
     let moved = Date().addingTimeInterval(raiseShowSeconds * 5)
-    while !moves.isEmpty, Date() < moved, !serverWindows().allSatisfy({ window in
-      moves.allSatisfy { $0.number != window.id || $0.behind == window.frame.origin }
-    }) { sleep(seconds: raisePollSeconds) }
+    while !moves.isEmpty, Date() < moved, !movedOriginsMatch(moves) { sleep(seconds: raisePollSeconds) }
     _ = onMain { app.unhide() }
     // What it covers comes up again here also when no action follows that would see to it.
     guard !isScreenLocked() else { return }
@@ -493,6 +491,18 @@ final class UsersView: Sendable {
     guard !hopping.isEmpty else { return }
     for move in hopping { if let corner = move.corner { place(move, at: corner) } }
     raiseAll(of: before, over: pid, with: moves, front: front, until: Date().addingTimeInterval(showSeconds))
+  }
+
+  private static func movedOriginsMatch(_ moves: [Move]) -> Bool {
+    guard moves.count <= 4 else {
+      return serverWindows().allSatisfy { window in
+        moves.allSatisfy { $0.number != window.id || $0.behind == window.frame.origin }
+      }
+    }
+    return moves.allSatisfy { move in
+      guard let origin = windowOrigin(move.number) else { return true }
+      return origin == move.behind
+    }
   }
 
   // Puts each window a starting app shows where the front window covers it, once, so it does not come up beside it.

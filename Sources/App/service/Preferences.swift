@@ -59,16 +59,51 @@ enum Preferences {
     set { set(menuBarKey, newValue) }
   }
 
+  // One coherent read of settings.json for authorization decisions, so exclusions and confirmation always come
+  // from the same file version and an unreadable or malformed file fails closed.
+  enum AccessSettings: Sendable {
+    case missing
+    case unreadable
+    case valid(excluded: Set<String>, isConfirmed: Bool, allowsEveryApp: Bool)
+  }
+
+  static func readAccessSettings() -> AccessSettings {
+    lock.withLock {
+      let url = URL(fileURLWithPath: path)
+      let data: Data
+      do {
+        data = try Data(contentsOf: url)
+      } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+        return .missing
+      } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+        return .missing
+      } catch {
+        return .unreadable
+      }
+      // try?: whether the settings file parses as a JSON object is what determines readability.
+      guard let settings = (try? JSONSerialization.jsonObject(with: data)) as? JSON else { return .unreadable }
+      let excluded: Set<String>
+      if let raw = settings[excludedKey] {
+        guard let list = raw as? [String] else { return .unreadable }
+        excluded = Set(list)
+      } else {
+        excluded = []
+      }
+      return .valid(
+        excluded: excluded,
+        isConfirmed: settings[OpenAccess.confirmedKey] as? Bool == true,
+        allowsEveryApp: settings[OpenAccess.earlierSwitchKey] as? Bool == true)
+    }
+  }
+
   // The apps the user keeps agents out of, by bundle id, or nil when the file or its list cannot be read, so it is not
   // known which. Told from one read: with two, a file that fails only the second time would exclude none. A missing
   // file excludes none.
   static var exclusions: Set<String>? {
-    lock.withLock {
-      guard FileManager.default.fileExists(atPath: path) else { return [] }
-      // try?: whether it can be read is the question.
-      guard let data = FileManager.default.contents(atPath: path), let settings = (try? JSONSerialization.jsonObject(with: data)) as? JSON else { return nil }
-      guard let excluded = settings[excludedKey] else { return [] }
-      return (excluded as? [String]).map { Set($0) }
+    switch readAccessSettings() {
+    case .missing: []
+    case .unreadable: nil
+    case .valid(let excluded, _, _): excluded
     }
   }
 

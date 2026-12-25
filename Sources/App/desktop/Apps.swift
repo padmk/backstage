@@ -34,7 +34,12 @@ func visibleApps() -> [NSRunningApplication] {
 
 // Those agents may use.
 func openAppNames() -> [String] {
-  visibleApps().map { identity(of: $0) }.filter { AccessGate.access($0) == .allowed }.map(\.name)
+  let settings = Preferences.readAccessSettings()
+  return visibleApps().compactMap { app in
+    let bundleId = app.bundleIdentifier ?? ""
+    guard AccessGate.access(bundleId: bundleId, pid: app.processIdentifier, settings: settings) == .allowed else { return nil }
+    return app.localizedName ?? (bundleId.isEmpty ? "app" : bundleId)
+  }
 }
 
 func identity(of app: NSRunningApplication, name fallback: String? = nil) -> AppIdentity {
@@ -73,21 +78,65 @@ func copies(of query: String, among apps: [RunningCopy]) -> [RunningCopy] {
   return ways.lazy.map { apps.filter($0) }.first { !$0.isEmpty } ?? []
 }
 
+// Lazy tier matcher over live NSRunningApplication objects: identical precedence to `copies(of:among:)`,
+// without reading bundleURL or properties of irrelevant processes.
+@MainActor private func matchingRunningApps(of query: String, among apps: [NSRunningApplication]) -> [NSRunningApplication] {
+  guard !apps.isEmpty else { return [] }
+  let lowered = query.lowercased()
+  let byBundle = apps.filter { $0.bundleIdentifier?.lowercased() == lowered }
+  if !byBundle.isEmpty { return byBundle }
+  let byName = apps.filter { $0.localizedName?.lowercased() == lowered }
+  if !byName.isEmpty { return byName }
+  let byFile = apps.filter { $0.bundleURL?.deletingPathExtension().lastPathComponent.lowercased() == lowered }
+  if !byFile.isEmpty { return byFile }
+  guard let pid = pid_t(query), String(pid) == query else { return [] }
+  return apps.filter { $0.processIdentifier == pid }
+}
+
 // Apps with a Dock icon first. An app without one, such as Control Center, is reachable only when it has items
 // in the menu bar, which are often its only interface; system processes such as the Dock stay out of reach.
 func resolve(_ query: String) throws -> AppIdentity {
-  let all = onMain { NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }.map { (app: RunningCopy($0), policy: $0.activationPolicy) } }
-  var matches = copies(of: query, among: all.filter { $0.policy == .regular }.map(\.app))
-  if matches.isEmpty { matches = copies(of: query, among: all.filter { $0.policy == .accessory }.map(\.app)).filter { hasMenuExtras(pid: $0.pid) } }
-  let isInBackground = matches.isEmpty && !copies(of: query, among: all.map(\.app)).isEmpty
-  // An app also goes by the other names it has in Finder. One that fits none is refused with those it may stand for.
-  if matches.isEmpty, !isInBackground, Int(query) == nil, let id = Bundle(url: try installedApp(query))?.bundleIdentifier {
-    matches = copies(of: id, among: all.filter { $0.policy == .regular }.map(\.app))
+  enum InitialResolution: Sendable {
+    case regularMatches([NSRunningApplication])
+    case fallback(regular: [NSRunningApplication], accessoryMatches: [NSRunningApplication], other: [NSRunningApplication])
   }
+  let initial: InitialResolution = onMain {
+    var regular: [NSRunningApplication] = []
+    var accessory: [NSRunningApplication] = []
+    var other: [NSRunningApplication] = []
+    for app in NSWorkspace.shared.runningApplications where !app.isTerminated {
+      switch app.activationPolicy {
+      case .regular: regular.append(app)
+      case .accessory: accessory.append(app)
+      default: other.append(app)
+      }
+    }
+    let found = matchingRunningApps(of: query, among: regular)
+    if !found.isEmpty { return .regularMatches(found) }
+    return .fallback(regular: regular, accessoryMatches: matchingRunningApps(of: query, among: accessory), other: other)
+  }
+
+  var matches: [NSRunningApplication] = []
+  var isInBackground = false
+  switch initial {
+  case .regularMatches(let found):
+    matches = found
+  case .fallback(let regular, let accessoryMatches, let other):
+    matches = accessoryMatches.filter { hasMenuExtras(pid: $0.processIdentifier) }
+    if matches.isEmpty {
+      isInBackground = !accessoryMatches.isEmpty || onMain { !matchingRunningApps(of: query, among: other).isEmpty }
+    }
+    // An app also goes by the other names it has in Finder. One that fits none is refused with those it may stand for.
+    if matches.isEmpty, !isInBackground, Int(query) == nil, let id = Bundle(url: try installedApp(query))?.bundleIdentifier {
+      matches = onMain { matchingRunningApps(of: id, among: regular) }
+    }
+  }
+
   guard matches.count < 2 else {
-    throw HelperError(code: "ambiguous", message: "\(matches.count) running apps are called \(query): \(matches.map { "pid \($0.pid) (\($0.path ?? $0.bundleId ?? "unknown"))" }.joined(separator: ", ")). Give the pid as app.")
+    let copies = onMain { matches.map(RunningCopy.init) }
+    throw HelperError(code: "ambiguous", message: "\(copies.count) running apps are called \(query): \(copies.map { "pid \($0.pid) (\($0.path ?? $0.bundleId ?? "unknown"))" }.joined(separator: ", ")). Give the pid as app.")
   }
-  guard let match = matches.first?.app else {
+  guard let match = matches.first else {
     throw HelperError(code: "app_not_found", message: isInBackground ? "\(query) runs, but in the background only: it has no window and nothing in the menu bar. launch_app may have it open one."
       : "\(query) is not running. Use launch_app first.")
   }
@@ -217,8 +266,9 @@ private func openInApp(_ url: URL, files: [URL], bundleId: String, name: String)
 }
 
 private func openInApp(_ url: URL, files: [URL], bundleId: String, name: String, view: UsersView) throws -> JSON {
-  let isNew = runningApp(bundleId) == nil
-  let staysHidden = runningApp(bundleId).map { running in onMain { running.isHidden } } ?? startsHidden(path: url.path)
+  let existing = runningApp(bundleId)
+  let isNew = existing == nil
+  let staysHidden = existing.map { running in onMain { running.isHidden } } ?? startsHidden(path: url.path)
   let configuration = NSWorkspace.OpenConfiguration()
   configuration.activates = false
   configuration.hides = staysHidden

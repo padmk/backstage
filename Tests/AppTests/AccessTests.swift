@@ -194,6 +194,36 @@ private let neverAvailable = [
     }
   }
 
+  // Alternating between two valid files that each refuse the app (unconfirmed without exclusions vs confirmed with
+  // exclusion) must never combine exclusions from one with confirmation from the other to allow the app.
+  @Test func alternatingValidRefusingSettingsNeverAllowAnApp() throws {
+    try withTemporaryHome {
+      let path = Configuration.directories.settingsPath
+      let (unconfirmed, excluded) = (path + ".unconfirmed", path + ".excluded")
+      try write(#"{"everyAppConfirmed":false,"excludedApps":[]}"#, to: unconfirmed)
+      try write(#"{"everyAppConfirmed":true,"excludedApps":["com.example.private"]}"#, to: excluded)
+      try write(#"{"everyAppConfirmed":true,"excludedApps":["com.example.private"]}"#, to: path)
+      let isOver = Mutex(false), ended = DispatchSemaphore(value: 0)
+      Thread.detachNewThread {
+        while !isOver.withLock({ $0 }) {
+          for file in [unconfirmed, excluded] {
+            unlink(path + ".next")
+            link(file, path + ".next")
+            rename(path + ".next", path)
+          }
+        }
+        ended.signal()
+      }
+      defer {
+        isOver.withLock { $0 = true }
+        ended.wait()
+      }
+      let answers = Set((0..<3000).map { _ in AccessGate.access(app("com.example.private")) })
+      #expect(answers.isSubset(of: [.excluded, .unconfirmed, .unknown]), "\(answers)")
+      #expect(!answers.contains(.allowed), "Combined two refusing settings files into .allowed: \(answers)")
+    }
+  }
+
   @Test func anAppExcludedDuringTheWaitForTheUserStaysOut() throws {
     try withTemporaryHome {
       let target = app("com.example.other")

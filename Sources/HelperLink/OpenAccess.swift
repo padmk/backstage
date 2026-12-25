@@ -8,7 +8,7 @@ public enum OpenAccess {
   public static let confirmedKey = "everyAppConfirmed"
   // The switch in 0.6 that allowed every app. Whoever had it on goes on with every app, and is still asked, since the
   // other Macs and windows on a locked screen are new to them.
-  private static let earlierSwitch = "allowsEveryApp"
+  public static let earlierSwitchKey = "allowsEveryApp"
 
   private static func object(at path: String) -> [String: Any]? {
     // A file that is missing or cannot be read holds no confirmation and no list.
@@ -23,16 +23,18 @@ public enum OpenAccess {
 
   // Whether an app may be used before the answer: it was allowed before.
   public static func wasAllowed(_ bundleId: String, in directories: Directories) -> Bool {
-    object(at: directories.settingsPath)?[earlierSwitch] as? Bool == true || earlierApps(in: directories).contains(bundleId)
+    object(at: directories.settingsPath)?[earlierSwitchKey] as? Bool == true || earlierApps(in: directories).contains(bundleId)
   }
 
   // The bundle ids on the list from before. One allowed for a while is on it only until then, and each entry is read on
   // its own, so a broken one hides no other.
   public static func earlierApps(in directories: Directories) -> Set<String> {
     let entries = (object(at: directories.approvalsPath)?["approvals"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+    let iso = Date.ISO8601FormatStyle()
     return Set(entries.filter { entry in
       guard let expiry = entry["expires_at"] else { return true }
-      return (expiry as? String).flatMap { ISO8601DateFormatter().date(from: $0) }.map { $0 > Date() } ?? false
+      // An unparseable expiry date fails closed so the entry is treated as expired.
+      return (expiry as? String).flatMap { try? iso.parse($0) }.map { $0 > Date() } ?? false
     }.compactMap { $0["bundle_id"] as? String })
   }
 
