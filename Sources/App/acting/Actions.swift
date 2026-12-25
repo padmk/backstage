@@ -23,9 +23,17 @@ func selectWindow(_ application: AXUIElement, params: JSON) throws -> AXUIElemen
     try requireNotTurnedAway(readAttribute(application, kAXWindowsAttribute), isTrusted: AXIsProcessTrusted())
     throw HelperError(code: "window_not_found", message: "The app has no window on this Space. It may be on another Space or in full screen (list_windows shows it), or closed: press with menu \"File > New…\" or launch_app with files opens one.")
   }
+  let wanted = params["window"]
+  if !(wanted is String) {
+    let index = wanted == nil ? 0 : wanted as? Int ?? -1
+    guard all.indices.contains(index) else {
+      throw HelperError(code: "window_not_found", message: "There is no window \(wanted ?? ""). The app's windows: \(titleList(all, selected: nil)).")
+    }
+    return all[index]
+  }
   let titles = all.map { stringAttribute($0, kAXTitleAttribute) ?? "" }
-  guard let index = try windowIndex(params["window"], titles: titles) else {
-    throw HelperError(code: "window_not_found", message: "There is no window \(params["window"] ?? ""). The app's windows: \(windowTitles(of: application, selected: nil)).")
+  guard let index = try windowIndex(wanted, titles: titles) else {
+    throw HelperError(code: "window_not_found", message: "There is no window \(wanted ?? ""). The app's windows: \(titleList(all, titles: titles, selected: nil)).")
   }
   return all[index]
 }
@@ -55,20 +63,27 @@ func windowTitles(of application: AXUIElement, selected: AXUIElement?) -> String
 // The same, or nil when the app did not say which windows it has.
 func shownWindows(of application: AXUIElement) -> String? {
   guard !isScreenLocked(), let list = windowList(of: application) else { return nil }
+  var titles: [String] = []
+  titles.reserveCapacity(list.count)
   for window in list {
     // A title the app fails to give would read as a window that lost it.
-    if case .unreadable = readAttribute(window, kAXTitleAttribute) { return nil }
+    switch readAttribute(window, kAXTitleAttribute) {
+    case .value(let value): titles.append((value as? String) ?? "")
+    case .absent: titles.append("")
+    case .unreadable: return nil
+    }
   }
-  return titleList(list, selected: nil)
+  return titleList(list, titles: titles, selected: nil)
 }
 
-private func titleList(_ windows: [AXUIElement], selected: AXUIElement?) -> String {
-  let titles = windows.enumerated().map { index, window -> String in
+private func titleList(_ windows: [AXUIElement], titles: [String]? = nil, selected: AXUIElement?) -> String {
+  let formatted = windows.enumerated().map { index, window -> String in
     let isSelected = selected.map { CFEqual($0, window) } ?? false
     let sheet = hasModal(window) ? "+sheet" : ""
-    return "\(index)\(isSelected ? "*" : ""):\"\(clamped(stringAttribute(window, kAXTitleAttribute) ?? ""))\"\(sheet)"
+    let title = titles?[index] ?? (stringAttribute(window, kAXTitleAttribute) ?? "")
+    return "\(index)\(isSelected ? "*" : ""):\"\(clamped(title))\"\(sheet)"
   }
-  return "[\(titles.joined(separator: " "))]"
+  return "[\(formatted.joined(separator: " "))]"
 }
 
 private func header(app: AppIdentity, application: AXUIElement, selected: AXUIElement?) -> String {

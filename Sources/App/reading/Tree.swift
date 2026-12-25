@@ -264,7 +264,7 @@ func parentIndices(depths: [Int]) -> [Int?] {
 // same as in the last complete read of the same place, no other line there or among its new siblings says the
 // same, and the old element no longer answers. Anything less certain keeps its new number.
 func carryNumbers(_ tree: inout RenderedTree, previous: [String], mintedFrom: Int, table: ElementTable, pid: pid_t) {
-  guard tree.partialReason == nil else { return }
+  guard tree.partialReason == nil, table.nextFreeNumber > mintedFrom else { return }
   let before = previous.compactMap(parse)
   let beforeParents = parentIndices(depths: before.map(\.depth))
   var earlier: [String: [Int]] = [:]

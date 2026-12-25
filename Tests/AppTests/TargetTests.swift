@@ -363,4 +363,26 @@ private func finder(_ items: [Item]) -> TargetFinder {
     #expect(found.rowIfDetached(5) { _ in true } == 5)
     #expect(found.rowIfDetached(6) { _ in true } == 6)
   }
+
+  // Repeated label/field and near lookups memoize each node's frame (including nil misses) within one finder.
+  @Test func frameLookupIsMemoizedPerFinder() {
+    let element = AXUIElementCreateSystemWide()
+    var nodes: [TreeNode] = [TreeNode(element: element, depth: 0, role: "AXWindow", subrole: nil, names: ["Form"], value: nil, enabled: true, editable: false, actions: [])]
+    var boxes: [CGRect?] = [CGRect(x: 0, y: 0, width: 600, height: 1000)]
+    for row in 0..<20 {
+      let y = CGFloat(row * 30)
+      nodes.append(TreeNode(element: element, depth: 1, role: "AXStaticText", subrole: nil, names: ["Amount"], value: nil, enabled: true, editable: false, actions: []))
+      boxes.append(row == 0 ? nil : CGRect(x: 0, y: y, width: 60, height: 20))
+      nodes.append(TreeNode(element: element, depth: 1, role: "AXTextField", subrole: nil, names: [], value: nil, enabled: true, editable: true, actions: []))
+      boxes.append(CGRect(x: 70, y: y, width: 200, height: 20))
+    }
+    var calls: [Int: Int] = [:]
+    let search = TargetFinder(nodes: nodes) { index in
+      calls[index, default: 0] += 1
+      return boxes[index]
+    }
+    _ = search.find(TargetQuery(name: "Amount"), for: .edit)
+    #expect(!calls.isEmpty)
+    #expect(calls.values.allSatisfy { $0 == 1 }, "Expected at most one frame lookup per node, got \(calls)")
+  }
 }

@@ -106,8 +106,9 @@ private struct TextWait {
   private let end: Date
   private var session: AgentSession { connection.session }
   private let started = Date()
-  // Numbers from here on were given out by this wait's looks.
-  private let mintedFrom: Int
+  // Numbers newly minted by this wait's own looks across front and secondary windows, so retiring disappeared
+  // elements neither churns across phases nor discards numbers shown to another connection sharing this session.
+  private var numbers = WaitNumberTracker()
 
   private var picture = PictureLook.unknown
   private var pictureAt = Date.distantPast
@@ -130,7 +131,6 @@ private struct TextWait {
     scope = params.filter { !["text", "role", "gone", "timeout"].contains($0.key) }
     self.connection = connection
     self.end = end
-    mintedFrom = connection.session.table.nextFreeNumber
     others = OlderWindows(app: app, actedIn: connection.session.lock.withLock { connection.session.actedWindows[app.pid] })
   }
 
@@ -191,6 +191,7 @@ private struct TextWait {
   private mutating func readElements(isLast: Bool) throws -> (line: String?, tree: RenderedTree, isComplete: Bool, isOld: Bool) {
     serve(app, in: session)
     try requireScreenUnlocked("get_window_state", params: scope, app: app, session: session, byPicture: false)
+    let beforeRead = session.table.nextFreeNumber
     let look = try readTree(app: app, params: scope, session: session, shownToAgent: false, includeHeader: false)
     var tree = look.tree
     var line = lineSaying(text, role: role, in: tree)
@@ -206,13 +207,14 @@ private struct TextWait {
       hasReadAllRowsLast = Date() >= end
       allRowsAt = Date().addingTimeInterval(max(allRowsGapSeconds, 5 * Date().timeIntervalSince(began)))
     }
-    settleLook(tree, shownLine: gone || look.mayBeOld ? nil : line, mintedFrom: mintedFrom, pid: app.pid, table: session.table)
+    numbers.settle(tree, phase: .front, shownLine: gone || look.mayBeOld ? nil : line, mintedFrom: beforeRead, pid: app.pid, table: session.table)
     return (line, tree, tree.partialReason == nil && !rowsWereCut, look.mayBeOld)
   }
 
   // The first window behind the front one that says it and is new or did not say it before. Once the time is up, any that
   // says it when there is none.
   private mutating func lineInOtherWindow(isLast: Bool) throws -> (line: String, title: String, isNews: Bool)? {
+    let beforeRead = session.table.nextFreeNumber
     let end = Date().addingTimeInterval(otherWindowsSeconds)
     let windows = windows(of: AXUIElementCreateApplication(app.pid))
     var seen = RenderedTree(lines: [])
@@ -247,7 +249,7 @@ private struct TextWait {
     // Reading all rows takes long, so it is left for the end.
     if isLast { for index in withMoreRows where found?.isNews != true { try look(at: index, allRows: true) } }
     // Once for all of them, so the number of the line that is told stays.
-    settleLook(seen, shownLine: found?.line, mintedFrom: mintedFrom, pid: app.pid, table: session.table)
+    numbers.settle(seen, phase: .otherWindows, shownLine: found?.line, mintedFrom: beforeRead, pid: app.pid, table: session.table)
     return found.map { ($0.line.trimmingCharacters(in: .whitespaces), $0.title, $0.isNews) }
   }
 }
@@ -325,16 +327,38 @@ func isInShortList(_ line: String, of tree: RenderedTree) -> Bool {
   return TargetFinder(nodes: tree.nodes).mayBeInUnreadRow(.one(index), lists: tree.shortLists)
 }
 
-// Each look numbers the elements it meets, and apps such as System Settings hand out new ones on every read. A look
-// keeps the numbers of what it saw, so the next look of an unchanged window gives out none, and gives up those that
-// earlier looks of the same wait (from `mintedFrom` on) gave to elements no longer there, so looks neither push out
-// the numbers the agent holds nor use up the session's range. The line the reply shows counts as read as the look saw
-// it, so acting on its element right after is not refused as stale.
-func settleLook(_ tree: RenderedTree, shownLine: String?, mintedFrom: Int, pid: pid_t, table: ElementTable) {
-  if let shown = shownLine.flatMap(number(ofLine:)), let fingerprint = tree.fingerprints[shown] {
-    table.acknowledge([shown: fingerprint])
+// Tracks element numbers newly minted by one wait across its front-window and other-window looks.
+// Only numbers minted by this wait and never shown to any agent are retired when they disappear from both phases,
+// so concurrent connections sharing one session keep their numbers and alternating phases do not churn.
+struct WaitNumberTracker {
+  enum Phase { case front, otherWindows }
+
+  private var owned = Set<Int>()
+  private var front = Set<Int>()
+  private var otherWindows = Set<Int>()
+
+  mutating func settle(_ tree: RenderedTree, phase: Phase, shownLine: String?, mintedFrom: Int, pid: pid_t, table: ElementTable) {
+    let newlyMinted = table.unshownNumbers(from: mintedFrom, to: table.nextFreeNumber, pid: pid)
+    owned.formUnion(newlyMinted)
+    if let shown = shownLine.flatMap(number(ofLine:)), let fingerprint = tree.fingerprints[shown] {
+      table.acknowledge([shown: fingerprint])
+      owned.remove(shown)
+    }
+    let current = Set(tree.lines.compactMap(number(ofLine:)))
+    switch phase {
+    case .front: front = current
+    case .otherWindows: otherWindows = current
+    }
+    let keeping = front.union(otherWindows)
+    table.forgetUnshown(owned, pid: pid, keeping: keeping)
+    owned.formIntersection(keeping)
   }
-  table.forget(numbersFrom: mintedFrom, pid: pid, keeping: Set(tree.lines.compactMap(number(ofLine:))))
+}
+
+// Convenience wrapper kept for single-phase callers and tests.
+func settleLook(_ tree: RenderedTree, shownLine: String?, mintedFrom: Int, pid: pid_t, table: ElementTable) {
+  var tracker = WaitNumberTracker()
+  tracker.settle(tree, phase: .front, shownLine: shownLine, mintedFrom: mintedFrom, pid: pid, table: table)
 }
 
 enum PictureLook {

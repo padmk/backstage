@@ -86,6 +86,7 @@ final class ChangeWatch {
   let bundleId: String
   private let observer: AXObserver
   private let application: AXUIElement
+  private var registered: [String] = []
   private let runLoop = CFRunLoopGetCurrent()!
   private let mode = CFRunLoopMode("backstage.change-watch" as CFString)
   private(set) var count = 0
@@ -104,11 +105,12 @@ final class ChangeWatch {
     let context = Unmanaged.passUnretained(self).toOpaque()
     let added = watchedNotifications.filter { AXObserverAddNotification(observer, application, $0 as CFString, context) == .success }
     guard !added.isEmpty else { return nil }
+    registered = added
     CFRunLoopAddSource(runLoop, AXObserverGetRunLoopSource(observer), mode)
   }
 
   deinit {
-    for name in watchedNotifications { AXObserverRemoveNotification(observer, application, name as CFString) }
+    for name in registered { AXObserverRemoveNotification(observer, application, name as CFString) }
     CFRunLoopRemoveSource(runLoop, AXObserverGetRunLoopSource(observer), mode)
   }
 
@@ -364,10 +366,15 @@ struct PressEvidence {
     return list.map { ($0, hasModal($0)) }.sorted { CFHash($0.0) < CFHash($1.0) }
   }
 
+  private static let evidenceAttributes = [kAXRoleAttribute, kAXTitleAttribute, kAXValueAttribute, kAXSelectedAttribute]
+
   private static func look(at element: AXUIElement) -> Look {
+    let attrs = ElementAttributes(of: element, names: evidenceAttributes)
+    guard !attrs.appStoppedAnswering else { return .unknown }
     var says: [String?] = []
-    for name in [kAXRoleAttribute, kAXTitleAttribute, kAXValueAttribute, kAXSelectedAttribute] {
-      switch readAttribute(element, name) {
+    says.reserveCapacity(evidenceAttributes.count)
+    for name in evidenceAttributes {
+      switch attrs.read(name) ?? .absent {
       case .value(let value): says.append(describeValue(value))
       case .absent: says.append(nil)
       case .unreadable(.invalidUIElement): return .gone

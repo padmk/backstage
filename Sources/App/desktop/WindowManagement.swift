@@ -100,16 +100,18 @@ private func axWindowsById(_ pid: pid_t) -> [CGWindowID: AXUIElement] {
 
 // The app's windows as Accessibility lists them, by window id, each with its place in that list, which is the
 // window number get_window_state and screenshot take.
-private func axWindowsWithIndex(_ pid: pid_t) -> [CGWindowID: (element: AXUIElement, index: Int)] {
+private func axWindowsWithIndex(_ pid: pid_t, otherSpaces: OtherSpaces.Snapshot? = nil) -> [CGWindowID: (element: AXUIElement, index: Int)] {
   var found: [CGWindowID: (element: AXUIElement, index: Int)] = [:]
-  for (index, window) in windows(of: AXUIElementCreateApplication(pid)).enumerated() {
+  for (index, window) in windows(of: AXUIElementCreateApplication(pid), otherSpaces: otherSpaces).enumerated() {
     if let number = windowNumber(of: window) { found[number] = (window, index) }
   }
   return found
 }
 
-private func isModal(_ window: AXUIElement) -> Bool {
-  boolAttribute(window, "AXModal") || ((attribute(window, kAXChildrenAttribute) as? [AXUIElement]) ?? []).contains {
+private let windowListAttributeNames = [kAXTitleAttribute, kAXMinimizedAttribute, "AXFullScreen", "AXModal"]
+
+private func hasSheetChild(_ window: AXUIElement) -> Bool {
+  ((attribute(window, kAXChildrenAttribute) as? [AXUIElement]) ?? []).contains {
     stringAttribute($0, kAXRoleAttribute) == "AXSheet"
   }
 }
@@ -123,20 +125,33 @@ func listWindows(params: JSON, session: AgentSession? = nil) throws -> JSON {
   let allDisplays = displays()
   let trusted = AXIsProcessTrusted()
   let namesKnown = CGPreflightScreenCaptureAccess()
-  // Accessibility's windows, asked for once per process.
+  let accessSettings = Preferences.readAccessSettings()
+  // Capture the server-window inventory once in its original order for OtherSpaces before sorting front-to-back.
+  let rawServerWindows = serverWindows()
+  let otherSpaces = OtherSpaces.Snapshot(windows: rawServerWindows)
+  // Per-PID identity, authorization, and Accessibility windows asked for once per process.
+  var perPid: [pid_t: (app: AppIdentity, access: AppAccess, readable: Bool)] = [:]
   var enriched: [pid_t: [CGWindowID: (element: AXUIElement, index: Int)]] = [:]
   var entries: [JSON] = []
   // Front to back, and then those that do not show.
   let places = placesOnScreen()
-  for window in serverWindows().sorted(by: { places[$0.id, default: .max] < places[$1.id, default: .max] }) {
+  for window in rawServerWindows.sorted(by: { places[$0.id, default: .max] < places[$1.id, default: .max] }) {
     guard let running = apps[window.pid], running.activationPolicy != .prohibited else { continue }
     if let only, window.pid != only.pid { continue }
-    let app = identity(of: running)
-    let access = AccessGate.access(app)
-    // Accessibility is asked only about apps agents may use, and only for a process the kernel identifies, so an app
-    // that is not allowed is never sent a request, nor holds up the list by not answering one.
-    let readable = access == .allowed && app.processStart != nil && trusted && !locked && accessibilityCovers(app.bundleId)
-    if readable, enriched[window.pid] == nil { enriched[window.pid] = axWindowsWithIndex(window.pid) }
+    let info: (app: AppIdentity, access: AppAccess, readable: Bool)
+    if let cached = perPid[window.pid] {
+      info = cached
+    } else {
+      let app = identity(of: running)
+      let access = AccessGate.access(app, settings: accessSettings)
+      // Accessibility is asked only about apps agents may use, and only for a process the kernel identifies, so an app
+      // that is not allowed is never sent a request, nor holds up the list by not answering one.
+      let readable = access == .allowed && app.processStart != nil && trusted && !locked && accessibilityCovers(app.bundleId)
+      info = (app, access, readable)
+      perPid[window.pid] = info
+    }
+    let (app, access, readable) = info
+    if readable, enriched[window.pid] == nil { enriched[window.pid] = axWindowsWithIndex(window.pid, otherSpaces: otherSpaces) }
     let known = readable ? enriched[window.pid]?[window.id] : nil
     // Apps keep windows that are no documents (toolbars, tab bars, offscreen buffers). One that is not drawn now
     // counts only when it has a name (a window on another Space has one), when Accessibility lists it, or, without
@@ -153,16 +168,18 @@ func listWindows(params: JSON, session: AgentSession? = nil) throws -> JSON {
     // Window details only for the process the access was decided for.
     if readable {
       if let (element, index) = known {
-        entry["title"] = clamped(stringAttribute(element, kAXTitleAttribute) ?? "")
-        entry["minimized"] = boolAttribute(element, kAXMinimizedAttribute)
-        entry["fullscreen"] = boolAttribute(element, "AXFullScreen")
-        entry["modal"] = isModal(element)
+        let attrs = ElementAttributes(of: element, names: windowListAttributeNames)
+        let minimized = attrs.bool(kAXMinimizedAttribute) ?? false
+        entry["title"] = clamped(attrs.string(kAXTitleAttribute) ?? "")
+        entry["minimized"] = minimized
+        entry["fullscreen"] = attrs.bool("AXFullScreen") ?? false
+        entry["modal"] = (attrs.bool("AXModal") ?? false) || hasSheetChild(element)
         entry["movable"] = isSettable(element, kAXPositionAttribute)
         entry["resizable"] = isSettable(element, kAXSizeAttribute)
         // The app's own number for it, as get_window_state and screenshot take it.
         entry["window"] = index
         // Not minimized, not hidden, yet not drawn: most likely on another Space.
-        entry["space"] = window.onScreen ? "current" : (boolAttribute(element, kAXMinimizedAttribute) || running.isHidden ? "unknown" : "other")
+        entry["space"] = window.onScreen ? "current" : (minimized || running.isHidden ? "unknown" : "other")
       } else {
         // Accessibility sees only the current Space's windows, so one it does not list is elsewhere or not a document window.
         entry["space"] = window.onScreen ? "current" : "unknown"
@@ -566,7 +583,7 @@ func closeWindowOrApp(app: AppIdentity, params: JSON) throws -> JSON {
       minimized: boolAttribute(window, kAXMinimizedAttribute), appHidden: running?.isHidden == true))
   }, seconds: closeSeconds)
   if gone { return ["delivery": "accessibility", "closed": reference, "verified": true] }
-  if isModal(window) {
+  if hasModal(window) {
     throw HelperError(code: "outcome_unknown", message: "The window asks about unsaved work instead of closing. Read it with get_window_state and answer, or tell the user.")
   }
   throw HelperError(code: "outcome_unknown", message: "The window has not closed. Read the state before trying again.")

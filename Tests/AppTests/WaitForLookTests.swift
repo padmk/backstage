@@ -96,4 +96,72 @@ import Testing
     #expect(judge(gone: false, .unknown, saysNothing: true) == "absent")
     #expect(judge(gone: false, isOld: true) == "old")
   }
+
+  // Front and secondary-window looks keep each other's stable numbers instead of churning them every poll.
+  @Test func alternatingFrontAndOtherWindowLooksKeepBothSets() throws {
+    let pid = getpid()
+    let table = ElementTable()
+    let read = ElementAttributes(values: [kAXRoleAttribute: "AXButton" as AnyObject])
+    var tracker = WaitNumberTracker()
+
+    let frontEl = AXUIElementCreateApplication(pid)
+    let beforeFront = table.nextFreeNumber
+    let frontNum = try #require(table.number(for: frontEl, pid: pid, shownToAgent: false, attributes: read))
+    tracker.settle(RenderedTree(lines: ["\(frontNum) Button"]), phase: .front, shownLine: nil, mintedFrom: beforeFront, pid: pid, table: table)
+
+    let otherEl = AXUIElementCreateSystemWide()
+    let beforeOther = table.nextFreeNumber
+    let otherNum = try #require(table.number(for: otherEl, pid: pid, shownToAgent: false, attributes: read))
+    tracker.settle(RenderedTree(lines: ["\(otherNum) Button"]), phase: .otherWindows, shownLine: nil, mintedFrom: beforeOther, pid: pid, table: table)
+
+    // Both elements remain known (stale because test elements return no AX attrs, never unknown_element).
+    #expect { try table.element(frontNum, pid: pid) } throws: { ($0 as? HelperError)?.code == "stale_element" }
+    #expect { try table.element(otherNum, pid: pid) } throws: { ($0 as? HelperError)?.code == "stale_element" }
+
+    // Next front look keeps the secondary element too, and only retires an element once gone from both phases.
+    let beforeFront2 = table.nextFreeNumber
+    tracker.settle(RenderedTree(lines: ["\(frontNum) Button"]), phase: .front, shownLine: nil, mintedFrom: beforeFront2, pid: pid, table: table)
+    #expect { try table.element(otherNum, pid: pid) } throws: { ($0 as? HelperError)?.code == "stale_element" }
+
+    let beforeOther2 = table.nextFreeNumber
+    tracker.settle(RenderedTree(lines: []), phase: .otherWindows, shownLine: nil, mintedFrom: beforeOther2, pid: pid, table: table)
+    #expect { try table.element(otherNum, pid: pid) } throws: { ($0 as? HelperError)?.code == "unknown_element" }
+    #expect { try table.element(frontNum, pid: pid) } throws: { ($0 as? HelperError)?.code == "stale_element" }
+  }
+
+  // Concurrent connection B reading another window (or viewing a wait-minted element) in the same session must never
+  // lose its element numbers when connection A's wait_for settles its next look.
+  @Test func concurrentSharedSessionReadsSurviveWaitLooks() throws {
+    let pid = getpid()
+    let table = ElementTable()
+    let read = ElementAttributes(values: [kAXRoleAttribute: "AXButton" as AnyObject])
+    var tracker = WaitNumberTracker()
+
+    let waitEl = AXUIElementCreateApplication(pid)
+    let beforeFirst = table.nextFreeNumber
+    let waitNum = try #require(table.number(for: waitEl, pid: pid, shownToAgent: false, attributes: read))
+    tracker.settle(RenderedTree(lines: ["\(waitNum) Button"]), phase: .front, shownLine: nil, mintedFrom: beforeFirst, pid: pid, table: table)
+
+    // Between connection A's looks, connection B reads a different element AND sees waitEl with shownToAgent: true.
+    let peerEl = AXUIElementCreateSystemWide()
+    let peerNum = try #require(table.number(for: peerEl, pid: pid, shownToAgent: true, attributes: read))
+    _ = table.number(for: waitEl, pid: pid, shownToAgent: true, attributes: read)
+
+    // Connection A's next look sees neither element, yet both stay because B was shown them.
+    let beforeSecond = table.nextFreeNumber
+    tracker.settle(RenderedTree(lines: []), phase: .front, shownLine: nil, mintedFrom: beforeSecond, pid: pid, table: table)
+    #expect { try table.element(peerNum, pid: pid) } throws: { ($0 as? HelperError)?.code == "stale_element" }
+    #expect { try table.element(waitNum, pid: pid) } throws: { ($0 as? HelperError)?.code == "stale_element" }
+
+    // Inside holdingNumbers (as in run_actions), an unshown element stays alive until the group finishes.
+    let groupEl = AXUIElementCreateApplication(pid + 1000)
+    var groupNum = 0
+    table.holdingNumbers(of: pid) {
+      let beforeGroup = table.nextFreeNumber
+      groupNum = table.number(for: groupEl, pid: pid, shownToAgent: false, attributes: read) ?? 0
+      tracker.settle(RenderedTree(lines: []), phase: .front, shownLine: nil, mintedFrom: beforeGroup, pid: pid, table: table)
+      #expect { try table.element(groupNum, pid: pid) } throws: { ($0 as? HelperError)?.code == "stale_element" }
+    }
+    #expect { try table.element(groupNum, pid: pid) } throws: { ($0 as? HelperError)?.code == "unknown_element" }
+  }
 }

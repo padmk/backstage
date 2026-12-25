@@ -94,9 +94,12 @@ func actions(of element: AXUIElement) -> [String]? {
   return list.filter { !unavailableActions.contains($0) }
 }
 
+private let frameAttributeNames = [kAXPositionAttribute, kAXSizeAttribute]
+
 func frame(of element: AXUIElement) -> CGRect? {
-  guard let positionValue = attribute(element, kAXPositionAttribute),
-    let sizeValue = attribute(element, kAXSizeAttribute)
+  let attrs = ElementAttributes(of: element, names: frameAttributeNames)
+  guard let positionValue = attrs.value(kAXPositionAttribute),
+    let sizeValue = attrs.value(kAXSizeAttribute)
   else { return nil }
   var position = CGPoint.zero
   var size = CGSize.zero
@@ -245,7 +248,9 @@ func requireNotTurnedAway(_ read: AttributeRead, isTrusted: Bool) throws {
 }
 
 // While the screen is locked the app answers with itself in place of each window, which is no window.
-func windows(of application: AXUIElement) -> [AXUIElement] { windowList(of: application) ?? [] }
+func windows(of application: AXUIElement, otherSpaces: OtherSpaces.Snapshot? = nil) -> [AXUIElement] {
+  windowList(of: application, otherSpaces: otherSpaces) ?? []
+}
 
 // Without those on other Spaces, which take up to a quarter of a second to find.
 func listedWindows(of application: AXUIElement) -> [AXUIElement] {
@@ -259,14 +264,14 @@ private func isPasswordSuggestions(_ window: AXUIElement) -> Bool {
 }
 
 // Nil when the app did not answer, which is not the same as having no window. Those on other Spaces come last.
-func windowList(of application: AXUIElement) -> [AXUIElement]? {
+func windowList(of application: AXUIElement, otherSpaces: OtherSpaces.Snapshot? = nil) -> [AXUIElement]? {
   let listed: [AXUIElement]
   switch readAttribute(application, kAXWindowsAttribute) {
   case .value(let list): listed = (list as? [AXUIElement] ?? []).filter { !CFEqual($0, application) && !isPasswordSuggestions($0) }
   case .absent: listed = []
   case .unreadable: return nil
   }
-  let all = listed + OtherSpaces.windows(of: application, besides: listed)
+  let all = listed + OtherSpaces.windows(of: application, besides: listed, snapshot: otherSpaces)
   guard all.count > 1, stringAttribute(all[0], kAXTitleAttribute)?.isEmpty != false, let full = all.first(where: { boolAttribute($0, "AXFullScreen") }).flatMap(frame(of:)) else { return all }
   let isStrip = all.map { window in stringAttribute(window, kAXTitleAttribute)?.isEmpty != false && frame(of: window).map { isFullScreenStrip($0, over: full) } == true }
   return zip(all, isStrip).filter { !$1 }.map(\.0) + zip(all, isStrip).filter(\.1).map(\.0)
@@ -420,6 +425,8 @@ final class ElementTable {
     var fingerprint: [String?]
     // When a read last met the element, so eviction keeps the ones still in use, such as a window's frame.
     var seenAt: Int
+    // Whether any agent has been shown this number (directly or via acknowledge), so background waits never evict it.
+    var shownToAgent: Bool
   }
 
   private let lock = NSLock()
@@ -478,7 +485,8 @@ final class ElementTable {
       var role: CFTypeRef?
       guard AXUIElementCopyAttributeValue(previous.element, kAXRoleAttribute as CFString, &role) == .invalidUIElement else { return false }
       entries[new] = nil
-      entries[old] = Entry(pid: pid, element: current.element, fingerprint: previous.fingerprint, seenAt: current.seenAt)
+      entries[old] = Entry(pid: pid, element: current.element, fingerprint: previous.fingerprint, seenAt: current.seenAt,
+                           shownToAgent: previous.shownToAgent || current.shownToAgent)
       for (hash, number) in [(CFHash(previous.element), old), (CFHash(current.element), new)] {
         numbersByHash[hash]?.removeAll { $0.number == number }
         if numbersByHash[hash]?.isEmpty == true { numbersByHash[hash] = nil }
@@ -517,7 +525,10 @@ final class ElementTable {
     return lock.withLock {
       reads += 1
       if let known = numbersByHash[hash]?.first(where: { CFEqual($0.element, element) }) {
-        if shownToAgent { setFingerprint(seen, of: known.number) }
+        if shownToAgent {
+          setFingerprint(seen, of: known.number)
+          entries[known.number]?.shownToAgent = true
+        }
         entries[known.number]?.seenAt = reads
         if shownToAgent { held[pid]?.kept.insert(known.number) }
         return known.number
@@ -530,7 +541,7 @@ final class ElementTable {
       let number = nextNumber
       nextNumber += 1
       numbersByHash[hash, default: []].append((element, number))
-      entries[number] = Entry(pid: pid, element: element, fingerprint: seen, seenAt: reads)
+      entries[number] = Entry(pid: pid, element: element, fingerprint: seen, seenAt: reads, shownToAgent: shownToAgent)
       if shownToAgent { held[pid]?.kept.insert(number) }
       return number
     }
@@ -583,11 +594,46 @@ final class ElementTable {
     return try body()
   }
 
+  // Numbers minted in `first..<end` for `pid` that no agent has been shown yet.
+  func unshownNumbers(from first: Int, to end: Int, pid: pid_t) -> Set<Int> {
+    guard end > first else { return [] }
+    return lock.withLock {
+      var result = Set<Int>()
+      for number in first..<end {
+        if let entry = entries[number], entry.pid == pid, !entry.shownToAgent { result.insert(number) }
+      }
+      return result
+    }
+  }
+
+  // Forgets only specific candidate numbers that were never shown to an agent and are not in `kept`.
+  // Unlike `forget(numbersFrom:)`, this never removes numbers minted or viewed by another concurrent connection
+  // sharing the same session.
+  func forgetUnshown(_ candidates: Set<Int>, pid: pid_t, keeping kept: Set<Int>) {
+    guard !candidates.isEmpty else { return }
+    lock.withLock {
+      if held[pid] != nil {
+        held[pid]?.kept.formUnion(kept)
+        return
+      }
+      for number in candidates where !kept.contains(number) {
+        guard let entry = entries[number], entry.pid == pid, !entry.shownToAgent else { continue }
+        entries[number] = nil
+        let hash = CFHash(entry.element)
+        numbersByHash[hash]?.removeAll { $0.number == number }
+        if numbersByHash[hash]?.isEmpty == true { numbersByHash[hash] = nil }
+      }
+    }
+  }
+
   // Elements a change report showed the agent, as that report's read saw them, so acting on them right after is not
   // refused as stale, while an element that changed again since then still is.
   func acknowledge(_ seen: [Int: [String?]]) {
     lock.withLock {
-      for (number, fingerprint) in seen { setFingerprint(fingerprint, of: number) }
+      for (number, fingerprint) in seen {
+        setFingerprint(fingerprint, of: number)
+        entries[number]?.shownToAgent = true
+      }
     }
   }
 

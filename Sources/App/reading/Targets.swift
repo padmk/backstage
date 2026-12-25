@@ -162,24 +162,42 @@ private let maxLabelGapAfter: CGFloat = 40
 private let maxLabelGapAbove: CGFloat = 40
 private let frameRoles: Set<String> = [kAXWindowRole, kAXApplicationRole, kAXMenuBarRole]
 
+// Request-local memoization of element geometry within a single TargetFinder instance, including nil misses.
+private final class FrameMemo {
+  private var cache: [Int: CGRect?] = [:]
+  private let lookup: (Int) -> CGRect?
+
+  init(_ lookup: @escaping (Int) -> CGRect?) { self.lookup = lookup }
+
+  func frame(at index: Int) -> CGRect? {
+    if let cached = cache[index] { return cached }
+    let measured = lookup(index)
+    cache[index] = measured
+    return measured
+  }
+}
+
 struct TargetFinder {
   let nodes: [TreeNode]
   // An element's place on the screen; the tests pass their own.
-  var frameOf: (Int) -> CGRect?
+  private let frames: FrameMemo
   private let parents: [Int?]
 
   init(nodes: [TreeNode], frameOf: ((Int) -> CGRect?)? = nil) {
     self.nodes = nodes
-    self.frameOf = frameOf ?? { frame(of: nodes[$0].element) }
+    let lookup = frameOf ?? { frame(of: nodes[$0].element) }
+    frames = FrameMemo(lookup)
     parents = parentIndices(depths: nodes.map(\.depth))
   }
+
+  private func frameOf(_ index: Int) -> CGRect? { frames.frame(at: index) }
 
   // The element and what it is in, from the inside out.
   private func chain(from index: Int) -> some Sequence<Int> { sequence(first: index) { parents[$0] } }
 
   private func ancestors(_ index: Int) -> some Sequence<Int> { chain(from: index).dropFirst() }
 
-  func find(_ query: TargetQuery, for use: TargetUse) -> TargetMatch {
+  func find(_ query: TargetQuery, for use: TargetUse, includeClosest: Bool = true) -> TargetMatch {
     let candidates = nodes.indices.filter { index in
       if let role = query.role { return nodes[index].hasRole(role) }
       return !frameRoles.contains(nodes[index].role)
@@ -198,14 +216,14 @@ struct TargetFinder {
       found = within.filter { nodes[$0].names.contains { says($0, both: query.name, and: near) } }
       if !found.isEmpty { return result(narrowed(found, query: query, for: use)) }
     }
-    guard !found.isEmpty else { return .none(closest: closest(to: query.name, first: within)) }
+    guard !found.isEmpty else { return .none(closest: includeClosest ? closest(to: query.name, first: within) : []) }
     found = narrowed(found, query: query, for: use)
-    guard !found.isEmpty else { return .none(closest: closest(to: query.name)) }
+    guard !found.isEmpty else { return .none(closest: includeClosest ? closest(to: query.name) : []) }
     if let near = query.near {
       let all = anchors(near), anchors = all.filter { !found.contains($0) }
       // Without anything to be near, none is meant, also when only one has the name: what `near` says may still come.
       found = anchors.isEmpty ? found.filter(all.contains) : nearest(sharingARow(found, with: anchors), to: anchors).filter { !isInAnotherRow($0, than: anchors) }
-      guard !found.isEmpty else { return .none(closest: closest(to: near)) }
+      guard !found.isEmpty else { return .none(closest: includeClosest ? closest(to: near) : []) }
     }
     return result(found)
   }
@@ -557,19 +575,23 @@ func findTarget(_ query: TargetQuery, tool: String, app: AppIdentity, params: JS
       continue
     }
     let finder = TargetFinder(nodes: read.tree.nodes)
-    var match = finder.find(query, for: use)
+    var computedClosest = Date() >= deadline
+    var match = finder.find(query, for: use, includeClosest: computedClosest)
     var baseline = LastRead(request: scope, root: read.root, lines: read.tree.lines, isPartial: read.tree.partialReason != nil, cutAtLimit: read.tree.cutAtLimit)
     // One match in the first part of a window says nothing about the rest of it, and one in a row nothing about the rows out
     // of view. A control outside a list is the one meant, whatever the rows say.
     // Such a read takes long, so while nothing has the name yet it is made at first and at the end, and not at all when another
     // window has it outside its lists.
+    var activeFinder = finder
     if !match.isSeveral, !wentDeep || !match.indices.isEmpty || Date() >= deadline, read.tree.cutAtLimit || finder.mayBeInUnreadRow(match, lists: read.tree.shortLists),
        try read.tree.cutAtLimit || !scope.isEmpty || !match.indices.isEmpty || !isElsewhere() {
       wentDeep = true
       var wide = scope
       wide["max_elements"] = deepSearchElements
       read = try readTree(app: app, params: wide, session: session, shownToAgent: false, includeHeader: false, allRows: true)
-      match = TargetFinder(nodes: read.tree.nodes).find(query, for: use)
+      activeFinder = TargetFinder(nodes: read.tree.nodes)
+      computedClosest = Date() >= deadline
+      match = activeFinder.find(query, for: use, includeClosest: computedClosest)
     }
     let late = Date() >= deadline
     var otherWindow: String?
@@ -624,7 +646,15 @@ func findTarget(_ query: TargetQuery, tool: String, app: AppIdentity, params: JS
       triedText = true
       triedElsewhere = triedElsewhere || isDue
       if late {
-        let near = show(closest, of: read.tree)
+        let suggestions: [Int]
+        if computedClosest {
+          suggestions = closest
+        } else if case .none(let foundClosest) = activeFinder.find(query, for: use, includeClosest: true) {
+          suggestions = foundClosest
+        } else {
+          suggestions = closest
+        }
+        let near = show(suggestions, of: read.tree)
         var message = "Nothing in \(app.name) says just \(query.text)\(seconds > 0 ? " after waiting \(shortSeconds(seconds)) s" : "")."
         message += near.isEmpty ? " Read the window with get_window_state, or look at a screenshot." : " Give the element's number if one of these is meant:\n" + near.joined(separator: "\n")
         if read.mayBeOld { message += "\n" + oldTreeNote }

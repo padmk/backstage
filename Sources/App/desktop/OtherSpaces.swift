@@ -26,6 +26,31 @@ private let holdSeconds = 1.0
 private let searchAgainSeconds = 20.0
 
 enum OtherSpaces {
+  // Request-scoped server-window inventory and current display Spaces, so list_windows does not re-fetch
+  // CGWindowListCopyWindowInfo(.optionAll) and SLSCopyManagedDisplaySpaces once per PID.
+  final class Snapshot {
+    private let candidatesByPid: [pid_t: [CGWindowID]]
+    private var resolvedShown: Set<Int>?
+
+    init(windows: [ServerWindow]) {
+      var grouped: [pid_t: [CGWindowID]] = [:]
+      for window in windows where !window.onScreen && (window.named || window.frame.height >= 60) {
+        grouped[window.pid, default: []].append(window.id)
+      }
+      candidatesByPid = grouped
+    }
+
+    func candidates(for pid: pid_t) -> [CGWindowID] { candidatesByPid[pid] ?? [] }
+
+    func shownSpaces(connection id: Int32) -> Set<Int> {
+      if let resolvedShown { return resolvedShown }
+      let displays = displaySpaces?(id)?.takeRetainedValue() as? [[String: Any]] ?? []
+      let shown = Set(displays.compactMap { ($0["Current Space"] as? [String: Any])?["ManagedSpaceID"] as? Int })
+      resolvedShown = shown
+      return shown
+    }
+  }
+
   private struct Known {
     var at = -Double.infinity
     var windows: [(number: CGWindowID, element: AXUIElement)] = []
@@ -37,14 +62,14 @@ enum OtherSpaces {
   static var areReachable: Bool { elementWithToken != nil && mainConnection != nil && displaySpaces != nil && windowSpaces != nil }
 
   // The app's windows on Spaces that are not on show, front to back as the window server has them.
-  static func windows(of application: AXUIElement, besides listed: [AXUIElement]) -> [AXUIElement] {
+  static func windows(of application: AXUIElement, besides listed: [AXUIElement], snapshot: Snapshot? = nil) -> [AXUIElement] {
     guard elementWithToken != nil, !isScreenLocked() else { return [] }
     var pid = pid_t(0)
     guard AXUIElementGetPid(application, &pid) == .success else { return [] }
     let now = ProcessInfo.processInfo.systemUptime
     var mine = known.withLock { $0[pid] } ?? Known()
     if now - mine.at > holdSeconds {
-      let wanted = numbers(of: pid)
+      let wanted = numbers(of: pid, snapshot: snapshot)
       mine.windows = wanted.compactMap { number in mine.windows.first { $0.number == number && windowNumber(of: $0.element) == number } }
       mine.missing = mine.missing.filter { now - $0.value < searchAgainSeconds }
       let listedNumbers = wanted.isEmpty ? [] : Set(listed.compactMap(windowNumber(of:)))
@@ -77,18 +102,23 @@ enum OtherSpaces {
   }
 
   // Windows that are on some Space, but on none that a display shows now. A window that was closed or put away is on none.
-  private static func numbers(of pid: pid_t) -> [CGWindowID] {
-    let candidates = serverWindows().filter { $0.pid == pid && !$0.onScreen && ($0.named || $0.frame.height >= 60) }.map(\.id)
-    return elsewhere(candidates)
+  private static func numbers(of pid: pid_t, snapshot: Snapshot? = nil) -> [CGWindowID] {
+    let candidates = snapshot?.candidates(for: pid) ?? serverWindows().filter { $0.pid == pid && !$0.onScreen && ($0.named || $0.frame.height >= 60) }.map(\.id)
+    return elsewhere(candidates, snapshot: snapshot)
   }
 
   static func isElsewhere(_ number: CGWindowID) -> Bool { !elsewhere([number]).isEmpty }
 
-  private static func elsewhere(_ candidates: [CGWindowID]) -> [CGWindowID] {
+  private static func elsewhere(_ candidates: [CGWindowID], snapshot: Snapshot? = nil) -> [CGWindowID] {
     guard !candidates.isEmpty, let mainConnection, let displaySpaces, let windowSpaces else { return [] }
     let id = mainConnection()
-    let displays = displaySpaces(id)?.takeRetainedValue() as? [[String: Any]] ?? []
-    let shown = Set(displays.compactMap { ($0["Current Space"] as? [String: Any])?["ManagedSpaceID"] as? Int })
+    let shown: Set<Int>
+    if let snapshot {
+      shown = snapshot.shownSpaces(connection: id)
+    } else {
+      let displays = displaySpaces(id)?.takeRetainedValue() as? [[String: Any]] ?? []
+      shown = Set(displays.compactMap { ($0["Current Space"] as? [String: Any])?["ManagedSpaceID"] as? Int })
+    }
     guard !shown.isEmpty else { return [] }
     return candidates.filter { number in
       let spaces = windowSpaces(id, allSpaces, [Int(number)] as CFArray)?.takeRetainedValue() as? [Int] ?? []
