@@ -116,7 +116,7 @@ private func isModal(_ window: AXUIElement) -> Bool {
 
 // Every app's windows, or one app's. Titles and what can be done come only for apps agents may use; for the
 // others, an agent sees that a window is there and where, never what it shows.
-func listWindows(params: JSON) throws -> JSON {
+func listWindows(params: JSON, session: AgentSession? = nil) throws -> JSON {
   let locked = isScreenLocked()
   let only = try (params["app"] as? String).map { try resolve($0) }
   let apps = onMain { Dictionary(NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0) }, uniquingKeysWith: { a, _ in a }) }
@@ -174,11 +174,11 @@ func listWindows(params: JSON) throws -> JSON {
   }
   // Titles read before a lock that came while the list was made would show after it: such a list is made again from
   // the window server alone.
-  if !locked, isScreenLocked() { return try listWindows(params: params) }
+  if !locked, isScreenLocked() { return try listWindows(params: params, session: session) }
   var result: JSON = ["displays": allDisplays.map(describe), "windows": entries, "screen_locked": locked]
   if let front = onMain({ NSWorkspace.shared.frontmostApplication }) { result["front_app"] = front.localizedName ?? front.bundleIdentifier ?? "" }
-  let dialogs = systemDialogs()
-  if !dialogs.isEmpty { result["system_dialogs"] = dialogs.map(\.json) }
+  let dialogs = recordSystemDialogs(systemDialogs(), in: session)
+  if !dialogs.isEmpty { result["system_dialogs"] = dialogs }
   if locked { result["note"] = "The screen is locked, so windows come from the window server only: no titles or states." }
   return result
 }

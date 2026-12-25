@@ -95,8 +95,11 @@ let awaySeconds = 120.0
 
 // Whether agents may use the screen itself now, bringing an app forward and moving the pointer: the user allows it while
 // away, and nobody has touched the Mac for a while. Backstage's own clicks do not count as the user's.
-func screenIsFree() -> Bool {
-  screenIsFree(isAllowed: Preferences.usesScreenWhenAway, isLocked: isScreenLocked(), idleSeconds: secondsSinceUserInput(directedInput + pointerInput))
+func screenIsFree(isLocked: Bool? = nil) -> Bool {
+  guard Preferences.usesScreenWhenAway else { return false }
+  let locked = isLocked ?? isScreenLocked()
+  guard !locked else { return false }
+  return screenIsFree(isAllowed: true, isLocked: false, idleSeconds: secondsSinceUserInput(directedInput + pointerInput))
 }
 
 func screenIsFree(isAllowed: Bool, isLocked: Bool, idleSeconds: Double) -> Bool {

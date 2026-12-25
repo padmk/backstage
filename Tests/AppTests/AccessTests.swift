@@ -304,6 +304,14 @@ private let neverAvailable = [
       let size = try #require(try FileManager.default.attributesOfItem(atPath: path)[.size] as? Int)
       #expect(size < 4096)
       #expect(recentActivity(limit: 50).map(\.bundleId) == ["com.example.next", "com.example.last", "com.example.first"])
+      #expect(recentActivity(limit: 50).allSatisfy { $0.time != nil })
+
+      // Historical ISO-8601 timestamps with Z and numeric offsets both parse.
+      try append(Data("{\"time\":\"2026-12-20T10:11:12Z\",\"app\":\"com.example.utc\",\"decision\":\"used\"}\n".utf8))
+      try append(Data("{\"time\":\"2026-12-20T11:11:12+01:00\",\"app\":\"com.example.offset\",\"decision\":\"used\"}\n".utf8))
+      let parsed = recentActivity(limit: 2)
+      #expect(parsed.count == 2)
+      #expect(parsed[0].time != nil && parsed[0].time == parsed[1].time)
     }
   }
 }

@@ -5,8 +5,13 @@ import Synchronization
 
 private let runtimeCache = Mutex<[pid_t: (ProcessStart, Bool)]>([:])
 
+private let juceViewMarker = Data("JUCEView_".utf8)
+private let juceWindowMarker = Data("JUCEWindow_".utf8)
+private let maxRuntimeScanBytes = 128 * (1 << 20)
+private let runtimeOverlapBytes = 4096
+
 func hasCustomWindowClasses(_ bytes: Data) -> Bool {
-  bytes.range(of: Data("JUCEView_".utf8)) != nil && bytes.range(of: Data("JUCEWindow_".utf8)) != nil
+  bytes.range(of: juceViewMarker) != nil && bytes.range(of: juceWindowMarker) != nil
 }
 
 func usesCustomWindowRuntime(_ app: AppIdentity) throws -> Bool {
@@ -15,7 +20,7 @@ func usesCustomWindowRuntime(_ app: AppIdentity) throws -> Bool {
   if let known = runtimeCache.withLock({ $0[app.pid] }), known.0 == start { return known.1 }
   guard let path = executablePath(of: app.pid) else { return false }
   try requireSameProcess(app)
-  let found = inspectWindowRuntime(path)
+  let found = hasCustomWindowClasses(inFileAt: path)
   try requireSameProcess(app)
   runtimeCache.withLock { cache in
     if cache.count >= 128 { cache.removeAll() }
@@ -24,18 +29,33 @@ func usesCustomWindowRuntime(_ app: AppIdentity) throws -> Bool {
   return found
 }
 
-private func inspectWindowRuntime(_ path: String) -> Bool {
+func hasCustomWindowClasses(inFileAt path: String, chunkSize: Int = 1 << 20) -> Bool {
   // Statically linked frameworks have no bundle to inspect. Read bounded chunks of the app's
-  // executable only. Overlap covers class names crossing a chunk boundary.
+  // executable only. Overlap covers class names crossing a chunk boundary, while both markers
+  // are tracked independently so widely separated classes still match.
+  let step = max(chunkSize, max(juceViewMarker.count, juceWindowMarker.count))
+  let overlap = min(runtimeOverlapBytes, step)
   do {
     let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
     defer { file.closeFile() }
     var tail = Data()
-    for _ in 0..<128 {
-      guard let chunk = try file.read(upToCount: 1 << 20), !chunk.isEmpty else { break }
-      tail.append(chunk)
-      if hasCustomWindowClasses(tail) { return true }
-      tail = Data(tail.suffix(4096))
+    var scanned = 0
+    var foundView = false
+    var foundWindow = false
+    while scanned < maxRuntimeScanBytes {
+      let remaining = maxRuntimeScanBytes - scanned
+      let done: Bool = try autoreleasepool {
+        guard let chunk = try file.read(upToCount: min(step, remaining)), !chunk.isEmpty else { return true }
+        scanned += chunk.count
+        tail.append(chunk)
+        if !foundView, tail.range(of: juceViewMarker) != nil { foundView = true }
+        if !foundWindow, tail.range(of: juceWindowMarker) != nil { foundWindow = true }
+        if foundView && foundWindow { return true }
+        tail = tail.count > overlap ? Data(tail.suffix(overlap)) : tail
+        return false
+      }
+      if foundView && foundWindow { return true }
+      if done { break }
     }
   } catch {
     // An unreadable executable gives no evidence that this window needs special handling.

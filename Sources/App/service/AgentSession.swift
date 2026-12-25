@@ -28,8 +28,13 @@ final class AgentSession: @unchecked Sendable {
   // The dialogs of macOS on the screen that the agent has heard of.
   var toldDialogs = Set<String>()
   // Guarded by the lock of the session registry.
+  let isEphemeral: Bool
   var attachedConnections = 0
   var detachedAt = Date()
+
+  init(isEphemeral: Bool = false) {
+    self.isEphemeral = isEphemeral
+  }
 }
 
 // Where the element numbers of sessions from `backstage call` begin. A caller there does not notice that the helper

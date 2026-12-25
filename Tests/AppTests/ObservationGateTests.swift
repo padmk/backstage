@@ -34,4 +34,23 @@ import Testing
     // The action ran, so the reason never says the request was not run.
     #expect((report["reason"] as? String)?.contains("not run") == false)
   }
+
+  // An unchanged action must take only one complete read, even if unrelated text changes on screen meanwhile.
+  @Test func unchangedActionExitsAfterOneCompleteReadEvenWhenUnrelatedTextChanges() {
+    let app = AppIdentity(pid: getpid(), bundleId: "test.process", name: "Child", processStart: processStart(of: getpid()), path: nil)
+    var reads = 0
+    let report = observeChange(
+      app: app, session: AgentSession(), watch: nil, before: before, didNothing: true,
+      checkRefusal: { _, _, _ in nil },
+      readWindow: { _, _, _, _ in
+        reads += 1
+        let tree = RenderedTree(lines: ["1 Window \"Secret\"", "  2 StaticText value=\"tick \(reads)\""], partialReason: nil, fingerprints: [:], cutAtLimit: false)
+        return WindowRead(header: "", tree: tree, root: nil, mayBeOld: false)
+      },
+      readWindows: { _ in "" }
+    )
+    #expect(reads == 1)
+    #expect(report["changed"] as? Bool == true)
+    #expect(report["added"] as? [String] == ["2 StaticText value=\"tick 1\""])
+  }
 }

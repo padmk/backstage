@@ -50,6 +50,9 @@ import Testing
     #expect(!saysSame("", "\n\n", isFormatted: true))
     #expect(saysSame("\n", "", isFormatted: true))
     #expect(showsTyped("a", in: "a", from: "  ", at: CFRange(location: 0, length: 2)))
+    // Exact UTF-8 insertion into a long field takes the fast path and still matches Unicode.
+    let long = String(repeating: "zażółć ", count: 5_000)
+    #expect(showsTyped("🦊", in: long + "🦊", from: long, at: CFRange(location: (long as NSString).length, length: 0)))
   }
 
   @Test func controlCharactersNeverGoOutAsKeys() {

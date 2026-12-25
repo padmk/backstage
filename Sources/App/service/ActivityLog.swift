@@ -64,13 +64,16 @@ func recentActivity(limit: Int) -> [ActivityRecord] {
   guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd() else { return [] }
   // Reading from the middle of the file starts inside a record.
   let lines = data.split(separator: 0x0a).dropFirst(start > 0 ? 1 : 0).filter { $0.count <= maxActivityRecordBytes }
+  let iso = Date.ISO8601FormatStyle()
   return lines.suffix(limit).reversed().enumerated().compactMap { index, line in
     // A line that is no record, such as one a full disk cut short, is skipped.
     guard let entry = try? JSONSerialization.jsonObject(with: Data(line)) as? JSON,
       let bundleId = entry["app"] as? String, let event = entry["decision"] as? String
     else { return nil }
+    // A timestamp that is not ISO-8601 is left absent rather than dropping the record.
+    let time = (entry["time"] as? String).flatMap { try? iso.parse($0) }
     return ActivityRecord(
-      id: index, time: (entry["time"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }, bundleId: bundleId,
+      id: index, time: time, bundleId: bundleId,
       event: event, client: entry["client"] as? String)
   }
 }
@@ -106,7 +109,7 @@ private func trimActivityLog(at path: String) {
 
 func writeActivity(client: String?, bundleId: String, event: String) {
   let entry: JSON = [
-    "time": ISO8601DateFormatter().string(from: Date()), "client": client ?? NSNull(), "app": bundleId, "decision": event,
+    "time": Date().formatted(.iso8601), "client": client ?? NSNull(), "app": bundleId, "decision": event,
   ]
   let data: Data
   do {

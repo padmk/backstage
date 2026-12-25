@@ -155,6 +155,8 @@ func showsBlank(_ wanted: String, in now: String) -> Bool? {
 func showsTyped(_ text: String, in now: String, from before: String, at place: CFRange?, isWhole: Bool = false, wraps: Bool = false) -> Bool {
   guard now != before else { return false }
   let wanted = inserted(text, into: before, at: place).text
+  // Fast path: exact UTF-8 match avoids full-document normalization on long fields.
+  if now.utf8.elementsEqual(wanted.utf8) { return true }
   // An editor may put a space into an empty line, which counts only where spaces were typed.
   let isBlank = letters(text).isEmpty
   func withText(_ lines: [String]) -> [String] { isBlank ? lines : lines.filter { !$0.allSatisfy(\.isWhitespace) } }

@@ -442,7 +442,15 @@ func trimmingCutEnds(before: [String], after: [String]) -> (before: [String], af
 // `didNothing` when the value asked for was there already, so there is nothing to wait for. `latest` is what the last
 // action of a plan found: the wait is for that one's effect, which an earlier action's must not stand in for, and a plan
 // can end with everything as it was before.
-func observeChange(app: AppIdentity, session: AgentSession, watch: ChangeWatch?, before baseline: Baseline?, didNothing: Bool = false, latest: LastRead? = nil) -> JSON {
+func observeChange(
+  app: AppIdentity, session: AgentSession, watch: ChangeWatch?, before baseline: Baseline?,
+  didNothing: Bool = false, latest: LastRead? = nil,
+  checkRefusal: (AppIdentity, AgentSession, JSON) -> String? = observationRefusal,
+  readWindow: (AppIdentity, JSON, AgentSession, TimeInterval) throws -> WindowRead = { app, params, session, seconds in
+    try readTree(app: app, params: params, session: session, shownToAgent: false, seconds: seconds, includeHeader: false)
+  },
+  readWindows: (pid_t) -> String? = { shownWindows(of: AXUIElementCreateApplication($0)) }
+) -> JSON {
   guard let baseline else {
     return ["unknown": true, "reason": "The app could not be read before this action, so changes cannot be reported."] as JSON
   }
@@ -489,18 +497,17 @@ func observeChange(app: AppIdentity, session: AgentSession, watch: ChangeWatch?,
     }
     noticesAtRead = watch?.count ?? 0
     // Nothing read before a refusal is reported either.
-    if let refusal = observationRefusal(app: app, session: session, request: last.request) {
+    if let refusal = checkRefusal(app, session, last.request) {
       return ["unknown": true, "reason": "Changes cannot be reported: \(refusal)"] as JSON
     }
     // What a read shows is as old as its start, and reading a large window takes a while.
     let now = Date()
     let read: WindowRead
     do {
-      read = try readTree(app: app, params: last.request, session: session, shownToAgent: false,
-                          seconds: min(pollReadSeconds, max(settleLimitSeconds - now.timeIntervalSince(started), pollSeconds)), includeHeader: false)
+      read = try readWindow(app, last.request, session, min(pollReadSeconds, max(settleLimitSeconds - now.timeIntervalSince(started), pollSeconds)))
     } catch {
       // The last window closing, or the part read before going away, is itself what changed.
-      if let now = shownWindows(of: AXUIElementCreateApplication(app.pid)), let before = baseline.windows, now != before,
+      if let now = readWindows(app.pid), let before = baseline.windows, now != before,
          (error as? HelperError)?.code == "window_not_found" { return ["changed": true, "windows": now] as JSON }
       let reason = (error as? HelperError)?.message ?? error.localizedDescription
       return ["unknown": true, "reason": "What was read before cannot be read again: \(reason)"] as JSON
@@ -524,9 +531,11 @@ func observeChange(app: AppIdentity, session: AgentSession, watch: ChangeWatch?,
     (afterRoot, isOld) = (read.root, read.mayBeOld)
     afterCut = read.tree.cutAtLimit
     afterFingerprints = read.tree.fingerprints
+    // An unchanged delivery needs only one complete read, even if unrelated UI changed meanwhile.
+    if didNothing { break }
     let waited = now.timeIntervalSince(started)
     guard let changedAt = lastChange else {
-      if didNothing || waited >= firstChangeSeconds { break }
+      if waited >= firstChangeSeconds { break }
       continue
     }
     let quiet = followsNotices ? confirmSeconds : quietSeconds
@@ -537,11 +546,11 @@ func observeChange(app: AppIdentity, session: AgentSession, watch: ChangeWatch?,
     }
   }
   // The reads may have taken seconds; what they saw is shown only if the app may still be read now.
-  if let refusal = observationRefusal(app: app, session: session, request: last.request) {
+  if let refusal = checkRefusal(app, session, last.request) {
     return ["unknown": true, "reason": "Changes cannot be reported: \(refusal)"] as JSON
   }
   let report = stateReport(baseline, after: after, sameRoot: sameElement(last.root, afterRoot), cut: afterCut,
-                           windows: shownWindows(of: AXUIElementCreateApplication(app.pid)))
+                           windows: readWindows(app.pid))
   var state = report.state
   if isOld, state["changed"] as? Bool == false {
     return ["unknown": true, "reason": "The app tells nothing new while its window is in the Dock, on another Space or hidden"] as JSON

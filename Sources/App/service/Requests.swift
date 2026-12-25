@@ -47,9 +47,10 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
 
   case "list_apps":
     // With app: that one app, running or only installed, without starting it.
-    var reply: JSON = ["screen_locked": isScreenLocked()]
-    if isScreenLocked() { reply["windows_while_locked"] = Preferences.worksInWindowsWhileLocked }
-    let isFree = screenIsFree()
+    let locked = isScreenLocked()
+    var reply: JSON = ["screen_locked": locked]
+    if locked { reply["windows_while_locked"] = Preferences.worksInWindowsWhileLocked }
+    let isFree = screenIsFree(isLocked: locked)
     if isFree { reply["screen_free"] = true }
     session.lock.withLock { session.wasToldScreenIsFree = isFree }
     if let query = params["app"] as? String {
@@ -64,12 +65,12 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
       if access != .allowed { entry["access"] = access.rawValue }
       return entry
     }
-    let dialogs = systemDialogs()
-    if !dialogs.isEmpty { reply["system_dialogs"] = dialogs.map(\.json) }
+    let dialogs = recordSystemDialogs(systemDialogs(), in: session)
+    if !dialogs.isEmpty { reply["system_dialogs"] = dialogs }
     return reply
 
   case "list_windows":
-    return try listWindows(params: params)
+    return try listWindows(params: params, session: session)
 
   // It takes the app's lock for each look rather than for the whole wait.
   case "wait_for":

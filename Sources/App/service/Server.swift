@@ -59,24 +59,32 @@ func connectedClients() -> [String] {
   return Array(Set(names)).sorted()
 }
 
-private func attachSession(id: String) -> AgentSession {
+func hasRegisteredSession(id: String) -> Bool {
+  sessions.withLock { $0[id] != nil }
+}
+
+private func attachSession(id: String, ephemeral: Bool = false) -> AgentSession {
   sessions.withLock { sessions in
     // Past the limit, the sessions detached longest go first; attached ones stay.
     if sessions[id] == nil, sessions.count >= maxSessions {
       let detached = sessions.filter { $0.value.attachedConnections == 0 }.sorted { $0.value.detachedAt < $1.value.detachedAt }
       for (key, _) in detached.prefix(sessions.count - maxSessions + 1) { sessions.removeValue(forKey: key) }
     }
-    let session = sessions[id] ?? AgentSession()
+    let session = sessions[id] ?? AgentSession(isEphemeral: ephemeral)
     sessions[id] = session
     session.attachedConnections += 1
     return session
   }
 }
 
-private func detach(_ session: AgentSession) {
-  sessions.withLock { _ in
+private func detach(id: String, session: AgentSession) {
+  sessions.withLock { sessions in
     session.attachedConnections -= 1
     session.detachedAt = Date()
+    // An anonymous pre-hello session cannot be reattached by any client once detached.
+    if session.isEphemeral, session.attachedConnections <= 0, sessions[id] === session {
+      sessions.removeValue(forKey: id)
+    }
   }
 }
 
@@ -109,7 +117,7 @@ final class Connection: Sendable {
     var effects = 0
     var queued = 0
     var currentSession: AgentSession
-    var adoptedSession: AgentSession?
+    var adoptedSession: (id: String, session: AgentSession)?
     var requestGeneration = 0
     // When the running request first brought each app forward while another app was in front.
     var activations: [pid_t: TimeInterval] = [:]
@@ -149,20 +157,23 @@ final class Connection: Sendable {
   init(descriptor: Int32) {
     self.descriptor = descriptor
     _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK)
-    let own = attachSession(id: "connection-\(UUID().uuidString)")
-    state = Mutex(State(currentSession: own, adoptedSession: own))
+    let ownId = "connection-\(UUID().uuidString)"
+    let own = attachSession(id: ownId, ephemeral: true)
+    state = Mutex(State(currentSession: own, adoptedSession: (ownId, own)))
   }
+
+  var registeredSessionId: String? { state.withLock { $0.adoptedSession?.id } }
 
   func adopt(sessionId: String) {
     let adopted = attachSession(id: sessionId)
-    let released = state.withLock { state -> AgentSession? in
+    let released = state.withLock { state -> (id: String, session: AgentSession)? in
       state.currentSession = adopted
       // Closed meanwhile, the connection has given up the session it held, and gives up this one at once too.
-      if state.isClosed { return adopted }
-      defer { state.adoptedSession = adopted }
+      if state.isClosed { return (sessionId, adopted) }
+      defer { state.adoptedSession = (sessionId, adopted) }
       return state.adoptedSession
     }
-    if let released { detach(released) }
+    if let released { detach(id: released.id, session: released.session) }
   }
 
   var isCancelled: Bool { state.withLock { $0.isCancelled } }
@@ -300,7 +311,7 @@ final class Connection: Sendable {
       defer { state.adoptedSession = nil }
       return (state.adoptedSession, state.takeCancelHandlers())
     }
-    if let adopted { detach(adopted) }
+    if let adopted { detach(id: adopted.id, session: adopted.session) }
     handlers.forEach { $0() }
   }
 }
@@ -311,7 +322,7 @@ func encodedReply(_ reply: JSON) -> Data {
   var data: Data
   do {
     guard JSONSerialization.isValidJSONObject(reply) else { throw HelperError(code: "outcome_unknown", message: "The reply is not valid JSON.") }
-    data = try JSONSerialization.data(withJSONObject: reply)
+    data = try JSONSerialization.data(withJSONObject: reply, options: [.withoutEscapingSlashes])
   } catch {
     appLog.error("A reply could not be encoded: \(String(describing: error), privacy: .public)")
     // The id came parsed from the request, so it encodes.
@@ -453,7 +464,11 @@ private func perform(_ request: JSON, generation: Int, connection: Connection) {
     }
   }
   guard admitted else { return write(reply, to: connection) }
-  let told = tellingSystemDialogs(in: reply, to: request["method"] as? String ?? "", session: connection.session)
+  let method = request["method"] as? String ?? ""
+  let params = request["params"] as? JSON ?? [:]
+  // Full list_apps and list_windows replies already observed systemDialogs and updated session.toldDialogs.
+  let alreadyToldDialogs = reply["error"] == nil && (method == "list_windows" || (method == "list_apps" && params["app"] == nil))
+  let told = alreadyToldDialogs ? reply : tellingSystemDialogs(in: reply, to: method, session: connection.session)
   RequestActivity.replying()
   defer { RequestActivity.replied() }
   write(told, to: connection)

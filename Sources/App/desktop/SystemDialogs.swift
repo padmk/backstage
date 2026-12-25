@@ -41,11 +41,15 @@ func systemDialogs() -> [SystemDialog] {
     let dialogs = windows(of: AXUIElementCreateApplication(pid)).map { window in
       let parts = attribute(window, kAXChildrenAttribute) as? [AXUIElement] ?? []
       let texts = parts.filter { stringAttribute($0, kAXRoleAttribute) == kAXStaticTextRole }.compactMap { stringAttribute($0, kAXValueAttribute) }
-      let buttons = parts.filter { stringAttribute($0, kAXRoleAttribute) == kAXButtonRole && stringAttribute($0, kAXTitleAttribute) != nil }
+      let buttons = parts.compactMap { part -> (element: AXUIElement, title: String)? in
+        guard stringAttribute(part, kAXRoleAttribute) == kAXButtonRole, let title = stringAttribute(part, kAXTitleAttribute) else { return nil }
+        return (part, title)
+      }
+      let titles = buttons.map(\.title)
       // Reopen, Ignore, Report: the same places in every language.
-      let isNotice = texts.contains { isCrashNotice($0, buttons: buttons.compactMap { stringAttribute($0, kAXTitleAttribute) }) }
-      let ignore = isNotice ? buttons.first { stringAttribute($0, kAXIdentifierAttribute) == "action-button-2" } : nil
-      return SystemDialog(host: host, texts: texts, buttons: buttons.compactMap { stringAttribute($0, kAXTitleAttribute) }, ignore: ignore)
+      let isNotice = texts.contains { isCrashNotice($0, buttons: titles) }
+      let ignore = isNotice ? buttons.first { stringAttribute($0.element, kAXIdentifierAttribute) == "action-button-2" }?.element : nil
+      return SystemDialog(host: host, texts: texts, buttons: titles, ignore: ignore)
     }
     return dialogs.isEmpty ? [SystemDialog(host: host, texts: [], buttons: [], ignore: nil)] : dialogs
   }
@@ -53,6 +57,16 @@ func systemDialogs() -> [SystemDialog] {
 
 // Requests of the command itself, which no agent reads.
 private let untoldMethods: Set<String> = ["hello", "status", "request_permissions", "quit", "prepare_uninstall"]
+
+// Records a full-list dialog observation on the session, including an empty result so a returning dialog is told again.
+func recordSystemDialogs(_ dialogs: [SystemDialog], in session: AgentSession?) -> [JSON] {
+  let shown = dialogs.map(\.json)
+  if let session {
+    let keys = Set(shown.map(dialogKey))
+    session.lock.withLock { session.toldDialogs = keys }
+  }
+  return shown
+}
 
 // A dialog stays over the user's windows until somebody hears of it, so an agent is told with its next reply, whatever it
 // asked for and whether that worked. Once for each, and again for one that comes back.

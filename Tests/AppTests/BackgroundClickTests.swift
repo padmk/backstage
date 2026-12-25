@@ -123,3 +123,27 @@ import Testing
   #expect(!hasCustomWindowClasses(Data("JUCEWindow_".utf8)))
   #expect(hasCustomWindowClasses(Data("JUCEView_123\0JUCEWindow_123".utf8)))
 }
+
+@Test func customWindowFileScanHandlesBoundariesAndSeparatedMarkers() throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("backstage-juce-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  // Best-effort cleanup of the temporary scan fixtures.
+  defer { try? FileManager.default.removeItem(at: folder) }
+
+  // Markers separated by multiple chunks still match.
+  let separated = folder.appendingPathComponent("separated")
+  let gap = Data(repeating: 0x41, count: 1024)
+  try (Data("JUCEView_A".utf8) + gap + gap + Data("JUCEWindow_B".utf8)).write(to: separated)
+  #expect(hasCustomWindowClasses(inFileAt: separated.path, chunkSize: 128))
+
+  // A marker split directly across a chunk boundary still matches.
+  let split = folder.appendingPathComponent("split")
+  let prefix = Data(repeating: 0x42, count: 124)
+  try (prefix + Data("JUCEView_".utf8) + Data(repeating: 0x43, count: 250) + Data("JUCEWindow_".utf8)).write(to: split)
+  #expect(hasCustomWindowClasses(inFileAt: split.path, chunkSize: 128))
+
+  // Only one marker across chunks does not match.
+  let single = folder.appendingPathComponent("single")
+  try (Data("JUCEView_A".utf8) + gap + gap).write(to: single)
+  #expect(!hasCustomWindowClasses(inFileAt: single.path, chunkSize: 128))
+}
