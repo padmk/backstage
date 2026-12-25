@@ -88,9 +88,32 @@ private func ids(_ result: JSON) -> [Int64] { messages(result).compactMap { $0["
     var archived: [UInt8] = [0x04, 0x0B] + Array("streamtyped".utf8) + [0x84, 0x84, 0x08] + Array("NSString".utf8)
     archived += [0x01, 0x94, 0x84, 0x01, 0x2B, 0x08] + Array("archived".utf8) + [0x86]
     try written.insert("INSERT INTO message VALUES (9, NULL, ?1, 700000400000000000, 0, 1, 0, 0, 0)", blob: Data(archived))
-    try written.run("INSERT INTO chat_message_join VALUES (1, 9);")
+    try written.insert("INSERT INTO message VALUES (10, '', ?1, 700000450000000000, 0, 1, 0, 0, 0)", blob: Data(archived))
+    // Plain text takes precedence, so an unreadable blob on the same row is never read or flagged.
+    try written.insert("INSERT INTO message VALUES (11, 'plain wins', ?1, 700000500000000000, 0, 1, 0, 0, 0)", blob: Data([0xFF, 0x00, 0x01]))
+    try written.run("INSERT INTO chat_message_join VALUES (1, 9), (1, 10), (1, 11);")
     let read = messages(try readMessagesChat(database, ["chat": "iMessage;-;+48111"]))
-    #expect(read.last?["text"] as? String == "archived")
+    let byId = Dictionary(uniqueKeysWithValues: read.compactMap { row in (row["id"] as? Int64).map { ($0, row) } })
+    #expect(byId[9]?["text"] as? String == "archived")
+    #expect(byId[10]?["text"] as? String == "archived")
+    #expect(byId[11]?["text"] as? String == "plain wins")
+    #expect(byId[11]?["text_unreadable"] == nil)
+  }
+
+  @Test func listChatsOrdersLatestFirstWithEmptyChatsLast() throws {
+    let listed = try messagesChatList(database, query: nil, limit: 10, contacts: nil)
+    let items = listed["chats"] as? [JSON] ?? []
+    let orderedIds = items.compactMap { $0["id"] as? String }
+    // Chat 3 has msg 8 (700000300s), chat 1 has msg 7/6 (700000300s), chat 2 has msg 5 (700000200s);
+    // chats 4, 5, 6 have no messages and must trail all chats with messages.
+    #expect(orderedIds.count == 6)
+    let withMessages = Set(orderedIds.prefix(3))
+    let emptyChats = Set(orderedIds.suffix(3))
+    #expect(withMessages == ["iMessage;+;chat1", "iMessage;-;+48111", "SMS;-;+48111"])
+    #expect(emptyChats == ["iMessage;+;chat2", "iMessage;+;chat7", "SMS;+;chat7"])
+    #expect(orderedIds[2] == "SMS;-;+48111")
+    #expect(items.prefix(3).allSatisfy { $0["last_message"] != nil })
+    #expect(items.suffix(3).allSatisfy { $0["last_message"] == nil })
   }
 
   // Each message's attachments in order, read for all messages at once; one marked as having some that has none

@@ -71,20 +71,23 @@ private let send = Operation(
   let checkable = firstLine(text).count >= minCheckableLength
   // While the screen is locked the chat list cannot be read, so the message goes out unchecked.
   let locked = isScreenLocked()
-  let before = checkable ? chatLabels(containing: text) : nil
+  let before = checkable ? chatLabels(containing: text, until: cappedDeadline(Date().addingTimeInterval(sentCheckSeconds))) : nil
   _ = try runAppleScript(sendScript, arguments: [destination, text], target: target, changeDetails: ["to": destination])
   // Scripting cannot read messages, but each chat in the window's list is labelled with its latest message, so
   // a new label holding the text shows the message was sent.
   // Without a list read before sending, an older label with the same text could pass for the new one.
   var shown = false
-  let deadline = Date().addingTimeInterval(sentCheckSeconds)
-  while let before, let after = chatLabels(containing: text), Date() < deadline {
-    // Exactly one new label, since a message arriving in another chat at the same time could match too.
-    if after.subtracting(before).count == 1 {
-      shown = true
-      break
+  let deadline = cappedDeadline(Date().addingTimeInterval(sentCheckSeconds))
+  if let before {
+    while Date() < deadline, currentConnection()?.stopCause == nil,
+          let after = chatLabels(containing: text, until: deadline) {
+      // Exactly one new label, since a message arriving in another chat at the same time could match too.
+      if after.subtracting(before).count == 1 {
+        shown = true
+        break
+      }
+      sleep(seconds: 0.2, until: deadline)
     }
-    sleep(seconds: 0.2)
   }
   // Scripting reports no delivery, and an undelivered message shows in the list too.
   var result: JSON = ["to": destination, "sent": true, "verified": shown, "delivered": "unknown"]
@@ -105,8 +108,9 @@ private func firstLine(_ text: String) -> String {
 private let maxLabelSearch = 3000
 
 // The labels of chats in Messages' window that contain the text's first line, or nil when no window can be read.
-private func chatLabels(containing text: String) -> Set<String>? {
-  guard AXIsProcessTrusted(), !isScreenLocked(),
+private func chatLabels(containing text: String, until deadline: Date) -> Set<String>? {
+  let connection = currentConnection()
+  guard Date() < deadline, connection?.stopCause == nil, AXIsProcessTrusted(), !isScreenLocked(),
     let app = onMain({ NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MobileSMS").first { !$0.isTerminated } })
   else { return nil }
   let window = windows(of: AXUIElementCreateApplication(app.processIdentifier)).first
@@ -114,14 +118,17 @@ private func chatLabels(containing text: String) -> Set<String>? {
   let wanted = String(firstLine(text).prefix(40))
   var found = Set<String>()
   var queue = [window]
-  var visited = 0
-  while !queue.isEmpty, visited < maxLabelSearch {
-    let element = queue.removeFirst()
-    visited += 1
+  var head = 0
+  while head < queue.count, head < maxLabelSearch {
+    guard Date() < deadline, connection?.stopCause == nil else { return nil }
+    let element = queue[head]
+    head += 1
     if stringAttribute(element, kAXRoleAttribute) == kAXStaticTextRole, let label = stringAttribute(element, kAXDescriptionAttribute), label.contains(wanted) {
       found.insert(label)
     }
-    queue += (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+    if queue.count < maxLabelSearch, let children = attribute(element, kAXChildrenAttribute) as? [AXUIElement] {
+      queue.append(contentsOf: children)
+    }
   }
   return found
 }

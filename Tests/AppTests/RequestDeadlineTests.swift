@@ -1,6 +1,7 @@
 // A request's deadline holds while it waits and before each effect, and a reply's write ends at its own.
 
 @testable import App
+import ApplicationServices
 import Darwin
 import Foundation
 import Testing
@@ -210,6 +211,38 @@ private func code(of error: any Error) -> String? { (error as? HelperError)?.cod
       }
     } throws: { code(of: $0) == "outcome_unknown" }
     #expect(posted == ["down 1", "up 1"])
+  }
+
+  // An expired or cancelled request stops page searches and polling immediately without sleeping or poisoning caches.
+  @Test func pageLookupAndWaitAskingStopOnExpiredOrCancelledRequest() throws {
+    let pair = try SocketPair()
+    let connection = pair.connection
+    let dummy = AXUIElementCreateApplication(getpid())
+    let app = AppIdentity(pid: getpid(), bundleId: "test.deadline", name: "Deadline", processStart: nil, path: nil)
+    connection.begin(generation: 0, id: "1", deadline: Date().addingTimeInterval(-1))
+    withCurrentConnection(connection) {
+      let started = Date()
+      let lookup = findPageArea(in: dummy, until: Date().addingTimeInterval(5))
+      if case .inconclusive = lookup {} else { Issue.record("Expected .inconclusive on expired request") }
+      var checks = 0
+      let ok = waitAsking(around: dummy, app: app, seconds: 2) { _ in
+        checks += 1
+        return false
+      }
+      #expect(!ok)
+      #expect(checks == 1)
+      #expect(Date().timeIntervalSince(started) < 0.2)
+    }
+    connection.finish(id: "1")
+    #expect(connection.enqueue(id: "2"))
+    connection.begin(generation: 0, id: "2", deadline: nil)
+    connection.cancel(requestId: "2")
+    withCurrentConnection(connection) {
+      let started = Date()
+      let lookup = findPageArea(in: dummy, until: Date().addingTimeInterval(5))
+      if case .inconclusive = lookup {} else { Issue.record("Expected .inconclusive on cancelled request") }
+      #expect(Date().timeIntervalSince(started) < 0.2)
+    }
   }
 
   // A client that stops reading must not hold the reply's write, and with it the connection's worker and a restart.

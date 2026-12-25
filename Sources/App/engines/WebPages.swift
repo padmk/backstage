@@ -14,6 +14,24 @@ private let coveredPageSeconds = 2.1
 // On a busy Mac it took over 0.6 s.
 private let webKitSeconds = 1.5
 
+// Caps a local budget by the running request's own time left, so internal polling never outruns the caller.
+func cappedDeadline(_ deadline: Date) -> Date {
+  guard let left = currentConnection()?.timeLeftForWork else { return deadline }
+  return min(deadline, Date().addingTimeInterval(max(0, left)))
+}
+
+func sleep(seconds: Double, until deadline: Date) {
+  let remaining = min(seconds, deadline.timeIntervalSinceNow)
+  if remaining > 0 { sleep(seconds: remaining) }
+}
+
+enum PageLookup {
+  case found(AXUIElement)
+  case absent
+  // Stopped by the deadline or a cancelled request before finishing the search.
+  case inconclusive
+}
+
 func prepareAccessibility(of application: AXUIElement, app: AppIdentity) {
   let pid = app.pid
   ScreenReaderMode.noteUse(of: pid)
@@ -31,16 +49,42 @@ func prepareAccessibility(of application: AXUIElement, app: AppIdentity) {
   if answer != .success, interfaces(path: app.path).contains(.webKit) { return waitForWebKit(in: application) }
   // Browsers do not know that one, which is Electron's own.
   guard answer == .success || (isChromiumApp(path: app.path) && ScreenReaderMode.turnOn(for: application, pid: pid)) else { return }
-  let deadline = Date().addingTimeInterval(windows(of: application).first.map(isCoveredNow) == true ? coveredPageSeconds : pageSeconds)
+  var window = windows(of: application).first
+  let deadline = cappedDeadline(Date().addingTimeInterval(window.map(isCoveredNow) == true ? coveredPageSeconds : pageSeconds))
+  var refreshAt = Date().addingTimeInterval(0.25)
   while Date() < deadline, currentConnection()?.stopCause == nil {
-    if let window = windows(of: application).first, hasPage(window, until: deadline) { return }
-    sleep(seconds: 0.05)
+    if window == nil || Date() >= refreshAt {
+      window = windows(of: application).first
+      refreshAt = Date().addingTimeInterval(0.25)
+    }
+    if let current = window {
+      switch findPageArea(in: current, until: deadline) {
+      case .found, .inconclusive: return
+      case .absent:
+        if windowNumber(of: current) == nil { window = nil }
+      }
+    }
+    sleep(seconds: 0.05, until: deadline)
   }
 }
 
 private func waitForWebKit(in application: AXUIElement) {
-  let deadline = Date().addingTimeInterval(webKitSeconds)
-  while let window = windows(of: application).first, holdsEmptyGroup(window, until: deadline), !hasPage(window, until: deadline), Date() < deadline, currentConnection()?.stopCause == nil { sleep(seconds: 0.03) }
+  let deadline = cappedDeadline(Date().addingTimeInterval(webKitSeconds))
+  var window = windows(of: application).first
+  var refreshAt = Date().addingTimeInterval(0.25)
+  while Date() < deadline, currentConnection()?.stopCause == nil {
+    if window == nil || Date() >= refreshAt {
+      window = windows(of: application).first
+      refreshAt = Date().addingTimeInterval(0.25)
+    }
+    guard let current = window, holdsEmptyGroup(current, until: deadline) else { return }
+    switch findPageArea(in: current, until: deadline) {
+    case .found, .inconclusive: return
+    case .absent:
+      if windowNumber(of: current) == nil { window = nil }
+      sleep(seconds: 0.03, until: deadline)
+    }
+  }
 }
 
 // The view of a page that has not answered yet.
@@ -117,20 +161,40 @@ enum ScreenReaderMode {
 }
 
 // A page lies under a few containers of the window. Its content comes with it.
-func hasPage(_ window: AXUIElement, until deadline: Date = Date().addingTimeInterval(pageSearchSeconds)) -> Bool { pageArea(in: window, until: deadline) != nil }
+func hasPage(_ window: AXUIElement, until deadline: Date = Date().addingTimeInterval(pageSearchSeconds)) -> Bool {
+  if case .found = findPageArea(in: window, until: deadline) { return true }
+  return false
+}
 
 // More than a page that answers takes.
 let pageSearchSeconds = 1.5
 
 func pageArea(in window: AXUIElement, until deadline: Date) -> AXUIElement? {
+  if case .found(let page) = findPageArea(in: window, until: deadline) { return page }
+  return nil
+}
+
+func findPageArea(in window: AXUIElement, until deadline: Date) -> PageLookup {
+  let limit = cappedDeadline(deadline)
   let connection = currentConnection()
   // Before each question, since a page can have thousands of parts and an app can answer slowly.
-  func goesOn() -> Bool { Date() < deadline && connection?.stopCause == nil }
+  func goesOn() -> Bool { Date() < limit && connection?.stopCause == nil }
   var level = [window]
-  for _ in 0..<12 {
-    if let page = level.first(where: { goesOn() && stringAttribute($0, kAXRoleAttribute) == "AXWebArea" }) { return page }
-    level = level.prefix(40).flatMap { goesOn() ? attribute($0, kAXChildrenAttribute) as? [AXUIElement] ?? [] : [] }
-    if level.isEmpty { return nil }
+  let maxDepth = 12
+  for depth in 0..<maxDepth {
+    for element in level {
+      guard goesOn() else { return .inconclusive }
+      if stringAttribute(element, kAXRoleAttribute) == "AXWebArea" { return .found(element) }
+    }
+    // The final depth is never scanned further, so fetching its children only wastes AX calls.
+    guard depth + 1 < maxDepth else { return .absent }
+    var next: [AXUIElement] = []
+    for element in level.prefix(40) {
+      guard goesOn() else { return .inconclusive }
+      if let children = attribute(element, kAXChildrenAttribute) as? [AXUIElement] { next.append(contentsOf: children) }
+    }
+    if next.isEmpty { return .absent }
+    level = next
   }
-  return nil
+  return .absent
 }

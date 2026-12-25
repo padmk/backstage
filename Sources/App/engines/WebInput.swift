@@ -45,14 +45,16 @@ func scrollIntoPageView(_ element: AXUIElement, app: AppIdentity) throws {
   guard actions(of: element)?.contains("AXScrollToVisible") == true, pageEngine(of: element) != nil else { return }
   let before = frame(of: element)
   guard try performAXAction(element, "AXScrollToVisible") == .success else { return }
+  let deadline = cappedDeadline(Date().addingTimeInterval(0.7))
   var last = before
   for _ in 0..<10 {
-    sleep(seconds: 0.03)
+    guard Date() < deadline, currentConnection()?.stopCause == nil else { break }
+    sleep(seconds: 0.03, until: deadline)
     let now = frame(of: element)
     // Chromium still tells it as a line at the edge where the page has not come up to date.
     let isOut = now.map { min($0.width, $0.height) <= 1 } ?? false
     if now == last, !isOut { break }
-    if isOut { askForChanges(around: element, app: app) }
+    if isOut { askForChanges(around: element, app: app, until: deadline) }
     last = now
   }
 }
@@ -105,7 +107,10 @@ struct Aim {
 // or make another command of it.
 func pressCheck(for aim: Aim?, count: Int, app: AppIdentity) -> () throws -> Void {
   guard let aim else { return {} }
-  func names() -> [String?] { [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute].map { stringAttribute(aim.element, $0) } }
+  func names() -> [String?] {
+    let attributes = ElementAttributes(of: aim.element, names: [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute])
+    return [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute].map { attributes.string($0) }
+  }
   let before = count > 1 ? names() : []
   var isFirst = true
   return {
@@ -128,11 +133,11 @@ func requireShowing(_ aim: Aim, app: AppIdentity) throws {
   let box = pageEngine(of: aim.element) != nil ? frame(of: aim.element) : nil
   // What is out of view moves while the page settles, and trying again would not help.
   if let box, min(box.width, box.height) <= 1 { throw pointCovered }
-  guard let box, elementAttribute(aim.element, kAXWindowAttribute).flatMap(frame(of:)) != nil,
+  guard let box, let window = elementAttribute(aim.element, kAXWindowAttribute), let edge = frame(of: window),
         hypot(aim.point.x - aim.offset.dx - box.midX, aim.point.y - aim.offset.dy - box.midY) <= 1 else {
     throw HelperError(code: "stale_element", message: "The element moved or went away right before the click, so nothing was clicked. Try again.")
   }
-  try requireShowing(aim.element, app: app, at: aim.point)
+  try requireHit(of: aim.element, box: box, in: window, edge: edge, app: app, at: aim.point)
 }
 
 // Whether a click at the middle of what is in a page reaches it, and not a bar that stays over the page, or whatever lies beside the part of it that shows. `point` is another place in it than the middle.
@@ -140,17 +145,22 @@ func requireShowing(_ element: AXUIElement, app: AppIdentity, at point: CGPoint?
   guard pageEngine(of: element) != nil, let box = frame(of: element) else { return }
   let point = point ?? CGPoint(x: box.midX, y: box.midY)
   guard let window = elementAttribute(element, kAXWindowAttribute), let edge = frame(of: window) else { return }
+  try requireHit(of: element, box: box, in: window, edge: edge, app: app, at: point)
+}
+
+private func requireHit(of element: AXUIElement, box: CGRect, in window: AXUIElement, edge: CGRect, app: AppIdentity, at point: CGPoint) throws {
   // Chromium tells what is out of view as a line at the edge of what shows.
   guard edge.contains(point), min(box.width, box.height) > 1 else { throw pointCovered }
-  for _ in 0..<hitTries {
+  let application = AXUIElementCreateApplication(app.pid)
+  for attempt in 0..<hitTries {
     var hit: AXUIElement?
     // On another Space the app names nothing there, or something of another window, which leaves it open.
-    guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(app.pid), Float(point.x), Float(point.y), &hit) == .success, let hit,
+    guard AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &hit) == .success, let hit,
           let other = elementAttribute(hit, kAXWindowAttribute), CFEqual(other, window) else { return }
     // What contains the element answers also for a layer over it that says nothing, but for a text or a picture in a control too.
     if isPart(hit, of: element) || (isPart(element, of: hit) && standsFor(hit, element)) { return }
     // Chromium answers from what it knew and looks again meanwhile.
-    sleep(seconds: 0.03)
+    if attempt + 1 < hitTries { sleep(seconds: 0.03) }
   }
   throw pointCovered
 }
@@ -232,14 +242,16 @@ func saysSame(_ shown: String, _ wanted: String, isFormatted: Bool = false) -> B
 
 // What the field shows once the page has taken the text.
 func pageTextReply(_ element: AXUIElement, wanted: String, before: String, isFormatted: Bool = false, app: AppIdentity) throws -> JSON {
-  let deadline = Date().addingTimeInterval(0.5)
+  let deadline = cappedDeadline(Date().addingTimeInterval(0.5))
   var now = before, isRead = false
-  while Date() < deadline {
+  while Date() < deadline, currentConnection()?.stopCause == nil {
     let shown = textAttribute(element, kAXValueAttribute)
     (now, isRead) = (shown ?? before, shown != nil)
     if isRead, now != before || wanted == before, saysSame(now, wanted, isFormatted: isFormatted) { break }
-    askForChanges(around: element, app: app)
-    sleep(seconds: 0.01)
+    let beforeAsk = Date()
+    askForChanges(around: element, app: app, until: deadline)
+    let remainingPoll = 0.01 - Date().timeIntervalSince(beforeAsk)
+    if remainingPoll > 0 { sleep(seconds: remainingPoll, until: deadline) }
   }
   // Formatted text that was empty already keeps its one break.
   guard isRead else { return unreadableReply("accessibility") }
@@ -256,19 +268,25 @@ private let focusSeconds = 1.5
 
 // What has the focus in an app, as far as it tells. An app in the background names nothing in its WebKit page (macOS
 // 27.3.1), while the element itself says that it has it, so all that can have it are asked (19 in 7 ms).
-func readFocus(of application: AXUIElement, app: AppIdentity) -> AttributeRead {
+func readFocus(of application: AXUIElement, app: AppIdentity, until limit: Date? = nil) -> AttributeRead {
   let told = readAttribute(application, kAXFocusedUIElementAttribute)
   guard case .absent = told, interfaces(path: app.path).contains(.webKit),
         let window = elementAttribute(application, kAXFocusedWindowAttribute) ?? windows(of: application).first else { return told }
-  let deadline = Date().addingTimeInterval(focusSeconds)
-  guard let page = pageArea(in: window, until: deadline) else { return Date() < deadline ? told : .unreadable(.cannotComplete) }
+  let deadline = cappedDeadline(min(limit ?? .distantFuture, Date().addingTimeInterval(focusSeconds)))
+  let page: AXUIElement
+  switch findPageArea(in: window, until: deadline) {
+  case .found(let found): page = found
+  case .absent: return told
+  case .inconclusive: return .unreadable(.cannotComplete)
+  }
   let search: JSON = ["AXSearchKey": "AXKeyboardFocusableSearchKey", "AXDirection": "AXDirectionNext", "AXResultsLimit": mostFocusable]
   var found: AnyObject?
   let answer = AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString, search as CFDictionary, &found)
   guard answer == .success || answer == .noValue else { return .unreadable(answer) }
   let candidates = found as? [AXUIElement] ?? []
+  let connection = currentConnection()
   for candidate in candidates {
-    guard Date() < deadline else { return .unreadable(.cannotComplete) }
+    guard Date() < deadline, connection?.stopCause == nil else { return .unreadable(.cannotComplete) }
     switch readAttribute(candidate, kAXFocusedAttribute) {
     case .value(let isFocused) where (isFocused as? NSNumber)?.boolValue == true: return .value(candidate)
     // A page that stopped answering would hold up each of them.
@@ -280,8 +298,8 @@ func readFocus(of application: AXUIElement, app: AppIdentity) -> AttributeRead {
   return candidates.count < mostFocusable ? told : .unreadable(.failure)
 }
 
-func focusedElement(of app: AppIdentity) -> AXUIElement? {
-  guard case .value(let focused) = readFocus(of: AXUIElementCreateApplication(app.pid), app: app) else { return nil }
+func focusedElement(of app: AppIdentity, until limit: Date? = nil) -> AXUIElement? {
+  guard case .value(let focused) = readFocus(of: AXUIElementCreateApplication(app.pid), app: app, until: limit) else { return nil }
   return cfCast(focused, to: AXUIElement.self, typeID: AXUIElementGetTypeID())
 }
 
@@ -374,10 +392,16 @@ private func choosePageOption(_ title: String, in element: AXUIElement, of engin
   try prepareInput(app: app, window: elementAttribute(element, kAXWindowAttribute))
   try setAXAttribute(element, kAXFocusedAttribute, kCFBooleanTrue)
   sleep(seconds: 0.05)
-  guard waitAsking(around: element, app: app, seconds: focusToldSeconds, until: { focusedElement(of: app).map { CFEqual($0, element) } == true }) else {
+  guard waitAsking(around: element, app: app, seconds: focusToldSeconds, until: { deadline in focusedElement(of: app, until: deadline).map { CFEqual($0, element) } == true }) else {
     throw HelperError(code: "action_failed", message: "Could not focus this element, so nothing was chosen.")
   }
-  defer { typedInto.withLock { $0[app.pid] = (element, Date()) } }
+  defer {
+    let now = Date()
+    typedInto.withLock { entries in
+      entries = entries.filter { now.timeIntervalSince($0.value.at) < typingSeconds * 2 }
+      entries[app.pid] = (element, now)
+    }
+  }
   // A form may go on to its next field with the first letter.
   try postCheckedText(letters, app: app, isForList: true, check: focusCheck(for: element, app: app))
   if waitAsking(around: element, app: app, seconds: 1, until: { value() == title }) { return ["delivery": "key_events", "verified": true] }

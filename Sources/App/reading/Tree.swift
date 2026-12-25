@@ -153,7 +153,7 @@ func renderTree(roots: [AXUIElement], pid: pid_t, table: ElementTable, maxElemen
                 seconds: TimeInterval = treeDeadlineSeconds, allRows: Bool = false,
                 attributesOf: (AXUIElement) -> ElementAttributes = { ElementAttributes(of: $0) }) -> RenderedTree {
   var tree = RenderedTree(lines: [], partialReason: nil)
-  let deadline = Date().addingTimeInterval(seconds)
+  let deadline = cappedDeadline(Date().addingTimeInterval(seconds))
   // An element that lists itself or an ancestor among its children, as apps do while the screen is locked, is
   // shown once.
   var visited = Set<AXUIElement>()

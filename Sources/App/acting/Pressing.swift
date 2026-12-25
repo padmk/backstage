@@ -129,7 +129,7 @@ func focusForKeys(_ element: AXUIElement, app: AppIdentity) throws {
   func takesFocus() throws -> Bool {
     try setAXAttribute(element, kAXFocusedAttribute, kCFBooleanTrue)
     sleep(seconds: 0.05)
-    return waitAsking(around: element, app: app, seconds: focusToldSeconds) { focusedElement(of: app).map { CFEqual($0, element) } == true }
+    return waitAsking(around: element, app: app, seconds: focusToldSeconds) { deadline in focusedElement(of: app, until: deadline).map { CFEqual($0, element) } == true }
   }
   // Another window of the app has its keys, maybe one on another Space.
   guard try takesFocus() || makeMain(elementAttribute(element, kAXWindowAttribute), app: app) && takesFocus() else {

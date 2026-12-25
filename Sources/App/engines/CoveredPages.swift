@@ -39,51 +39,86 @@ private func wasTried(_ number: CGWindowID) -> Bool {
 // the frame. After that time one without a page is taken for a window that has none.
 private let framesOnly = Mutex<[CGWindowID: Double]>([:])
 
-private func noteFrameOnly(_ number: CGWindowID) { framesOnly.withLock { $0[number] = ProcessInfo.processInfo.systemUptime } }
+func noteFrameOnly(_ number: CGWindowID, at now: Double = ProcessInfo.processInfo.systemUptime) { framesOnly.withLock { $0[number] = now } }
 
-// Whether the window tells its page, or never had one to tell.
-private func hasItsPage(_ window: AXUIElement, number: CGWindowID, app: AppIdentity) -> Bool {
-  let now = ProcessInfo.processInfo.systemUptime
-  guard framesOnly.withLock({ $0[number].map { now - $0 < tryAgainSeconds } }) == true, !hasPage(window) else {
-    framesOnly.withLock { $0[number] = nil }
-    return true
-  }
-  return false
+func clearFrameOnly(_ number: CGWindowID) { framesOnly.withLock { $0[number] = nil } }
+
+enum FrameOnly { case never, lately, longAgo }
+
+// One noted long ago still gets its time to build the page once it shows, so only that ends the note, never its age.
+func frameOnly(_ number: CGWindowID, at now: Double = ProcessInfo.processInfo.systemUptime) -> FrameOnly {
+  framesOnly.withLock { $0[number].map { now - $0 < tryAgainSeconds ? .lately : .longAgo } ?? .never }
 }
 
-private func noteTry(_ number: CGWindowID) { triedWindows.withLock { $0[number] = ProcessInfo.processInfo.systemUptime } }
+private func noteTry(_ number: CGWindowID) {
+  let now = ProcessInfo.processInfo.systemUptime
+  triedWindows.withLock { tried in
+    tried = tried.filter { now - $0.value < tryAgainSeconds }
+    tried[number] = now
+  }
+}
+
+private func forgetTry(_ number: CGWindowID) { triedWindows.withLock { $0[number] = nil } }
 
 // Before a window of Chromium is read: nothing for one that shows; a covered one is made to tell what changed, or to build
 // its page when it has none. False where that cannot be done, so what it tells may be old.
 @discardableResult
-func bringPageUpToDate(in window: AXUIElement, of application: AXUIElement, app: AppIdentity, within seconds: TimeInterval = pageAfterHidingSeconds) -> Bool {
+func bringPageUpToDate(in window: AXUIElement, of application: AXUIElement, app: AppIdentity, until deadline: Date, allowRecovery: Bool = true) -> Bool {
+  let limit = cappedDeadline(deadline)
   guard !isScreenLocked(), let number = windowNumber(of: window), let box = frame(of: window), !PeekingWindow.isOut(app) else { return true }
+  guard Date() < limit, currentConnection()?.stopCause == nil else { return false }
   let order = WindowOrder.now().windows, screens = displays().map(\.frame)
   guard let index = order.firstIndex(where: { $0.number == number }) else {
     // Without its page there is only the frame of the window to tell of.
-    if askUnseenPage(in: window, app: app) { return true }
-    noteFrameOnly(number)
-    return false
+    switch askUnseenPage(in: window, until: limit) {
+    case .found:
+      clearFrameOnly(number)
+      return true
+    case .absent:
+      noteFrameOnly(number)
+      return false
+    case .inconclusive:
+      return false
+    }
   }
   let above = order[..<index].map(\.bounds)
   guard isCovered(box, by: above, on: screens) else {
-    waitForPage(in: window, number: number, app: app, within: seconds)
-    return hasItsPage(window, number: number, app: app)
+    let noted = frameOnly(number)
+    if noted == .never { return true }
+    let isThere = waitForPage(in: window, number: number, until: limit, allowWait: allowRecovery)
+    // One that had its time and still has none is taken for a window without a page.
+    let isKnown = isThere || noted == .longAgo && wasTried(number)
+    if isKnown { clearFrameOnly(number) }
+    return isKnown
   }
-  if hasPage(window) {
+  let searchLimit = min(limit, Date().addingTimeInterval(pageSearchSeconds))
+  switch findPageArea(in: window, until: searchLimit) {
+  case .found:
+    clearFrameOnly(number)
     // The browser passes the question on to the page, which first brings itself up to date to answer it. It changes nothing.
     var element: AXUIElement?
     AXUIElementCopyElementAtPosition(application, Float(box.midX), Float(box.midY), &element)
-    sleep(seconds: pageAnswersSeconds)
+    sleep(seconds: pageAnswersSeconds, until: limit)
     return true
+  case .inconclusive:
+    return false
+  case .absent:
+    break
   }
-  guard !wasTried(number) else { return hasItsPage(window, number: number, app: app) }
-  if let place = edgePlace(for: window, box: box, behind: above, on: screens) {
+  guard !wasTried(number) else { return frameOnly(number) != .lately }
+  // Moved only when the page then has the time to come: a move for less would be made again at the next look.
+  if allowRecovery, limit.timeIntervalSinceNow >= pageShowsSeconds, currentConnection()?.stopCause == nil,
+     let place = edgePlace(for: window, box: box, behind: above, on: screens) {
     noteTry(number)
-    showEdge(of: window, number: number, app: app, at: place, returningTo: box.origin)
+    if showEdge(of: window, number: number, app: app, at: place, returningTo: box.origin, until: limit) {
+      clearFrameOnly(number)
+      // Only a try without a page rules out another: this one may be loaded again or crash.
+      forgetTry(number)
+      return true
+    }
   }
-  if !hasPage(window) { noteFrameOnly(number) }
-  return hasItsPage(window, number: number, app: app)
+  noteFrameOnly(number)
+  return false
 }
 
 // Where the window shows its edge, on its own display, since macOS puts a window that comes to another one on top there.
@@ -112,57 +147,72 @@ func bringPictureUpToDate(of window: AXUIElement, app: AppIdentity) -> Bool {
 }
 
 // While a change is awaited in a page: one that nobody sees tells it only when it is asked.
-func askForChanges(around element: AXUIElement, app: AppIdentity) {
+func askForChanges(around element: AXUIElement, app: AppIdentity, until deadline: Date? = nil) {
   guard isChromiumApp(path: app.path), let window = elementAttribute(element, kAXWindowAttribute) else { return }
-  bringPageUpToDate(in: window, of: AXUIElementCreateApplication(app.pid), app: app)
+  let limit = cappedDeadline(deadline ?? Date().addingTimeInterval(pageAfterHidingSeconds))
+  bringPageUpToDate(in: window, of: AXUIElementCreateApplication(app.pid), app: app, until: limit, allowRecovery: deadline == nil)
 }
 
 // Until the page tells it. What it says without being asked can be a step behind, so it is asked before every look but the first.
 func waitAsking(around element: AXUIElement, app: AppIdentity, seconds: TimeInterval, until isSo: () -> Bool) -> Bool {
-  let deadline = Date().addingTimeInterval(seconds)
-  while !isSo() {
-    guard Date() < deadline else { return false }
-    askForChanges(around: element, app: app)
-    sleep(seconds: 0.01)
+  waitAsking(around: element, app: app, seconds: seconds) { _ in isSo() }
+}
+
+func waitAsking(around element: AXUIElement, app: AppIdentity, seconds: TimeInterval, until isSo: (Date) -> Bool) -> Bool {
+  let deadline = cappedDeadline(Date().addingTimeInterval(seconds))
+  while !isSo(deadline) {
+    guard Date() < deadline, currentConnection()?.stopCause == nil else { return false }
+    let beforeAsk = Date()
+    askForChanges(around: element, app: app, until: deadline)
+    let remainingPoll = 0.01 - Date().timeIntervalSince(beforeAsk)
+    if remainingPoll > 0 { sleep(seconds: remainingPoll, until: deadline) }
   }
   return true
 }
 
 // In the Dock or on another Space a question about a point does not reach the page. One to show itself does, within 10 ms,
 // and scrolls nothing, since it is about the page as a whole (Electron 44, macOS 27.3.1).
-// False where there is no page yet.
-private func askUnseenPage(in window: AXUIElement, app: AppIdentity) -> Bool {
-  guard let page = pageArea(in: window, until: Date().addingTimeInterval(pageSearchSeconds)) else { return false }
+private func askUnseenPage(in window: AXUIElement, until deadline: Date) -> PageLookup {
+  let searchLimit = min(deadline, Date().addingTimeInterval(pageSearchSeconds))
+  let lookup = findPageArea(in: window, until: searchLimit)
+  guard case .found(let page) = lookup else { return lookup }
   AXUIElementPerformAction(page, "AXScrollToVisible" as CFString)
-  sleep(seconds: pageAnswersSeconds)
-  return true
+  sleep(seconds: pageAnswersSeconds, until: deadline)
+  return .found(page)
+}
+
+// Looks for the page until it is there or the time is up. `hadItsTime` is false when the caller had clearly less time than
+// a page may take or the request was stopped, which says nothing about whether the window has one. A look that the end of
+// the time cuts short is no such case.
+func pageComes(within seconds: TimeInterval, until deadline: Date, look: (Date) -> PageLookup) -> (isThere: Bool, hadItsTime: Bool) {
+  let started = Date(), limit = min(started.addingTimeInterval(seconds), deadline)
+  while Date() < limit, currentConnection()?.stopCause == nil {
+    if case .found = look(limit) { return (true, true) }
+    sleep(seconds: pagePollSeconds, until: limit)
+  }
+  return (false, currentConnection()?.stopCause == nil && Date().timeIntervalSince(started) >= seconds * 0.9)
 }
 
 // One that was hidden before anybody read it builds its page only now that it shows. Others without a page, such as the bars
 // of a browser in full screen, never have one.
-private func waitForPage(in window: AXUIElement, number: CGWindowID, app: AppIdentity, within seconds: TimeInterval) {
-  guard framesOnly.withLock({ $0[number] != nil }), !wasTried(number), !hasPage(window) else { return }
-  let deadline = Date().addingTimeInterval(min(seconds, pageAfterHidingSeconds))
-  while Date() < deadline, currentConnection()?.stopCause == nil {
-    sleep(seconds: pagePollSeconds)
-    if hasPage(window, until: deadline) { return }
-  }
+private func waitForPage(in window: AXUIElement, number: CGWindowID, until deadline: Date, allowWait: Bool) -> Bool {
+  guard allowWait, !wasTried(number) else { return hasPage(window, until: min(deadline, Date().addingTimeInterval(pageSearchSeconds))) }
+  let page = pageComes(within: pageAfterHidingSeconds, until: deadline) { findPageArea(in: window, until: $0) }
   // A caller in a hurry has not tried it for long enough.
-  if seconds >= pageAfterHidingSeconds { noteTry(number) }
+  if !page.isThere, page.hadItsTime { noteTry(number) }
+  return page.isThere
 }
 
-// Lets the window show one point of its edge beside one that covers it, until its page is there. Not through the effect
-// gate: it is back in its place before the read, also after a stop.
-private func showEdge(of window: AXUIElement, number: CGWindowID, app: AppIdentity, at place: CGPoint, returningTo origin: CGPoint) {
+// Lets the window show one point of its edge beside one that covers it, until its page is there, and tells whether it is.
+// Not through the effect gate: it is back in its place before the read, also after a stop.
+private func showEdge(of window: AXUIElement, number: CGWindowID, app: AppIdentity, at place: CGPoint, returningTo origin: CGPoint, until deadline: Date) -> Bool {
   // What shows of it must not have the windows over it raised.
   UsersView.whileForward(app.pid) {
     AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, axValue(place))
     // macOS may choose another place than the one asked for.
-    waitUntilArrived(number, at: place)
-    let moved = windowOrigin(number)
+    let moved = waitUntilArrived(number, at: place, until: deadline)
     defer { UsersView.putBack(window, number: number, at: origin, from: [place] + [moved].compactMap { $0 }) }
-    let deadline = Date().addingTimeInterval(pageShowsSeconds)
-    while !hasPage(window, until: deadline), Date() < deadline, currentConnection()?.stopCause == nil { sleep(seconds: pagePollSeconds) }
+    return pageComes(within: pageShowsSeconds, until: deadline) { findPageArea(in: window, until: $0) }.isThere
   }
 }
 
@@ -209,9 +259,8 @@ enum PeekingWindow {
     let isFirst = state.withLock { $0.out.updateValue(Peek(pid: app.pid, window: known, number: number, home: box, places: [place]), forKey: app.bundleId) == nil }
     if isFirst { RequestActivity.startedCleanup() }
     AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, axValue(place))
-    waitUntilArrived(number, at: place)
     // macOS may have chosen another place.
-    let other = windowOrigin(number)
+    let other = waitUntilArrived(number, at: place)
     if let other, other != place { state.withLock { $0.out[app.bundleId]?.places.append(other) } }
     // Under a round corner a few points show, which the frames do not tell.
     guard let other, other == place || !isCovered(CGRect(origin: other, size: box.size), by: above, on: screens) else {
@@ -257,14 +306,17 @@ enum PeekingWindow {
 }
 
 // Until the window is there, or stands still elsewhere.
-private func waitUntilArrived(_ number: CGWindowID, at place: CGPoint) {
-  let deadline = Date().addingTimeInterval(slideSeconds)
+@discardableResult
+private func waitUntilArrived(_ number: CGWindowID, at place: CGPoint, until limit: Date? = nil) -> CGPoint? {
+  let deadline = min(Date().addingTimeInterval(slideSeconds), limit ?? .distantFuture)
   var last: CGPoint?, since = Date()
-  while Date() < deadline, let now = windowOrigin(number), now != place {
+  while Date() < deadline, let now = windowOrigin(number) {
+    if now == place { return now }
     if now != last { (last, since) = (now, Date()) }
-    if Date().timeIntervalSince(since) > windowArrivesSeconds { return }
-    sleep(seconds: 0.005)
+    if Date().timeIntervalSince(since) > windowArrivesSeconds { return now }
+    sleep(seconds: 0.005, until: deadline)
   }
+  return windowOrigin(number) ?? last
 }
 
 // Whether nothing of the window can be seen.
@@ -290,11 +342,15 @@ func peekPlace(for home: CGRect, behind above: [CGRect], on screen: CGRect, amon
     let y = min(max(cover.midY - size.height / 2, cover.minY), max(cover.maxY - size.height, cover.minY))
     return [CGPoint(x: cover.maxX + 1 - size.width, y: y), CGPoint(x: cover.minX - 1, y: y), CGPoint(x: x, y: cover.maxY + 1 - size.height)]
   }
-  let shown = places.map { CGPoint(x: $0.x.rounded(), y: $0.y.rounded()) }.filter { liesOnlyOn(screen, among: screens, CGRect(origin: $0, size: size)) }.map { place in
+  let maxExposed = size.width + size.height
+  let shown = places.map { CGPoint(x: $0.x.rounded(), y: $0.y.rounded()) }.compactMap { place -> (place: CGPoint, area: CGFloat, onTheWay: CGFloat)? in
     let box = CGRect(origin: place, size: size)
-    return (place: place, area: exposedArea(of: box.intersection(screen), under: areas), onTheWay: exposedArea(of: box.union(home).intersection(screen), under: areas))
+    guard liesOnlyOn(screen, among: screens, box) else { return nil }
+    let area = exposedArea(of: box.intersection(screen), under: areas)
+    guard area >= leastExposed, area <= maxExposed else { return nil }
+    return (place: place, area: area, onTheWay: exposedArea(of: box.union(home).intersection(screen), under: areas))
   }
-  return shown.filter { $0.area >= leastExposed && $0.area <= size.width + size.height }.min { ($0.onTheWay, $0.area) < ($1.onTheWay, $1.area) }?.place
+  return shown.min { ($0.onTheWay, $0.area) < ($1.onTheWay, $1.area) }?.place
 }
 
 // Where the window lies under a bottom corner of its display. A window that fills the display leaves no edge free, but its

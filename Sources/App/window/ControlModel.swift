@@ -59,11 +59,20 @@ private struct Reading {
     accessibility = AXIsProcessTrusted()
     accessibilityIsLimited = accessibilityIsForChosenApps
     permissions = Dictionary(uniqueKeysWithValues: SystemPermission.allCases.map { ($0, permissionState($0)) })
-    excluded = appRows(Preferences.excludedApps)
+    var rows: [String: AppRow] = [:]
+    func appRow(_ bundleId: String) -> AppRow {
+      if let row = rows[bundleId] { return row }
+      let row = AppRow(bundleId: bundleId)
+      rows[bundleId] = row
+      return row
+    }
+    excluded = Preferences.excludedApps.map(appRow).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     recent = recentActivity(limit: 50)
-    appNames = Dictionary(uniqueKeysWithValues: Set(recent.map(\.bundleId)).map { ($0, AppRow(bundleId: $0).name) })
-    notes = AppNotes.all.flatMap { bundleId, notes in notes.map { NoteRow(app: AppRow(bundleId: bundleId), note: $0) } }
-      .sorted { $0.note.time > $1.note.time }
+    appNames = Dictionary(uniqueKeysWithValues: Set(recent.map(\.bundleId)).map { ($0, appRow($0).name) })
+    notes = AppNotes.all.flatMap { bundleId, notes in
+      let app = appRow(bundleId)
+      return notes.map { NoteRow(app: app, note: $0) }
+    }.sorted { $0.note.time > $1.note.time }
     login = LaunchAtLogin.state
     showsMenuBarItem = Preferences.showsMenuBarItem
     usesScreenWhenAway = Preferences.usesScreenWhenAway

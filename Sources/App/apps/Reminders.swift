@@ -29,16 +29,25 @@ private func describe(_ reminder: EKReminder) -> JSON {
 }
 
 private func fetch(_ predicate: NSPredicate, in store: EKEventStore) throws -> [EKReminder] {
+  try currentConnection()?.throwIfStopped()
   let done = DispatchSemaphore(value: 0)
-  var found: [EKReminder] = []
-  store.fetchReminders(matching: predicate) { reminders in
-    found = reminders ?? []
+  let found = Exclusive<[EKReminder]?>(nil)
+  let token = store.fetchReminders(matching: predicate) { reminders in
+    found.withLock { $0 = reminders ?? [] }
     done.signal()
   }
-  guard done.wait(timeout: .now() + 30) == .success else {
+  switch waitWithinRequest(done, atMost: 30) {
+  case .done:
+    return found.withLock { $0 ?? [] }
+  case .cancelled:
+    store.cancelFetchRequest(token)
+    try currentConnection()?.throwIfStopped()
+    throw HelperError(code: "cancelled", message: "The request was cancelled.")
+  case .timedOut:
+    store.cancelFetchRequest(token)
+    try currentConnection()?.throwIfStopped()
     throw HelperError(code: "timeout", message: "Reminders did not answer within 30 seconds.")
   }
-  return found
 }
 
 private func reminder(_ id: String, in store: EKEventStore) throws -> EKReminder {

@@ -144,7 +144,7 @@ func messagesChatList(_ database: ReadOnlyDatabase, query: String?, limit: Int, 
   let chats = try database.rows("""
     SELECT c.ROWID AS key, c.guid AS id, c.display_name AS name, c.chat_identifier AS identifier,
       (SELECT MAX(m.date) FROM chat_message_join j JOIN message m ON m.ROWID = j.message_id WHERE j.chat_id = c.ROWID) AS last
-    FROM chat c ORDER BY last IS NULL, last DESC
+    FROM chat c ORDER BY last DESC
     """)
   let members = try participants(database)
   let wanted = query.map(searchFolded).flatMap { $0.isEmpty ? nil : $0 }
@@ -225,12 +225,23 @@ func readMessagesChat(_ database: ReadOnlyDatabase, _ arguments: JSON, contacts:
     conditions.append("(\(when) < ?\(date) OR (\(when) = ?\(date) AND m.ROWID < ?\(bindings.count)))")
   }
   let count = arguments["limit"] as? Int ?? defaultMessages
-  // One more than asked, to tell whether earlier messages remain in the range.
+  // One more than asked, to tell whether earlier messages remain in the range. Find the page's ids first so SQLite
+  // sorts only (id, date) instead of message bodies and blobs, and skip attributedBody when plain text is present.
   let rows = try database.rows("""
-    SELECT m.ROWID AS id, m.text AS body, m.attributedBody AS archived, m.date AS at, m.is_from_me AS mine,
-      m.item_type AS kind, m.cache_has_attachments AS attached, h.id AS sender
-    FROM message m LEFT JOIN handle h ON h.ROWID = m.handle_id
-    WHERE \(conditions.joined(separator: " AND ")) ORDER BY \(when) DESC, m.ROWID DESC LIMIT \(count + 1)
+    WITH page AS (
+      SELECT m.ROWID AS id, \(when) AS at_norm
+      FROM message m
+      WHERE \(conditions.joined(separator: " AND "))
+      ORDER BY at_norm DESC, m.ROWID DESC
+      LIMIT \(count + 1)
+    )
+    SELECT m.ROWID AS id, m.text AS body,
+      CASE WHEN m.text IS NULL OR m.text = '' THEN m.attributedBody ELSE NULL END AS archived,
+      m.date AS at, m.is_from_me AS mine, m.item_type AS kind, m.cache_has_attachments AS attached, h.id AS sender
+    FROM page p
+    JOIN message m ON m.ROWID = p.id
+    LEFT JOIN handle h ON h.ROWID = m.handle_id
+    ORDER BY p.at_norm DESC, p.id DESC
     """, bindings)
   // An older database without these columns reads messages without attachments.
   let attachmentsReadable = (try? database.requireColumns(attachmentColumns)) != nil

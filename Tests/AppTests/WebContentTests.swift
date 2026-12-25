@@ -41,6 +41,50 @@ struct WebContentTests {
   }
 }
 
+// A covered window is moved for a moment to get its page, which the user may see, so one without a page is tried once a minute.
+struct PageSearchTests {
+  // The time nearly always runs out during a look at a page that answers slowly.
+  @Test func aLookCutShortByTheEndStillCountsAsATry() {
+    let page = pageComes(within: 0.2, until: .distantFuture) { limit in
+      while Date() < limit { usleep(1000) }
+      return .inconclusive
+    }
+    #expect(!page.isThere)
+    #expect(page.hadItsTime)
+  }
+
+  @Test func aHurriedCallerHasNotTriedIt() {
+    let page = pageComes(within: 10, until: Date().addingTimeInterval(0.1)) { _ in .absent }
+    #expect(!page.isThere)
+    #expect(!page.hadItsTime)
+  }
+
+  @Test func endsWithThePage() {
+    var looks = 0
+    let started = Date()
+    let page = pageComes(within: 5, until: .distantFuture) { _ in
+      looks += 1
+      return looks < 3 ? .absent : .found(AXUIElementCreateSystemWide())
+    }
+    #expect(page.isThere)
+    #expect(looks == 3)
+    #expect(Date().timeIntervalSince(started) < 4)
+  }
+
+  // A window that comes into view minutes after it was read covered still has its page to build.
+  @Test func ageDoesNotEndTheNoteOfAWindowWithoutItsPage() {
+    let number = CGWindowID.max, now = ProcessInfo.processInfo.systemUptime
+    defer { clearFrameOnly(number) }
+    #expect(frameOnly(number, at: now) == .never)
+    noteFrameOnly(number, at: now)
+    #expect(frameOnly(number, at: now + 1) == .lately)
+    #expect(frameOnly(number, at: now + 600) == .longAgo)
+    noteFrameOnly(number - 1, at: now + 600)
+    defer { clearFrameOnly(number - 1) }
+    #expect(frameOnly(number, at: now + 600) == .longAgo)
+  }
+}
+
 struct FullScreenTests {
   @Test func tellsAToolbarFromAWindow() {
     let full = CGRect(x: 0, y: 0, width: 3440, height: 1440)

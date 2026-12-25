@@ -147,8 +147,9 @@ func readTree(app: AppIdentity, params: JSON, session: AgentSession, shownToAgen
   let mintedFrom = session.table.nextFreeNumber
   var isNew = true
   if isChromiumApp(path: app.path), let window = selected ?? roots.first.flatMap({ elementAttribute($0, kAXWindowAttribute) }) {
-    isNew = bringPageUpToDate(in: window, of: application, app: app, within: seconds)
+    isNew = bringPageUpToDate(in: window, of: application, app: app, until: Date().addingTimeInterval(seconds))
   }
+  // With a time of its own: after a wait for a page that never comes there is still the window to read.
   var tree = renderTree(roots: roots, pid: app.pid, table: session.table, maxElements: maxElements, shownToAgent: shownToAgent, seconds: seconds, allRows: allRows)
   if let last = session.lock.withLock({ session.lastReads[app.pid] }), !last.isPartial, last.covers(params, root: roots.first) {
     carryNumbers(&tree, previous: last.lines, mintedFrom: mintedFrom, table: session.table, pid: app.pid)
