@@ -269,6 +269,8 @@ private let neverAvailable = [
       #expect(!worksOnLockedWindows("press", params: ["name": "Save", "action": "Delete"]))
       #expect(!worksOnLockedWindows("type_text", params: ["text": "a", "window": "Draft"]))
       #expect(worksOnLockedWindows("get_window_state", params: ["menu_bar": false, "menu_extras": false]))
+      #expect(worksOnLockedWindows("press", params: ["name": "Save"]))
+      #expect(!worksOnLockedWindows("press", params: ["name": "Clock", "foreground": true]))
       #expect(!worksOnLockedWindows("get_window_state", params: ["menu_bar": true]))
     }
   }

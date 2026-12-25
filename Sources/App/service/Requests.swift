@@ -198,11 +198,16 @@ private func performAppRequest(_ appMethod: AppMethod, app: AppIdentity, params:
     return try recordAudio(app: app, params: params, session: session, connection: connection)
 
   case .getWindowState:
+    try MenuBarItems.requireNotInterrupted(in: app, session: session)
     return try windowState(app: app, params: params, session: session)
 
   case .screenshot:
     let application = try applicationElement(app)
-    return try captureWindow(app: app, window: selectWindow(application, params: params), recognizeText: params["text"] as? Bool == true)
+    try MenuBarItems.requireNotInterrupted(in: app, session: session)
+    MenuBarItems.noteUse(of: app.pid)
+    // What the agent has just opened from the menu bar is in front of the app's windows, and only a panel is one of them.
+    let opened = params["window"] == nil ? MenuBarItems.shownPart(of: app.pid) : nil
+    return try captureWindow(app: app, window: opened ?? selectWindow(application, params: params), recognizeText: params["text"] as? Bool == true)
 
   case .readText:
     try requireAccessibility(for: app)

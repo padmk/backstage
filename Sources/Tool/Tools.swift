@@ -122,6 +122,7 @@ let tools: [ToolDefinition] = [
       ("shortcut", ["type": "string", "maxLength": 64, "description": "A menu command's shortcut, such as cmd+shift+s"]),
       ("action", ["type": "string", "description": "Another action the element lists"]),
       ("window", window), timeout,
+      ("foreground", ["type": "boolean", "description": "Open the app's item from menu_extras in front of the user; press it again without this to close"]),
     ],
     required: ["app"], annotations: changes),
   ToolDefinition(

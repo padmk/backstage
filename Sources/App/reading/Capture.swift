@@ -25,7 +25,7 @@ private func attachedWindows(of number: CGWindowID) -> [CGWindowID]? {
   return associatedWindows(mainConnection(), number)?.takeRetainedValue() as? [CGWindowID]
 }
 
-// One of the app's ordinary windows as ScreenCaptureKit lists it.
+// One of the app's ordinary windows, or the one asked for on any layer, such as a panel of the menu bar, as ScreenCaptureKit lists it.
 struct CaptureCandidate {
   let number: CGWindowID
   let frame: CGRect
@@ -72,13 +72,13 @@ func captureImage(app: AppIdentity, window: AXUIElement) throws -> CapturedWindo
   guard let target = frame(of: window) else {
     throw HelperError(code: "action_failed", message: "The window has no position.")
   }
-  let number = windowNumber(of: window)
+  let number = windowNumber(of: window) ?? (stringAttribute(window, kAXRoleAttribute) == kAXMenuRole ? MenuBarItems.windowNumber(ofPart: window, pid: pid) : nil)
   let title = textAttribute(window, kAXTitleAttribute)
   let outcome = AsyncOutcome<CapturedWindow>()
   Task.detached {
     do {
       let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-      let windows = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
+      let windows = content.windows.filter { $0.owningApplication?.processID == pid && ($0.windowLayer == 0 || $0.windowID == number) }
       let candidates = windows.map {
         CaptureCandidate(number: $0.windowID, frame: $0.frame, title: $0.title)
       }

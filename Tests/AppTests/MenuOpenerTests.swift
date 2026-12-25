@@ -659,6 +659,59 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     #expect(check(quit, menus, app) == nil)
   }
 
+  @Test func anItemInTheMenuBarNamesTheWayThatOpensIt() {
+    let menus = FakeMenus()
+    let app = menus.app()
+    let extras = menus.element([kAXRoleAttribute: kAXMenuBarRole as NSString, kAXParentAttribute: app.application])
+    let status = menus.element([kAXRoleAttribute: kAXMenuBarItemRole as NSString, kAXSubroleAttribute: "AXMenuExtra" as NSString, kAXParentAttribute: extras])
+    func refusal(_ element: AXUIElement) -> HelperError? {
+      do {
+        try requireNoMenuOpener(element, reader: MenuReader(appName: "Example", copy: menus.copy))
+        return nil
+      } catch { return error as? HelperError }
+    }
+    #expect(refusal(status)?.code == "menu_requires_user")
+    #expect(refusal(status)?.message.contains("press on the item with foreground: true") == true)
+    // No such way for a title of the app's own menus.
+    #expect(refusal(app.fileTop)?.code == "menu_requires_user")
+    #expect(refusal(app.fileTop)?.message.contains("press on the item") == false)
+    // What its popover holds hangs below the item, and is no menu.
+    let popover = menus.element([kAXRoleAttribute: kAXPopoverRole as NSString, kAXParentAttribute: status])
+    let button = menus.element([kAXRoleAttribute: kAXButtonRole as NSString, kAXParentAttribute: popover])
+    #expect(refusal(button) == nil)
+  }
+
+  @Test func anOpenedItemClosesWhenTheUserTypesOrTheAgentLeavesIt() {
+    func due(isShown: Bool = true, userClicked: Bool = false, usedAt: TimeInterval = 100, lastKeyAt: TimeInterval = 90, now: TimeInterval = 101) -> MenuBarItemEnd? {
+      MenuBarItemEnd.due(isShown: isShown, userClicked: userClicked, openedAt: 100, usedAt: usedAt, lastKeyAt: lastKeyAt, now: now)
+    }
+    #expect(due() == nil)
+    #expect(due(isShown: false) == .closed)
+    #expect(due(lastKeyAt: 100.5) == .userTyped)
+    // A click in it makes it the user's, who then types there.
+    #expect(due(userClicked: true, lastKeyAt: 100.5) == .usersOwn)
+    #expect(due(usedAt: 100, now: 100 + MenuBarItemEnd.idleSeconds) == .leftAlone)
+    #expect(due(usedAt: 120, now: 100 + MenuBarItemEnd.idleSeconds) == nil)
+  }
+
+  @Test func anAppThatDoesNotAnswerIsNotTakenForAClosedItem() {
+    let menus = FakeMenus()
+    let menu = menus.element([kAXRoleAttribute: kAXMenuRole as NSString]), popover = menus.element([kAXRoleAttribute: kAXPopoverRole as NSString])
+    let item = menus.element([kAXSelectedAttribute: true as NSNumber, kAXChildrenAttribute: [menu] as NSArray])
+    func parts() -> [AXUIElement]? { MenuBarItems.attachedParts(of: item, copy: menus.copy) }
+    #expect(parts() == [menu])
+    menus.set(menu, kAXRoleAttribute, .unreadable(.cannotComplete))
+    #expect(parts() == nil)
+    menus.set(menu, kAXRoleAttribute, kAXMenuRole as NSString)
+    menus.set(item, kAXSelectedAttribute, .unreadable(.cannotComplete))
+    #expect(parts() == nil)
+    // A closed menu stays below its item, a closed popover does not.
+    menus.set(item, kAXSelectedAttribute, false as NSNumber)
+    #expect(parts() == [])
+    menus.set(item, kAXChildrenAttribute, [popover] as NSArray)
+    #expect(parts() == [popover])
+  }
+
   @Test func anItemWhoseSubmenuCannotBeReadIsNotPressed() {
     let menus = FakeMenus()
     let app = menus.app()

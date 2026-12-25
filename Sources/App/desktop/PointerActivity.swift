@@ -13,6 +13,8 @@ enum PointerActivity {
     // The apps whose windows took the user's scrolling, dragging or clicking, with when they last did.
     var inputTimes: [pid_t: Date] = [:]
     var pressAt: Date?
+    // When the user last clicked in each app's windows.
+    var presses: [pid_t: Date] = [:]
   }
 
   private static let times = Mutex(Times())
@@ -45,7 +47,7 @@ enum PointerActivity {
     guard let pid else { return }
     let now = Date(), isPress = pid == lastPressPid && !isDrag && event.type != .scrollWheel
     times.withLock { times in
-      if isPress { times.pressAt = now }
+      if isPress { (times.pressAt, times.presses[pid]) = (now, now) }
       times.inputTimes = times.inputTimes.filter { now.timeIntervalSince($0.value) < recentSeconds }
       times.inputTimes[pid] = now
     }
@@ -55,6 +57,11 @@ enum PointerActivity {
   static func recentInput(in pid: pid_t) -> Bool {
     let time = times.withLock { $0.inputTimes[pid] }
     return time.map { Date().timeIntervalSince($0) < recentSeconds } ?? false
+  }
+
+  // Whether the user clicked in one of the app's windows within the last seconds.
+  static func clicked(in pid: pid_t, within seconds: Double) -> Bool {
+    times.withLock { $0.presses[pid] }.map { Date().timeIntervalSince($0) < seconds } ?? false
   }
 
   // Whether the user has just clicked anything, which may have brought an app forward: its window, its icon in the Dock, or a

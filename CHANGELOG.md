@@ -19,6 +19,8 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 - Date pickers: their date is told, and `set_value` sets it.
 - `get_window_state` says what text is selected, and `read_text` gives a link's address.
 - A command of an app's own item in the menu bar runs by its name.
+- `press` with `foreground: true` opens an app's item in the menu bar, with the menu, popover or panel it shows. The agent can read it, use it, picture it and close it. It closes by itself when you type or when the agent leaves it.
+- `screenshot` pictures panels that lie above ordinary windows, such as those of the menu bar.
 - Sheets of SwiftUI and Catalyst apps that Backstage started hidden, such as the welcome at the first start.
 - A dialog macOS shows over everything, such as a permission prompt, is told with the next reply to any call, also one that fails (`system_dialogs`), and the notice that an app crashed can be put away.
 

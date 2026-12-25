@@ -33,7 +33,8 @@ func backgroundPressAction(_ element: AXUIElement, name: String?, available: [St
   return nil
 }
 
-func press(_ asked: AXUIElement, app: AppIdentity, name: String?) throws -> JSON {
+func press(_ asked: AXUIElement, app: AppIdentity, name: String?, foreground: Bool = false, session: AgentSession? = nil) throws -> JSON {
+  if let session, let reply = try MenuBarItems.press(asked, app: app, name: name, foreground: foreground, session: session) { return reply }
   // Every element of a page offers a context menu, also plain text, whose press is a click.
   let isInPage = name == nil && pageEngine(of: asked) != nil
   let element = isInPage ? pressableRow(around: asked) ?? asked : asked

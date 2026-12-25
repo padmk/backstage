@@ -112,6 +112,7 @@ struct WindowRead {
 func readTree(app: AppIdentity, params: JSON, session: AgentSession, shownToAgent: Bool,
               seconds: TimeInterval = treeDeadlineSeconds, includeHeader: Bool = true, allRows: Bool = false) throws -> WindowRead {
   let application = try applicationElement(app)
+  MenuBarItems.noteUse(of: app.pid)
   let maxElements = min(max(params["max_elements"] as? Int ?? defaultMaxElements, 1), 5000)
   var roots: [AXUIElement]
   var selected: AXUIElement?
@@ -183,6 +184,8 @@ func requireSaidTarget(_ params: JSON, prefix: String) throws {
 // screen, and the app may quit, so all of that is checked again before the action.
 func prepareAction(_ tool: String, app: AppIdentity, params: JSON, session: AgentSession) throws -> PreparedAction {
   session.table.beginStep()
+  try MenuBarItems.requireNotInterrupted(in: app, session: session)
+  MenuBarItems.noteUse(of: app.pid)
   // An end of a drag given by its number is checked before the other is looked for by name, which may find the same number.
   for key in ["from_element", "to_element"] {
     if let number = params[key] as? Int { _ = try session.table.element(number, pid: app.pid) }
@@ -212,7 +215,11 @@ private func findTargets(_ tool: String, app: AppIdentity, params: JSON, session
       try requireSaidTarget(params, prefix: prefix)
       continue
     }
-    let search = try findTarget(query, tool: tool, app: app, params: params, session: session)
+    // With foreground a press opens an item in the menu bar and nothing else, so what a window calls the same is not meant.
+    let opensItem = tool == "press" && params["foreground"] as? Bool == true
+    let search = try opensItem
+      ? findTarget(TargetQuery(name: query.name, role: query.role ?? "MenuBarItem", near: query.near), tool: tool, app: app, params: params.merging(["menu_extras": true]) { $1 }, session: session)
+      : findTarget(query, tool: tool, app: app, params: params, session: session)
     prepared.baseline = prepared.baseline ?? search.baseline
     switch search.found {
     case .element(let number, let line):
@@ -279,10 +286,14 @@ private func perform(_ prepared: PreparedAction, app: AppIdentity, session: Agen
     try requireUserNotWorking(in: app)
   }
   if method == "press" {
+    let foreground = params["foreground"] as? Bool == true
+    guard !foreground || params["menu"] == nil && params["shortcut"] == nil else {
+      throw HelperError(code: "invalid_request", message: "A menu command runs without foreground, so nothing was pressed. Leave it out.")
+    }
     if params["menu"] != nil || params["shortcut"] != nil { return try runMenuCommand(app: app, params: params, beforeRunning: check) }
     guard params["element"] != nil else { throw HelperError(code: "invalid_request", message: "Give element, name, menu or shortcut.") }
     let element = try session.table.element(integer(params, "element"), pid: app.pid)
-    return try press(element, app: app, name: params["action"] as? String)
+    return try press(element, app: app, name: params["action"] as? String, foreground: foreground, session: session)
   }
   // Each element is looked up once, so every part of the action uses the same one.
   var elements = ActionElements(app: app, session: session, window: prepared.pictured?.element)
@@ -496,6 +507,8 @@ func clickAt(app: AppIdentity, params: JSON, session: AgentSession, elements: Ac
   let window: AXUIElement
   let point: CGPoint
   let aimed = params["element"] is Int ? try elements.element(params) : nil
+  // It has no window a click could be checked against, and press opens it without the pointer.
+  if let aimed, isMenuBarItem(aimed) { throw menuBarItemRequiresUser }
   if let element = aimed {
     try scrollIntoPageView(element, app: app)
     guard let box = frame(of: element) else { throw HelperError(code: "action_failed", message: "The element has no position.") }

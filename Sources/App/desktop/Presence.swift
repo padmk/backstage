@@ -148,7 +148,7 @@ private func worksWhileLocked(_ method: String, params: JSON, app: AppIdentity, 
     if let root = params["root"] { return isMenu(root) }
     return params["menu_bar"] as? Bool == true || params["menu_extras"] as? Bool == true
   case "press":
-    return params["menu"] != nil || params["shortcut"] != nil || isMenu(params["element"])
+    return params["menu"] != nil || params["shortcut"] != nil || isMenu(params["element"]) && params["foreground"] as? Bool != true
   // Sound needs no window; only a press on a window's element does.
   case "record_audio":
     return (params["press"] == nil && params["name"] == nil) || isMenu(params["press"])

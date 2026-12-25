@@ -183,7 +183,7 @@ func worksOnLockedWindows(_ method: String, params: JSON) -> Bool {
   switch method {
   case "screenshot", "press_key": return true
   case "get_window_state": return params["root"] == nil && params["menu_bar"] as? Bool != true && params["menu_extras"] as? Bool != true
-  case "press": return params["menu"] != nil || params["shortcut"] != nil || (hasName() && params["action"] == nil)
+  case "press": return params["menu"] != nil || params["shortcut"] != nil || (hasName() && params["action"] == nil && params["foreground"] as? Bool != true)
   case "click_at": return (hasName() || hasPoint()) && params["foreground"] as? Bool != true
   case "scroll": return hasName()
   case "drag": return ["from_", "to_"].allSatisfy { hasName($0) || hasPoint($0) }

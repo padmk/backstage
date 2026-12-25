@@ -359,7 +359,7 @@ final class UsersView: Sendable {
 
   // Nothing is moved while the user is in the app themselves.
   private func look(at pid: pid_t, hasActed: Bool) {
-    guard !isScreenLocked() || Configuration.actsLocked, Self.comingForward.withLock({ $0[pid] }) == nil else { return }
+    guard !isScreenLocked() || Configuration.actsLocked, Self.comingForward.withLock({ $0[pid] }) == nil, !MenuBarItems.isOpen(pid) else { return }
     state.withLock { state in
       let time = ProcessInfo.processInfo.systemUptime
       state.isSwitching = CGEventSource.flagsState(.hidSystemState).contains(.maskCommand)

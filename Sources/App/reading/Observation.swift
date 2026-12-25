@@ -279,7 +279,9 @@ func baseline(app: AppIdentity, params: JSON, session: AgentSession, given: Last
   for key in ["element", "from_element"] {
     // An element that is gone fails in the action itself.
     guard let number = params[key] as? Int, let element = try? session.table.element(number, pid: app.pid) else { continue }
-    if let window = elementAttribute(element, kAXWindowAttribute) {
+    if MenuBarItems.holds(element, pid: app.pid) {
+      place["menu_extras"] = true
+    } else if let window = elementAttribute(element, kAXWindowAttribute) {
       place["window"] = windows(of: application).firstIndex { CFEqual($0, window) }
     }
   }
@@ -299,6 +301,10 @@ private func isWhereItActs(_ last: LastRead, app: AppIdentity, params: JSON, ses
     element.flatMap { stringAttribute($0, kAXRoleAttribute) == kAXWindowRole ? $0 : elementAttribute($0, kAXWindowAttribute) }
   }
   let acted: AXUIElement?
+  // try?: an element that is gone fails in the action itself.
+  if let number = params["element"] as? Int, let element = try? session.table.element(number, pid: app.pid), MenuBarItems.holds(element, pid: app.pid) {
+    return last.request["menu_extras"] as? Bool == true
+  }
   if let given {
     acted = window(of: given.root)
   } else if let number = params["element"] as? Int ?? params["from_element"] as? Int {

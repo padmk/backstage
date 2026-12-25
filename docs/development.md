@@ -57,6 +57,7 @@ The app writes failures no request hears about, such as a write to the activity 
 | `HELPER_TEST_TIMEOUT` | the command, only with `HELPER_TEST_HOME` | Seconds the command waits for a reply from the helper instead of 200 |
 | `INACTIVE_FIXTURE` | isolated AppKit test | Run `INACTIVE_FIXTURE=1 swift test --filter inactiveWindowClick` alone in a graphical session with the mouse still. An invisible, inactive window receives events inside the test process. This tests AppKit dispatch, paired local activation records and cleanup after refusal without Accessibility permission or a running helper. |
 | `LIVE` | the live test | `LIVE=1` runs `LiveTests` (what `make live` sets) |
+| `LIVE_FOREGROUND` | the live test | `LIVE_FOREGROUND=1` runs `LiveForegroundTests` with `swift test --filter LiveForegroundTests`: a menu and a popover open in the menu bar for some seconds, in front of whoever is at the Mac |
 | `LIVE_COMMAND` | the live test | The command the live test runs; default the test build's `backstage-tool` |
 | `BENCH` | the benchmark | `BENCH=1` runs `BenchTests` (what `make bench` sets) |
 | `BENCH_ROUNDS` | the benchmark | Rounds per measure, default 30 |

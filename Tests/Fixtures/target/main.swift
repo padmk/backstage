@@ -45,7 +45,37 @@ final class RawClickView: NSView {
   }
 }
 
+// Items on the right of the menu bar, one with a menu and one with a popover, only with --menu-bar.
+final class MenuBarItems: NSObject {
+  private let menuItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+  private let popoverItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+  private let popover = NSPopover()
+
+  override init() {
+    super.init()
+    menuItem.button?.title = "Fixture Menu"
+    menuItem.menu = NSMenu()
+    menuItem.menu?.addItem(withTitle: "Fixture Command", action: #selector(ranCommand), keyEquivalent: "").target = self
+    popoverItem.button?.title = "Fixture Popover"
+    popoverItem.button?.target = self
+    popoverItem.button?.action = #selector(togglePopover)
+    popover.behavior = .transient
+    popover.contentViewController = NSViewController()
+    popover.contentViewController?.view = NSStackView(views: [NSButton(title: "In Popover", target: self, action: #selector(pressedInPopover))])
+  }
+
+  @objc func ranCommand() { log("status_command") }
+  @objc func pressedInPopover() { log("popover_press") }
+  @objc func togglePopover() {
+    guard let button = popoverItem.button else { return }
+    // While it fades away it still counts as shown.
+    log(popover.isShown ? "popover_closed" : "popover_opened")
+    if popover.isShown { popover.performClose(nil) } else { popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY) }
+  }
+}
+
 final class Controller: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
+  var menuBarItems: MenuBarItems?
   var windows: [NSWindow] = []
   var presses = 0
   let pressLabel = NSTextField(labelWithString: "presses: 0")
@@ -56,6 +86,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
   let result = NSButton(title: "Take Result", target: nil, action: nil)
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    if CommandLine.arguments.contains("--menu-bar") { menuBarItems = MenuBarItems() }
     let main = NSWindow(contentRect: NSRect(x: 200, y: 300, width: 420, height: 520), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     main.title = "Fixture Main"
     let stack = NSStackView()

@@ -26,7 +26,7 @@ final class Fixture {
 
   let bundleId: String
 
-  init(isOpened: Bool = true) throws {
+  init(isOpened: Bool = true, _ options: String...) throws {
     bundleId = isOpened ? fixtureBundleId : fixtureBundleId + ".started"
     // macOS finds no apps in the temporary folders.
     directory = isOpened ? TemporaryHome() : TemporaryHome(in: buildFolder)
@@ -48,7 +48,7 @@ final class Fixture {
       try run(register, ["-f", bundle])
       return
     }
-    try run("/usr/bin/open", ["-g", "-j", "-n", bundle, "--args", logPath])
+    try run("/usr/bin/open", ["-g", "-j", "-n", bundle, "--args"] + options + [logPath])
     _ = try until(timeout: 15) { events("ready").count == 1 ? true : nil }
   }
 
@@ -236,6 +236,51 @@ private final class ScreenWatch: Sendable {
 }
 
 private let live = ProcessInfo.processInfo.environment["LIVE"] == "1"
+
+// Kept apart from the others, since for some seconds it shows a menu and a popover in front of whoever is at the Mac.
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["LIVE_FOREGROUND"] == "1", "LIVE_FOREGROUND=1 opens a menu and a popover of the fixture in the menu bar"))
+struct LiveForegroundTests {
+  @Test(.timeLimit(.minutes(2)))
+  func opensAndClosesItemsInTheMenuBar() throws {
+    let fixture = try Fixture("--menu-bar"), server = try LiveServer()
+    func reply(_ tool: String, _ arguments: Object) throws -> Object { parseLine(textOf(try server.call(tool, arguments))) ?? [:] }
+    let items = try server.read(["menu_extras": true])
+    let menu = try number(of: #"MenuBarItem.*"Fixture Menu""#, in: items), popover = try number(of: #"MenuBarItem.*"Fixture Popover""#, in: items)
+    let front = try frontApp()
+
+    // Without foreground nothing is sent, by any route.
+    #expect(textOf(try server.call("press", ["element": popover])).hasPrefix("menu_requires_user"))
+    #expect(textOf(try server.call("click_at", ["element": popover])).hasPrefix("menu_requires_user"))
+    #expect(fixture.events("popover_opened").isEmpty)
+    // With it only an item in the menu bar is meant, never what a window has or only draws.
+    for name in ["Press Me", "Canvas"] {
+      #expect(textOf(try server.call("press", ["name": name, "foreground": true, "timeout": 0])).hasPrefix("not_found"))
+    }
+    #expect(fixture.events("press").isEmpty && fixture.events("raw_click").isEmpty)
+
+    let opened = try reply("press", ["name": "Fixture Popover", "foreground": true])
+    #expect(opened["verified"] as? Bool == true, "\(opened)")
+    #expect(try server.read(["menu_extras": true]).contains("Button \"In Popover\""))
+    #expect(textOf(try server.call("press", ["element": popover, "foreground": true])).contains("unchanged"))
+    #expect((try server.call("screenshot")["content"] as? [Object])?.first?["type"] as? String == "image")
+    _ = try server.call("press", ["name": "In Popover"])
+    #expect(fixture.events("popover_press").count == 1)
+    #expect(try reply("press", ["element": popover])["verified"] as? Bool == true)
+    #expect(fixture.events("popover_opened").count == 1 && fixture.events("popover_closed").count == 1)
+    #expect(try frontApp() == front)
+
+    // A menu closes without running anything, and by running one of its commands.
+    #expect(try reply("press", ["element": menu, "foreground": true])["verified"] as? Bool == true)
+    #expect((try server.call("screenshot")["content"] as? [Object])?.first?["type"] as? String == "image")
+    #expect(try reply("press", ["element": menu])["verified"] as? Bool == true)
+    #expect(fixture.events("status_command").isEmpty)
+    #expect(try reply("press", ["element": menu, "foreground": true])["verified"] as? Bool == true)
+    _ = try server.call("press", ["name": "Fixture Command"])
+    _ = try until { fixture.events("status_command").count == 1 ? true : nil }
+    #expect(!(try server.read(["menu_extras": true])).contains("\"Fixture Menu\" selected"))
+    #expect(try frontApp() == front)
+  }
+}
 
 @Suite(.serialized, .enabled(if: live, "LIVE=1 runs the live test against the installed app"))
 struct LiveTests {

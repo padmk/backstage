@@ -74,7 +74,7 @@ Ready operations go through each app's scripting dictionary, EventKit, the Conta
 
 ### The menu bar
 
-The menu bar is the one part of an app's accessibility tree that stays whole while locked, and its commands work. So `get_window_state` with `menu_bar: true` (or `menu_extras: true` for the app's status items) runs as usual, and so does `press` on a leaf menu item, alone or in a `run_actions`. Only leaf items can be pressed, as when unlocked. Right-click, Control-click and Control-Return are refused even with Windows while locked on. A coordinate click cannot check the control under it while locked. The reply reports what changed in the menu bar: after File > New in TextEdit it showed the new document in the Window menu.
+The menu bar is the one part of an app's accessibility tree that stays whole while locked, and its commands work. So `get_window_state` with `menu_bar: true` (or `menu_extras: true` for the app's status items) runs as usual, and so does `press` on a leaf menu item, alone or in a `run_actions`. Only leaf items can be pressed; opening a status item (`foreground: true`) is refused with `screen_locked`. Right-click, Control-click and Control-Return are refused even with Windows while locked on. A coordinate click cannot check the control under it while locked. The reply reports what changed in the menu bar: after File > New in TextEdit it showed the new document in the Window menu.
 
 The helper decides this per element: it looks up the element number in the session's table and allows it only when its role is a menu bar, menu bar item, menu or menu item. In a `run_actions` each step meets the same check when its turn comes, and the plan stops at the first one the lock blocks.
 

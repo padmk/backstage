@@ -391,6 +391,7 @@ enum RequestActivity {
 
   // What a request that still runs leaves to be done after it, also while the app is about to restart. It has no reply.
   static func startedCleanup() { state.withLock { $0.operations += 1 } }
+  static var isRestarting: Bool { state.withLock { $0.restartPlanned } }
   static func ended() { state.withLock { $0.operations -= 1 } }
 
   static func replied() { state.withLock { $0.replies -= 1 } }

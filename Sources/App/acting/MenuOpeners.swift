@@ -7,7 +7,7 @@
 import AppKit
 import ApplicationServices
 
-let menuRequiresUser = HelperError(code: "menu_requires_user", message: "This would open a menu over the user's work and catch their typing, so it was not sent. Run the command with press and menu, press an exposed MenuItem, or give a PopUpButton its title with set_value. Use foreground only when the user agreed or list_apps says screen_free.")
+let menuRequiresUser = HelperError(code: "menu_requires_user", message: "This would open a menu over the user's work and catch their typing, so it was not sent. Run the command with press and menu, press an exposed MenuItem, or give a PopUpButton its title with set_value, which takes foreground: true when the user agreed (also in standing instructions) or list_apps says screen_free.")
 
 private let menuControls: Set<String> = [kAXMenuButtonRole, kAXPopUpButtonRole, kAXComboBoxRole,
                                          kAXMenuBarItemRole, kAXMenuBarRole, kAXMenuRole]
@@ -24,6 +24,7 @@ extension MenuReader {
   // Why acting on this element itself is refused, by its role; nil when it is not. What the app cannot tell counts as
   // no menu, except for an item of a menu, which often has a submenu: it must show that it has none.
   func activationBlock(_ element: AXUIElement, role: String) throws -> HelperError? {
+    if try isMenuBarItem(element, role: role, reader: self) { return menuBarItemRequiresUser }
     if menuControls.contains(role) { return menuRequiresUser }
     if role == kAXMenuItemRole { return try elements(element).contains { try string($0, kAXRoleAttribute) == kAXMenuRole } ? menuRequiresUser : nil }
     guard buttonRoles.contains(role) else { return nil }
@@ -139,7 +140,8 @@ struct MenuReader {
 
 // How far up a part of a control, such as a button's label or image, is followed to the control itself.
 private let openerDepth = 6
-private let endsOfControls: Set<String> = [kAXWindowRole, kAXApplicationRole, kAXSheetRole]
+// A popover hangs below the control that opened it, such as an item in the menu bar.
+private let endsOfControls: Set<String> = [kAXWindowRole, kAXApplicationRole, kAXSheetRole, kAXPopoverRole]
 
 // Refuses an element that opens a menu, or is part of one that does: a press or click on a button's label acts on the
 // button.

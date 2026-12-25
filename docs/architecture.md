@@ -125,9 +125,18 @@ Measured against the fixture app in the live test (`make live`), with another ap
 | `type_text` at an element in a native field, empty or not | Works, without taking focus |
 | `click_at` on a view without accessibility support | Works, without moving the cursor |
 | `drag` | Works: a slider's knob moved with the app inactive and another app in front |
-| `menu_extras` | Read status items and press exposed leaf commands. Activating a status item itself can open a menu or popover and is refused |
+| `menu_extras` | Read status items and press exposed leaf commands. Opening a status item takes `foreground: true`, see [below](#items-in-the-menu-bar) |
 | Menu commands on the current document (Save, Duplicate) | Disabled while the app has no key window, as in the background. The front window is made the key one inside the app first, without activating or raising it, and the command runs once it is on |
 | `press_key` | Reaches a view after `click_at` gives it focus, or a field after `select_text`. With nothing focused the key is ignored. A menu command's shortcut runs the command |
+
+#### Items in the menu bar
+
+An app's status item (`NSStatusItem`, SwiftUI's `MenuBarExtra`) has no window, so a click has nothing to be checked against. `press` with `foreground: true` performs its `AXPress` instead (`Sources/App/acting/MenuBarItems.swift`), without the pointer. Measured on macOS 27.3.1 with a menu, a popover and a `MenuBarExtra` window: each opens while the user's app stays in front, the keyboard goes to it, and closing gives the keyboard back.
+
+- An app that shows a menu does not answer the press until the menu closes, so the press waits 0.5 s and what came up is looked for: the selected item's menu, a popover below the item, or a new window. Only that counts as opened.
+- Where nothing shows within a second, the app is brought to the front, since macOS refuses an app in the background that activates itself, and a panel can hide while its app is not active. When it closes, the user's app gets the focus back.
+- What is open must not stay in the user's way. A watch closes it on the user's first key and after 30 s without a request, and leaves it alone once they click in one of the app's windows. A menu is cancelled; a popover or panel closes by a second press of the item. While it is open, `UsersView` does not take the focus from the app.
+- A panel of the menu bar lies above the ordinary window layer, so a picture is taken by the window's number on any layer. A menu does not tell its number; the app's window at its place does.
 
 Making a Chromium window key inside its app was measured on Brave and Chrome for Testing settings toggles. Electron apps build their accessibility tree on request, and the helper asks once per process. How pages are read is described under [Reading windows](#reading-windows).
 

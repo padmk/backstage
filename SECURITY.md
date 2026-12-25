@@ -37,7 +37,7 @@ Backstage tells agents to send, buy, publish or delete only what you asked for, 
 
 - Clicks, drags and keys go only to the process of the app asked for, except with `foreground: true`, which goes through the system. Before a foreground click the helper checks that the window on top at that point is the one asked for; the check and the click are not one step, so a window that appears in between can still take it.
 - Text recognized in a window's picture can be clicked when an agent asks for it by name and no element has that name. The reply says that the text was clicked. Recognized text never confirms that an action worked.
-- Background actions that would open a menu are refused ([Menus and the user's typing](docs/tools.md#menus-and-the-users-typing)). A custom control can still open one unannounced.
+- Background actions that would open a menu are refused ([Menus and the user's typing](docs/tools.md#menus-and-the-users-typing)). A custom control can still open one unannounced. An app's item in the menu bar opens only with `foreground: true`. It takes the keyboard while it is open, so it opens only in a pause of your typing and closes when you type; the key that closes it may still reach it.
 - **Use the screen while I'm away** (off by default) tells agents that they may bring apps forward once the Mac has had no input for 2 minutes. Any input ends it, and an action that rested on it is refused when you are back. Agents can pass `foreground: true` without it; the instructions tell them to ask first.
 
 ### Ready operations

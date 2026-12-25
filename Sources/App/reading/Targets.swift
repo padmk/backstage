@@ -536,7 +536,7 @@ func findTarget(_ query: TargetQuery, tool: String, app: AppIdentity, params: JS
   }
   // What the windows do not have may be a command of the app's own item in the menu bar, the only place some apps have.
   func menuBarItem() throws -> TargetSearch? {
-    guard use == .press, scope.isEmpty else { return nil }
+    guard use == .press || MenuBarItems.showsInMenuBar(app.pid), scope.isEmpty else { return nil }
     // try?: most apps have no such item.
     guard let read = try? readTree(app: app, params: ["menu_extras": true], session: session, shownToAgent: false, seconds: menuBarSeconds, includeHeader: false),
           read.tree.partialReason == nil, case .one(let index) = TargetFinder(nodes: read.tree.nodes).find(query, for: use), read.tree.nodes[index].enabled
@@ -559,6 +559,8 @@ func findTarget(_ query: TargetQuery, tool: String, app: AppIdentity, params: JS
   // Each such look takes a picture and reads it.
   while true {
     try requireAccess()
+    // What the agent has just opened there lies over the windows, which an app may not tell while it shows a menu.
+    if MenuBarItems.showsInMenuBar(app.pid), let item = try menuBarItem() { return item }
     // Whether what this look found lies in another window while some of the app's windows went unread, or in a row of one while
     // the front window has rows that were not read.
     var otherwiseIncomplete = false
