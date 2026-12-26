@@ -13,6 +13,22 @@ struct WebContentTests {
     #expect(inserted("x", into: "ab", at: CFRange(location: 5, length: 1)) == ("abx", 3))
   }
 
+  // Numbers stand for elements. Chromium presses the very element asked, so a page that listens inside a row hears nothing.
+  @Test func findsWhatListensInARow() {
+    func innermost(_ tree: [Int: [Int]], pressable: Set<Int>) -> Int? {
+      innermostPress(filling: 1, children: { tree[$0] }, takesPress: pressable.contains)
+    }
+    #expect(innermost([1: [2], 2: [3]], pressable: [1, 2]) == 2)
+    #expect(innermost([1: [2], 2: [3], 3: [4]], pressable: [1, 3]) == 3)
+    // Only the row itself takes a press.
+    #expect(innermost([1: [2], 2: [3]], pressable: [1]) == nil)
+    // A button beside something else, such as the one that deletes the row, is never pressed in its place.
+    #expect(innermost([1: [2, 3]], pressable: [1, 3]) == nil)
+    #expect(innermost([1: [2], 2: [3, 4]], pressable: [1, 4]) == nil)
+    // A tree that answers with itself ends.
+    #expect(innermost([1: [1]], pressable: []) == nil)
+  }
+
   @Test func countsTheStepsLeft() {
     #expect(pageSteps(from: 11, to: 75, step: 1) == 64)
     #expect(pageSteps(from: 0.1, to: 0.75, step: 0.05) == 13)

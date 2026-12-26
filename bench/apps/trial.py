@@ -380,6 +380,16 @@ def hidden(app, call, witness):
     return step_by_step(app, call, witness, steps, pressed)
 
 
+def clicked_after_hiding(app, call, _):
+    """Chromium takes itself for the app in front after a click, and once hidden and shown again it dropped the next ones."""
+    steps = [("press", {"name": "Drawing"}), ("set_window", {"state": "hidden"}), ("set_window", {"state": "shown"}), ("press", {"name": "Drawing"})]
+    replies = [call(*step) for step in steps]
+    until = time.time() + 2
+    while len(app.events("canvas")) < 2 and time.time() < until:
+        time.sleep(0.05)
+    return {"status": len(app.events("canvas")) != 2, "out": f"{len(app.events('canvas'))} of 2 clicks: {replies[-1]['out'][:300]}", "error": " ".join(reply["error"] for reply in replies)}
+
+
 def move_unseen(app, call, witness):
     """Hidden meanwhile: at another place it would lie over other windows there."""
     steps = [("set_window", {"state": "hidden"}, "hidden"), ("set_window", {"layout": "center", **own_window(app)}, "hidden"), ("set_window", {"state": "shown"}, "shown")]
@@ -747,11 +757,17 @@ TRIALS = [
     ("picture of a window with a sheet", picture_with_a_sheet, None, {"native"}),
     ("open panel", plan(("press", {"name": "Open Trial…", "window": "Trial AppKit"}), ("press", {"name": "Cancel", "timeout": 8})), said("opened", "cancelled"), {"native"}),
     ("hidden app", hidden, None, ALL),
+    ("hidden app, a click after it", clicked_after_hiding, None, WEB),
     ("wait for text", ("wait_for", {"text": "presses: ", "timeout": 5}), found, ALL - {"native"}),
     # Its other windows may be in front by now.
     ("wait for text", ("wait_for", {"text": "presses: ", "timeout": 5, "window": "Trial Form"}), found, {"native"}),
     ("a plan stopped in the middle", interrupted, None, ALL),
     ("a long read stopped in the middle", interrupted_read, None, {"native"}),
+    # The page listens on the row, on what fills it, and on one of several things in it. They lie far down, and the page stays
+    # scrolled to them, so they come after what needs its top.
+    ("list row that listens itself", ("press", {"name": "Whole Place"}), said("place", "whole"), WEB),
+    ("list row, what fills it listens", ("press", {"role": "Row", "name": "Inner Place"}), said("place", "inner"), WEB),
+    ("list row, a part of it listens", ("press", {"role": "Row", "name": "Part Place Mute"}), said("place", "part"), WEB),
     ("move the window", move_unseen, None, ALL),
     ("put away in the Dock", in_the_dock, None, ALL),
     ("put away in the Dock, a text", dock_text, None, ALL),

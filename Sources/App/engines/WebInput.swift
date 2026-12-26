@@ -14,6 +14,49 @@ func pressableRow(around element: AXUIElement) -> AXUIElement? {
   return row
 }
 
+private let maxFillingDepth = 8
+
+// The innermost of what fills an element whole, each the only child of the one before, that takes a press. A page often
+// listens there: Chromium gives a press to the very element asked, and what is inside a pressed row never hears of it, so
+// the row is only highlighted. From the inside the press reaches everything around it too, as a click does. Nothing that
+// lies beside something else is taken, such as a button at the end of a row.
+func innermostPress<Element>(filling element: Element, children: (Element) -> [Element]?, takesPress: (Element) -> Bool) -> Element? {
+  var current = element, found: Element?
+  for _ in 0..<maxFillingDepth {
+    guard let inside = children(current), inside.count == 1 else { break }
+    current = inside[0]
+    if takesPress(current) { found = current }
+  }
+  return found
+}
+
+func innermostPress(filling element: AXUIElement) -> AXUIElement? {
+  innermostPress(filling: element, children: { attribute($0, kAXChildrenAttribute) as? [AXUIElement] },
+                 takesPress: { actions(of: $0)?.contains(kAXPressAction) == true })
+}
+
+private let maxRowParts = 40
+
+// A row with several things in it tells nothing of which one listens, and answers a press as done either way, so it gets the
+// click a person would make, on its first text, and no press before it: the two together could do the same thing twice. So
+// does a row that offers no press: selecting it is answered as done, and the page hears nothing.
+// Nil where the row is pressed: in a window that shows nothing to click, and in WebKit, which itself looks for what is at
+// the middle of what it presses.
+func clickedPart(ofRow row: AXUIElement, takesPress: Bool, app: AppIdentity) -> AXUIElement? {
+  guard stringAttribute(row, kAXRoleAttribute) == kAXRowRole else { return nil }
+  if takesPress {
+    guard pageEngine(of: row) == .chromium, let window = elementAttribute(row, kAXWindowAttribute), !boolAttribute(window, kAXMinimizedAttribute),
+          NSRunningApplication(processIdentifier: app.pid)?.isHidden == false else { return nil }
+  }
+  var pending = [row]
+  for _ in 0..<maxRowParts {
+    guard let part = pending.popLast() else { break }
+    if stringAttribute(part, kAXRoleAttribute) == kAXStaticTextRole { return part }
+    pending += (attribute(part, kAXChildrenAttribute) as? [AXUIElement] ?? []).reversed()
+  }
+  return row
+}
+
 // A page of WebKit drops clicks in an app that is not active, or takes the first one for a wish to work in it. So the app
 // is told for as long as they take that it is, and which window is its key one; nothing comes to the front. That takes a
 // quarter of a second, in which the page may change, so what lies under the point is checked again at its end.
@@ -46,6 +89,8 @@ func scrollIntoPageView(_ element: AXUIElement, app: AppIdentity) throws {
   let before = frame(of: element)
   guard try performAXAction(element, "AXScrollToVisible") == .success else { return }
   let deadline = cappedDeadline(Date().addingTimeInterval(0.7))
+  // A page of Chromium that nobody sees tells the place from before the scroll until it is asked, which looks like rest.
+  askForChanges(around: element, app: app, until: deadline)
   var last = before
   for _ in 0..<10 {
     guard Date() < deadline, currentConnection()?.stopCause == nil else { break }

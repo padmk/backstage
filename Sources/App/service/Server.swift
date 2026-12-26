@@ -577,6 +577,7 @@ func startServer() {
   signal(SIGPIPE, SIG_IGN)
   guard let server = listen(at: Configuration.socketPath) else { exit(0) }
   StartedHidden.watch()
+  HiddenSinceKey.watch()
 
   Thread.detachNewThread {
     while true {

@@ -37,17 +37,23 @@ func press(_ asked: AXUIElement, app: AppIdentity, name: String?, foreground: Bo
   if let session, let reply = try MenuBarItems.press(asked, app: app, name: name, foreground: foreground, session: session) { return reply }
   // Every element of a page offers a context menu, also plain text, whose press is a click.
   let isInPage = name == nil && pageEngine(of: asked) != nil
-  let element = isInPage ? pressableRow(around: asked) ?? asked : asked
+  let inside = isInPage ? pressableRow(around: asked) ?? innermostPress(filling: asked) : nil
+  var element = inside ?? asked
   var available = actions(of: element).map { offered in isInPage ? offered.filter { !isShowMenuAction($0) } : offered }
   // Qt takes a press of what is in a list and does nothing, while a click selects it.
   if name == nil, isQtElement(element), let parent = elementAttribute(element, kAXParentAttribute), stringAttribute(parent, kAXRoleAttribute) == kAXRowRole { available = [] }
-  if let action = try backgroundPressAction(element, name: name, available: available, reader: MenuReader(appName: app.name)) {
+  let clicked = isInPage && inside == nil && available != nil
+    ? clickedPart(ofRow: element, takesPress: available?.contains(kAXPressAction) == true, app: app) : nil
+  if let clicked {
+    element = clicked
+    try requireNoMenuOpener(element, reader: MenuReader(appName: app.name))
+  } else if let action = try backgroundPressAction(element, name: name, available: available, reader: MenuReader(appName: app.name)) {
     let outcome = try performAXAction(element, action)
     return try pressReply(outcome, name.map { "performing \($0)" } ?? "pressing the element", ["delivery": "accessibility", "action": action])
   }
   // A list row, or the text in one, is selected the way a click would, since background clicks often miss
   // lists such as System Settings' privacy lists.
-  if let selectable = selectableSelfOrRow(element) {
+  if clicked == nil, let selectable = selectableSelfOrRow(element) {
     let outcome = try setAXAttribute(selectable, kAXSelectedAttribute, kCFBooleanTrue)
     guard outcome == .success else { throw axFailure(outcome, "selecting the element") }
     return ["delivery": "accessibility", "action": "select", "verified": boolAttribute(selectable, kAXSelectedAttribute) == true]

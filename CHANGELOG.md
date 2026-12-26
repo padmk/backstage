@@ -66,6 +66,8 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 - Space could open a list of options in a WebKit page of a background app over your work.
 - `scroll` with several pages moved some apps by one, and in a WebKit page it moved the page instead of the list in it.
 - A click or a drag in a web page could land on what covers the element, or beside it when it was out of view. It is refused now.
+- `press` on a row of a web page, as in the sidebar of a chat, could only highlight it and say it was done, when the page listens for clicks on something inside the row. The press or a click goes there now.
+- Clicks in Chrome, Electron and other Chromium apps got lost once the app had been clicked in, hidden and shown again.
 - A sign-in, payment or permission view that macOS puts into another app's window can no longer be operated.
 - The picture of a Chromium or Electron window that others covered whole was the one from before it was covered.
 - `read_text` took a field and the label beside it for two things of the same name.

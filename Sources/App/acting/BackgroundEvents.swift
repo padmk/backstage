@@ -123,6 +123,12 @@ func makeKeyInApp(window: CGWindowID, app: AppIdentity, _ start: EffectStart) th
   guard processForPid(app.pid, &serial) == 0 else { return false }
   let input = ProcessInput(app)
   var focus = windowRecord(kind: 0x0D, window: window)
+  // Only then: the page hears of it as of its window losing the focus.
+  if HiddenSinceKey.forget(app.pid), boolAttribute(AXUIElementCreateApplication(app.pid), kAXFrontmostAttribute) {
+    focus[0x8A] = 0x02
+    _ = try input.postRecord(start) { postEventRecord(serial, focus) == 0 }
+    sleep(seconds: keyRecordSettleSeconds)
+  }
   focus[0x8A] = 0x01
   var posted = try input.postRecord(start) { postEventRecord(serial, focus) == 0 }
   sleep(seconds: keyRecordSettleSeconds)

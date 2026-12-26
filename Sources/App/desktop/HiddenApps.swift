@@ -24,6 +24,29 @@ enum StartedHidden {
   }
 }
 
+// The apps hidden or shown again since their window was last made the key one, by pid. Chromium keeps taking itself for the
+// app in front then, so making its window key again changes nothing for it, and it drops every click (measured on Chrome for
+// Testing 159, macOS 27.3.1).
+enum HiddenSinceKey {
+  private static let pids = Mutex(Set<pid_t>())
+
+  static func add(_ pid: pid_t) { pids.withLock { _ = $0.insert(pid) } }
+  static func forget(_ pid: pid_t) -> Bool { pids.withLock { $0.remove(pid) != nil } }
+
+  static func watch() {
+    let center = NSWorkspace.shared.notificationCenter
+    // Both, since a window can be made key while its app is hidden.
+    for name in [NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
+      center.addObserver(forName: name, object: nil, queue: nil) { notice in
+        if let app = notice.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { add(app.processIdentifier) }
+      }
+    }
+    center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: nil) { notice in
+      if let app = notice.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { _ = forget(app.processIdentifier) }
+    }
+  }
+}
+
 private let sheetTools: Set<String> = ["press", "press_key"]
 // A page of WebKit takes keys only in a main window, which no window of a hidden app becomes.
 private let keyTools: Set<String> = ["press_key", "type_text", "set_value"]

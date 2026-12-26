@@ -21,6 +21,7 @@ second line</textarea></label> <div id="rich" role="textbox" aria-label="Rich" c
 <div class="row"><span id="handle">Handle</span><span id="target">Target</span></div>
 <div class="row" style="position:relative;width:150px;height:26px"><button id="under">Under Layer</button><div id="layer" style="position:absolute;inset:0"></div></div>
 <div class="row"><span id="place"><button id="shy">Shy Button</button></span> <button id="go" style="width:90px">Go On</button></div>
+<div class="row" role="tree" aria-label="Places"><div role="treeitem" tabindex="-1" id="whole">Whole Place</div> <div role="treeitem" tabindex="-1"><div id="inner">Inner Place</div></div> <div role="treeitem" tabindex="-1"><span id="part">Part Place</span> <button id="mute">Mute</button></div></div>
 <div class="row" style="margin-top:1200px"><span id="far">Far Target</span></div>
 <script>
 const $ = id => document.getElementById(id)
@@ -67,6 +68,8 @@ for (const name of ["Alpha", "Beta", "Gamma"]) {
   const row = document.createElement("span"), button = document.createElement("button")
   row.setAttribute("role", "group"); row.append(name + " ", button); button.textContent = "Remove"; button.onclick = () => log("removed", name); $("rows").append(row, " ")
 }
+for (const place of ["whole", "inner", "part"]) $(place).onclick = () => log("place", place)
+$("mute").onclick = () => log("mute")
 $("open").onclick = () => { $("dialog").showModal(); log("dialog", "open") }
 $("close").onclick = () => { $("dialog").close(); log("dialog", "closed") }
 $("tab1").onclick = () => { $("pane").innerHTML = "Inside First" }
