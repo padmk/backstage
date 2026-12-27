@@ -183,6 +183,8 @@ An action reply says how it was delivered and what the helper saw afterwards:
 - `verified` is true only for a checked result, such as a value read back. An accepted press, a posted event and a change somewhere in the tree are insufficient on their own.
 - `state`: the change in the area last read, or `unknown` with the reason.
 
+**Navigation after a link.** A browser can report the old page as loaded until the server answers. For a press on a web link, inspect the browser toolbar in the last read for a Stop control. Chrome may keep the Reload title and change only the description in its custom content. Without that signal, unchanged content or a focus update on the old page warrants a qualified warning. Keep the actual changes and any limit note, and never retry the press. A plan reports this for its last effective action. Picture-only input on a locked screen has no link role or toolbar attributes.
+
 **Why report instead of assume.** An agent that believes an action worked when it did not goes on to act on a state that does not exist, and the mistakes compound. An agent told "sent, not confirmed" takes a screenshot or reads again. So every reply states what was observed, and nothing retries by itself: a retried click, message or event creates a duplicate.
 
 ## Ready operations

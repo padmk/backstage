@@ -248,6 +248,7 @@ private func runGroup(_ group: [Step], query: String, session: AgentSession, con
       var acted = false
       var failure: JSON?
       var latest: LatestAction?
+      var link: AXUIElement?
       do {
         for step in group {
           if step.isAction { latest?.pause() }
@@ -280,7 +281,7 @@ private func runGroup(_ group: [Step], query: String, session: AgentSession, con
             acted = true
             latest?.read = prepared.baseline
             let press = PressEvidence(prepared, app: app, session: session)
-            var reply = try performAction(prepared, app: app, session: session) { shown.beginForAction(prepared.tool, app: app) }
+            var reply = try performAction(prepared, app: app, session: session, link: &link) { shown.beginForAction(prepared.tool, app: app) }
             // An error the app answered a press with is settled by what only this press explains. Any other change may come
             // from an earlier step or the app itself, and the next step would act on a guess.
             if reply[appErrorKey] != nil, let press, press.showsEffect(waiting: pressEffectSeconds) { reply[appErrorKey] = nil }
@@ -295,7 +296,7 @@ private func runGroup(_ group: [Step], query: String, session: AgentSession, con
       }
       focusReturned = view.restore(from: app.pid) || focusReturned
       // Without an effect there is nothing to report but the failure.
-      let state = !connection.effectBegan ? nil : actedLocked ? lockedChange(app: app, session: session, since: lockedBefore) : acted ? observeChange(app: app, session: session, watch: watch, before: before, didNothing: latest == nil, latest: latest?.read) : nil
+      let state = !connection.effectBegan ? nil : actedLocked ? lockedChange(app: app, session: session, since: lockedBefore) : acted ? observeChange(app: app, session: session, watch: watch, before: before, didNothing: latest == nil, latest: latest?.read, link: link) : nil
       return (app.name, state, focusReturned, failure)
     }
   } }

@@ -2,12 +2,34 @@
 // passed at its start: one the app may no longer be read for reports nothing it saw.
 
 @testable import App
+import ApplicationServices
 import Darwin
 import Foundation
 import Testing
 
 @Suite struct ObservationGateTests {
   private let before = Baseline(read: LastRead(request: [:], root: nil, lines: ["1 Window \"Secret\""], isPartial: false), isAgents: true, windows: "")
+
+  // A refused report shows nothing, so a number must not come to stand for what only that report saw.
+  @Test(arguments: [2, 3]) func aLateRefusalAfterALinkAcknowledgesNothing(refusedFrom: Int) throws {
+    let pid = getpid(), session = AgentSession(), element = AXUIElementCreateApplication(pid)
+    let app = AppIdentity(pid: pid, bundleId: "test.process", name: "Child", processStart: processStart(of: pid), path: nil)
+    let old = ElementAttributes(values: [kAXTitleAttribute: "Row A" as NSString])
+    let number = try #require(session.table.number(for: element, pid: pid, shownToAgent: true, attributes: old))
+    let baseline = Baseline(read: LastRead(request: [:], root: nil, lines: ["\(number) Row \"A\""], isPartial: false), isAgents: true, windows: "")
+    var checks = 0
+    let report = observeChange(
+      app: app, session: session, watch: nil, before: baseline, didNothing: true, link: element,
+      checkRefusal: { _, _, _ in checks += 1; return checks >= refusedFrom ? "cancelled" : nil },
+      readWindow: { _, _, _, _ in
+        let tree = RenderedTree(lines: ["\(number) Row \"B\""], partialReason: nil, fingerprints: [number: fingerprint(of: element)], cutAtLimit: false)
+        return WindowRead(header: "", tree: tree, root: nil, mayBeOld: false)
+      },
+      readWindows: { _ in "" })
+    // try?: the assertion below checks that a withheld fingerprint still fails the lookup.
+    let accepted = (try? session.table.element(number, pid: pid)) != nil
+    #expect(accepted == (report["unknown"] == nil))
+  }
 
   // Never available to agents, as an app the user excludes meanwhile is.
   @Test func anAppAgentsMayNotUseIsNotReadForTheReport() {

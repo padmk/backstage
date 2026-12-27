@@ -324,13 +324,14 @@ private func isWhereItActs(_ last: LastRead, app: AppIdentity, params: JSON, ses
 // Runs an action, then reports what changed, so the agent sees the effect and no action claims a success it did not
 // observe. After the first change it waits until the app stays the same for a moment, so a spinner or a half-drawn
 // view is not reported as the result.
-func acting(app: AppIdentity, session: AgentSession, before: Baseline?, _ action: () throws -> JSON) throws -> JSON {
+func acting(app: AppIdentity, session: AgentSession, before: Baseline?, _ action: (inout AXUIElement?) throws -> JSON) throws -> JSON {
   let view = UsersView.now()
   let watch = ChangeWatch(app: app)
   return try view.keptClear(of: { app.pid }) {
-    var result = try action()
+    var link: AXUIElement?
+    var result = try action(&link)
     if view.restore(from: app.pid) { result["focus_returned"] = true }
-    return try actionReport(result, state: observeChange(app: app, session: session, watch: watch, before: before, didNothing: result["delivery"] as? String == "unchanged"))
+    return try actionReport(result, state: observeChange(app: app, session: session, watch: watch, before: before, didNothing: result["delivery"] as? String == "unchanged", link: link))
   }
 }
 
@@ -399,7 +400,7 @@ func actionReport(_ delivery: JSON, state: JSON) throws -> JSON {
   let differs = result["value"] != nil
   if state["changed"] as? Bool == true, result["verified"] as? Bool == false, !differs, result["note"] == nil { result["verified"] = nil }
   if differs, result["verified"] as? Bool == false { result["note"] = "The element shows another value than the one given." }
-  if result["verified"] as? Bool == false, result["note"] == nil, state["changed"] as? Bool != true {
+  if result["verified"] as? Bool == false, result["note"] == nil, state["changed"] as? Bool != true, state["settled"] as? Bool != false {
     if result["delivery"] as? String == "pointer_event" {
       result["note"] = "The pointer event was posted, but no effect was seen. Check the window with screenshot before retrying. Custom views can change without reporting it or ignore input while inactive."
     } else {
@@ -459,7 +460,7 @@ func trimmingCutEnds(before: [String], after: [String]) -> (before: [String], af
 // can end with everything as it was before.
 func observeChange(
   app: AppIdentity, session: AgentSession, watch: ChangeWatch?, before baseline: Baseline?,
-  didNothing: Bool = false, latest: LastRead? = nil,
+  didNothing: Bool = false, latest: LastRead? = nil, link: AXUIElement? = nil,
   checkRefusal: (AppIdentity, AgentSession, JSON) -> String? = observationRefusal,
   readWindow: (AppIdentity, JSON, AgentSession, TimeInterval) throws -> WindowRead = { app, params, session, seconds in
     try readTree(app: app, params: params, session: session, shownToAgent: false, seconds: seconds, includeHeader: false)
@@ -485,6 +486,7 @@ func observeChange(
   var afterCut = last.cutAtLimit
   var completeReads = 0
   var afterFingerprints: [Int: [String?]] = [:]
+  var linkNodes: [TreeNode] = []
   var lastChange: Date?
   var settled = true
   var lastRead = started
@@ -547,6 +549,7 @@ func observeChange(
     (afterRoot, isOld) = (read.root, read.mayBeOld)
     afterCut = read.tree.cutAtLimit
     afterFingerprints = read.tree.fingerprints
+    if link != nil { linkNodes = read.tree.nodes }
     // An unchanged delivery needs only one complete read, even if unrelated UI changed meanwhile.
     if didNothing { break }
     let waited = now.timeIntervalSince(started)
@@ -561,6 +564,8 @@ func observeChange(
       break
     }
   }
+  // Asks the browser too, so it comes before the last check and before anything counts as shown.
+  let loading = link != nil && settled && browserShowsStop(in: linkNodes)
   // The reads may have taken seconds; what they saw is shown only if the app may still be read now.
   if let refusal = checkRefusal(app, session, last.request) {
     return ["unknown": true, "reason": "Changes cannot be reported: \(refusal)"] as JSON
@@ -580,6 +585,9 @@ func observeChange(
   if !settled {
     state["settled"] = false
     state["note"] = "The app was still changing or showed a busy indicator after \(Int(settleLimitSeconds)) s. Read the state again before relying on it."
+  }
+  if let link, settled {
+    reportNavigation(in: &state, loading: loading, linkStillShown: linkNodes.contains { CFEqual(link, $0.element) })
   }
   if baseline.isAgents {
     remember(LastRead(request: last.request, root: afterRoot, lines: after, isPartial: afterCut, cutAtLimit: afterCut,

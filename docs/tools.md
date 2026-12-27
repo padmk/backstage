@@ -163,7 +163,7 @@ In a panel for opening or saving files, `type_text` without a target writes the 
   - `updated` (elements that say something else now, by their new line), `added` and `removed`, each at most 40 lines; `more_changes: true` means one was cut.
   - `new_window`: another window is in front, with its first lines. `windows`: the app's windows, when they changed.
   - `renumbered`: elements that only got a new number; use that one. `reordered: true`: lines changed places.
-  - `settled: false`: the app was still changing. `unknown: true` with a `reason`: it could not be read, so nothing is claimed.
+  - `settled: false`: the app was still changing. After a web link the browser may still be loading the destination, even if focus changed. Follow the note and `wait_for` the expected content before continuing. `unknown: true` with a `reason`: it could not be read, so nothing is claimed.
 - `verified: false` with `value`: the element was read back and shows another value than the one given, for example a number the app limited. A plan stops there with `value_differs`.
 - `app_error`: the app answered with an error although a change showed, as SwiftUI apps do when a press opens a sheet. Without a visible change the reply is `outcome_unknown`. A plan goes on after such an error only when the control itself changed or went away, or a window or sheet of the app came or went, since any other change may have another cause.
 - `focus_returned: true`: the app came forward by itself and the user got the focus back.

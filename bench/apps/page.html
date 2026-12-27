@@ -81,5 +81,11 @@ $("canvas").onclick = () => log("canvas")
 let dragging = false
 $("handle").onpointerdown = () => { dragging = true; log("handle") }
 document.onpointerup = e => { if (dragging) { dragging = false; const box = $("target").getBoundingClientRect(); log("drag", e.clientX > box.left && e.clientX < box.right && e.clientY > box.top && e.clientY < box.bottom ? "target" : "missed") } }
+if (location.protocol === "http:") {
+  const slow = document.createElement("a")
+  slow.href = "/slow"
+  slow.textContent = "Slow destination"
+  document.body.append(slow)
+}
 log("ready")
 </script></body></html>

@@ -329,8 +329,8 @@ func recordAudio(app: AppIdentity, params: JSON, session: AgentSession, connecti
       try requireSameProcess(app)
       try requireScreenUnlocked("record_audio", params: params, app: app, session: session)
       try requireAccessibility(for: app)
-      result["press"] = try acting(app: app, session: session, before: baseline(app: app, params: press.params, session: session, given: press.baseline)) {
-        try performAction(press, app: app, session: session)
+      result["press"] = try acting(app: app, session: session, before: baseline(app: app, params: press.params, session: session, given: press.baseline)) { link in
+        try performAction(press, app: app, session: session, link: &link)
       }
     }
     while Date().timeIntervalSince(started) < limit {

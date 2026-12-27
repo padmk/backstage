@@ -329,6 +329,29 @@ struct LiveForegroundTests {
 
 @Suite(.serialized, .enabled(if: live, "LIVE=1 runs the live test against the installed app"))
 struct LiveTests {
+  @Test(.timeLimit(.minutes(1)))
+  func aPressReportsOnlyWhatTheReadCouldSee() throws {
+    let fixture = try Fixture()
+    let server = try LiveServer()
+    let button = try number(of: "Press Me", in: server.read())
+    // The full window contains the counter. A read cut at the first line needs a fresh baseline.
+    let limited = try server.read(["max_elements": 1])
+    try #require(limited.contains("[Partial:"))
+    func press() throws -> Object {
+      let reply = textOf(try server.call("press", ["element": button]))
+      let state = try #require(parseLine(reply)?["state"] as? Object)
+      #expect(state["unknown"] == nil)
+      return state
+    }
+    #expect(try press()["changed"] as? Bool == true)
+    // The button on its own does not show the counter, even though the press worked.
+    let part = try server.read(["root": button])
+    try #require(part.contains("Press Me") && !part.contains("presses:"))
+    #expect(try press()["changed"] as? Bool == false)
+    #expect(fixture.events("press").count == 2)
+    #expect(fixture.events("press").allSatisfy { $0["active"] as? Bool == false })
+  }
+
   @Test(.timeLimit(.minutes(5)))
   func operatesTheFixtureInTheBackground() throws {
     let fixture = try Fixture()

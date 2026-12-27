@@ -273,3 +273,40 @@ import Testing
     #expect(render(chain(3), root: 800_000, table: full).partialReason == usedUpNumbers)
   }
 }
+
+@Suite struct NavigationReportTests {
+  @Test func aChromeButtonWithTheSameLabelCanNowStopTheLoad() throws {
+    func content(_ text: String) throws -> Data {
+      try PropertyListSerialization.data(fromPropertyList: ["$objects": ["$null", "description", text]], format: .binary, options: 0)
+    }
+    #expect(try stopLoadingInCustomContent(content("Stop loading this page")))
+    #expect(try !stopLoadingInCustomContent(content("Reload this page")))
+    #expect(!stopLoadingInCustomContent(Data("Stop loading this page".utf8)))
+  }
+
+  @Test func aLinkCanChangeFocusBeforeTheDestinationArrives() {
+    var focus: JSON = ["changed": true, "updated": ["3 Link focused"]]
+    reportNavigation(in: &focus, loading: false, linkStillShown: true)
+    #expect(focus["settled"] as? Bool == false && focus["changed"] as? Bool == true)
+    #expect((focus["note"] as? String)?.contains("may still be loading") == true)
+    var unchanged: JSON = ["changed": false]
+    reportNavigation(in: &unchanged, loading: false, linkStillShown: false)
+    #expect(unchanged["settled"] as? Bool == false)
+    var cut: JSON = ["changed": false, "note": "Limited read."]
+    reportNavigation(in: &cut, loading: true, linkStillShown: false)
+    #expect((cut["note"] as? String)?.hasPrefix("Limited read. The browser is still loading") == true)
+    #expect(cut["changed"] as? Bool == false)
+  }
+
+  @Test func aNewPageOrAChangedListDoesNotByItselfMeanLoading() {
+    var page: JSON = ["changed": true, "updated": ["3 Heading"]]
+    reportNavigation(in: &page, loading: false, linkStillShown: false)
+    #expect(page["settled"] == nil)
+    reportNavigation(in: &page, loading: false, linkStillShown: true)
+    #expect(page["settled"] == nil)
+    page["updated"] = ["3 Link focused"]
+    page["added"] = ["4 Heading"]
+    reportNavigation(in: &page, loading: false, linkStillShown: true)
+    #expect(page["settled"] == nil)
+  }
+}

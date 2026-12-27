@@ -16,6 +16,8 @@ python3 bench/apps/trial.py native webkit electron chrome qt --runtimes <folder>
 
 `--runtimes` names a folder with `electron/node_modules/electron` and `qt/.venv` (PySide6). The others need none. `--only <text>` runs some of the trials. `--full-screen` adds one that switches Spaces and takes the front for some seconds, so it needs the consent of whoever uses the Mac. Somebody may use the Mac meanwhile: a pointer that moves with real input, and another app that comes up within a second of it, count as theirs. Only the full screen trial ends when somebody touches the Mac.
 
+The Chrome trial includes a link whose local server waits three seconds before responding. It checks that the press warns about loading, the server sees a single request and `wait_for` finds the destination. Run it with `--only "first read" --only "slow destination" --only close`.
+
 ### Shorter runs
 
 ```sh

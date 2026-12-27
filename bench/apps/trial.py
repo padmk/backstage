@@ -181,10 +181,17 @@ class App:
 
         class Page(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
+                if self.path == "/slow":
+                    with open(log, "a") as file:
+                        file.write(json.dumps({"event": "request", "detail": self.path}) + "\n")
+                    time.sleep(3)
+                    page = b"<title>Trial destination</title><p>Slow destination arrived</p>"
+                else:
+                    page = (HERE / "page.html").read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
                 self.end_headers()
-                self.wfile.write((HERE / "page.html").read_bytes())
+                self.wfile.write(page)
 
             def do_POST(self):
                 entry = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -295,6 +302,21 @@ def plain_spaces(details):
 def said(event, wanted=None):
     """The call went well and the app logged the event during it, last with this detail."""
     return lambda app, reply: reply["status"] == 0 and bool(app.events(event)) and wanted in (None, str(app.events(event)[-1]))
+
+
+def slow_link(app, call, _):
+    reply = call("press", {"name": "Slow destination", "role": "Link"})
+    if not reply["status"]:
+        reply["arrived"] = call("wait_for", {"text": "Slow destination arrived", "timeout": 8})
+    return reply
+
+
+def loading_reported(app, reply):
+    if reply["status"] or reply["arrived"]["status"]:
+        return False
+    state = json.loads(reply["out"]).get("state", {})
+    return (app.events("request") == ["/slow"] and state.get("settled") is False
+            and "loading" in state.get("note", "") and found(app, reply["arrived"]))
 
 
 def pressed(app, reply):
@@ -775,6 +797,7 @@ TRIALS = [
     ("put away in the Dock, formatted text is refused", ("set_value", {"name": "Rich", "value": "from the Dock"}), refused("action_failed", "in the Dock"), {"electron", "chrome"}),
     ("put away in the Dock, a slider", dock_slider, None, ALL),
     ("full screen", full_screen, None, ALL),
+    ("a link to a slow destination", slow_link, loading_reported, {"chrome"}),
     ("close", ("close", {"quit": True}), None, ALL),
 ]
 
@@ -794,7 +817,7 @@ QUICK = {
     "windows": ("hidden ", "picture of a hidden", "show behind", "minimized", "window on another Space", "move the window",
                 "popover", "dialog", "save panel", "picture of a window with a sheet", "open panel", "put away in the Dock"),
     "dock": ("hidden app", "move the window", "put away in the Dock"),
-    "wait": ("control that", "wait for", "wait in", "a plan stopped", "a long read stopped"),
+    "wait": ("a link to a slow destination", "control that", "wait for", "wait in", "a plan stopped", "a long read stopped"),
     "cancel": ("a plan stopped", "a long read stopped"),
 }
 

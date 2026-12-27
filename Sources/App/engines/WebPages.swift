@@ -198,3 +198,46 @@ func findPageArea(in window: AXUIElement, until deadline: Date) -> PageLookup {
   }
   return .absent
 }
+
+// Until the first response byte arrives Chromium can keep the old page with AXLoaded true.
+// Its native reload button switches to Stop in custom content while the visible label stays Reload.
+func browserShowsStop(in nodes: [TreeNode]) -> Bool {
+  var toolbarDepth: Int?
+  var pageDepth: Int?
+  for node in nodes {
+    if let depth = pageDepth, node.depth > depth { continue }
+    pageDepth = nil
+    if node.role == "AXWebArea" { pageDepth = node.depth; continue }
+    if let depth = toolbarDepth, node.depth <= depth { toolbarDepth = nil }
+    if node.role == kAXToolbarRole { toolbarDepth = node.depth; continue }
+    guard toolbarDepth != nil, node.role == kAXButtonRole else { continue }
+    if node.identifier == "ReloadButton", node.names.contains(where: isStopLoading) { return true }
+    guard node.names.contains("Reload"), currentConnection()?.stopCause == nil,
+          let data = attribute(node.element, "AXCustomContent") as? Data else { continue }
+    if stopLoadingInCustomContent(data) { return true }
+  }
+  return false
+}
+
+private func isStopLoading(_ label: String) -> Bool {
+  ["stop", "stop loading", "stop loading this page"].contains(label.lowercased())
+}
+
+func stopLoadingInCustomContent(_ data: Data) -> Bool {
+  // Look only at strings. Never instantiate objects from another process's keyed archive.
+  guard data.count <= 16_384, let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+        let objects = plist["$objects"] as? [Any] else { return false }
+  return objects.compactMap { $0 as? String }.contains(where: isStopLoading)
+}
+
+// A browser with no loading signal can still report a focus change on the old page.
+func reportNavigation(in state: inout JSON, loading: Bool, linkStillShown: Bool) {
+  let focusMoved = linkStillShown && (state["updated"] as? [String])?.contains(where: { $0.contains(" Link ") && $0.contains(" focused") }) == true
+    && state["added"] == nil && state["removed"] == nil
+    && state["windows"] == nil && state["new_window"] == nil && state["reordered"] == nil && state["more_changes"] == nil
+  guard loading || state["changed"] as? Bool == false || focusMoved else { return }
+  let message = loading ? "The browser is still loading a page." : "The link may still be loading."
+  let note = message + " Wait for the destination with wait_for before acting on the old page. Do not press again."
+  state["settled"] = false
+  state["note"] = [state["note"] as? String, note].compactMap { $0 }.joined(separator: " ")
+}

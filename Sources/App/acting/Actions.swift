@@ -261,17 +261,22 @@ private func findOpener(_ query: TargetQuery, app: AppIdentity, params: JSON, se
 
 // Runs one action without reporting its effect, which the caller does once for one action or a plan.
 // `showing` shows a hidden app for it, once nothing speaks against the action any more.
-func performAction(_ prepared: PreparedAction, app: AppIdentity, session: AgentSession, showing: () -> Void = {}) throws -> JSON {
+func performAction(_ prepared: PreparedAction, app: AppIdentity, session: AgentSession, link: inout AXUIElement?, showing: () -> Void = {}) throws -> JSON {
   // Reading the state before the action takes time too.
   try requireStillUsable(app, for: prepared, session: session)
   try requireUserNotWorking(in: app)
   try requireScreenStillFree(prepared.params, session: session)
   try prepared.pictured?.requireUnchanged()
+  var pressedLink: AXUIElement?
   var window = prepared.pictured?.element
   for key in ["element", "from_element", "to_element"] {
     guard let number = prepared.params[key] as? Int else { continue }
     let element = try session.table.element(number, pid: app.pid)
     window = window ?? elementAttribute(element, kAXWindowAttribute)
+    if prepared.tool == "press", ["Press", kAXPressAction].contains(prepared.params["action"] as? String ?? "Press"),
+       stringAttribute(element, kAXRoleAttribute) == "AXLink", pageEngine(of: element) != nil {
+      pressedLink = element
+    }
   }
   if let number = window.flatMap(windowNumber(of:)) { session.lock.withLock { session.actedWindows[app.pid] = number } }
   try currentConnection()?.throwIfStopped()
@@ -280,6 +285,7 @@ func performAction(_ prepared: PreparedAction, app: AppIdentity, session: AgentS
   // The agent's own press, key or click may move the cursor, which then counts.
   if ["press", "press_key", "click_at", "drag"].contains(prepared.tool) { takeSelection(in: app, of: session) }
   var reply = try perform(prepared, app: app, session: session, written: written)
+  if reply["delivery"] as? String != "unchanged" { link = pressedLink }
   if ["set_value", "type_text"].contains(prepared.tool), let number = prepared.params["element"] as? Int {
     // try?: a field that is gone or something else since leaves Return to the focus.
     let field = try? session.table.element(number, pid: app.pid)

@@ -29,7 +29,7 @@
 
 - **By name, in one call.** `press` with `name: "Save"`, `set_value` with `name: "Title"`: no reading the window first, and a control that shows up later is waited for. `run_actions` runs up to 30 such steps, across apps, and reports their combined effect once.
 - **Background input.** Agents press buttons, fill forms, use file dialogs and run menu commands while you work in another app. One that is about to work where you are typing waits for you to pause. If something can only be done in front, the agent needs your permission to interrupt.
-- **Says what happened, not what it hopes.** Every action reports what changed once the app settled, or says plainly that it could not tell. Nothing is retried by itself.
+- **Says what happened, not what it hopes.** Every action reports what changed once the app settled, or says plainly that it could not tell. After a web link, the reply can warn that the old page is still visible. Nothing is retried by itself.
 - **Ready operations for well-known apps.** Read WhatsApp chats and the Messages history, find and export photos, add reminders and events, search notes and mail, fill Numbers cells: typed operations that run while the app is hidden or closed, most of them also on a locked screen, and that read their result back.
 - **Knows any app.** `describe_app` shows on one page what works in an app: operations, every menu command with its shortcut, hints, and what agents noted in earlier sessions.
 - **Sees what has no elements.** In canvases, remote desktops and other custom views, a name is looked for in the window's picture, on this Mac, and clicked there.

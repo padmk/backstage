@@ -234,8 +234,8 @@ private func performAppRequest(_ appMethod: AppMethod, app: AppIdentity, params:
       let before = baseline(app: app, params: prepared.params, session: session, given: prepared.baseline)
       let shown = ShownForRequest(app)
       defer { shown.end() }
-      return try acting(app: app, session: session, before: before) {
-        try performAction(prepared, app: app, session: session) { shown.beginForAction(prepared.tool, app: app) }
+      return try acting(app: app, session: session, before: before) { link in
+        try performAction(prepared, app: app, session: session, link: &link) { shown.beginForAction(prepared.tool, app: app) }
       }
     }
   }
