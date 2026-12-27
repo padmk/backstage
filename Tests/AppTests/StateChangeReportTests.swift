@@ -7,6 +7,34 @@ import Foundation
 import Testing
 
 @Suite struct StateChangeReportTests {
+  @Test func identicalCutReadsStillReportAChangeOfWindows() {
+    let rows = ["1 List", "  2 Row A"]
+    let read = LastRead(request: [:], root: nil, lines: rows, isPartial: true, cutAtLimit: true)
+    let baseline = Baseline(read: read, isAgents: true, windows: "Main")
+    let report = stateReport(baseline, after: rows, sameRoot: true, cut: true, windows: "Main, Inspector")
+    #expect(report.inPart && report.shown.isEmpty)
+    #expect(report.state["changed"] as? Bool == true)
+    #expect(report.state["windows"] as? String == "Main, Inspector")
+    #expect(report.state["note"] != nil)
+  }
+
+  @Test func anExtraCopyOfARenumberedRowCanLeaveTheOriginalRowsInOrder() {
+    let before = ["1 Row A", "2 Row B", "3 Row A"]
+    let inserted = ["4 Row A", "5 Row A", "6 Row B", "7 Row A"]
+    let moved = ["4 Row A", "5 Row A", "7 Row A", "6 Row B"]
+    #expect(changeReport(before: before, after: inserted)["reordered"] == nil)
+    #expect(changeReport(before: before, after: moved)["reordered"] as? Bool == true)
+  }
+
+  @Test func reversingARenumberedListReportsTheMoveEvenPastTheReplyLimit() {
+    let before = (1...defaultMaxElements).map { "\($0) Row Item \($0)" }
+    let after = (1...defaultMaxElements).reversed().map { "\(defaultMaxElements + $0) Row Item \($0)" }
+    let report = changeReport(before: before, after: after)
+    #expect(report["reordered"] as? Bool == true)
+    #expect(report["more_renumbered"] as? Bool == true)
+    #expect(report["renumbered"] as? [String] == Array(after.prefix(40)))
+  }
+
   @Test func anElementThatOnlyGotANewNumberIsNoChangeAndComesBackWithItsNewNumber() {
     let before = ["1 Window \"Settings\"", "  2 Button \"General\" [Press]", "  3 CheckBox \"Dark\" value=\"0\""]
     let after = ["1 Window \"Settings\"", "  14 Button \"General\" [Press]", "  15 CheckBox \"Dark\" value=\"0\""]

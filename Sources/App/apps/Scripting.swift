@@ -81,17 +81,9 @@ private func reportingChange<Value>(_ child: ChildRun, target: String, details g
   let marks = lines.filter { $0.hasPrefix(changeMarker) }
   let errors = lines.filter { !$0.hasPrefix(changeMarker) }.joined(separator: "\n")
   do {
-    switch child.end {
-    case .timedOut: throw HelperError(code: "timeout", message: "\(target) did not answer within \(Int(child.timeout)) seconds.")
-    case .interrupted: throw HelperError(code: "interrupted", message: "The request was cancelled while \(target) was working, so it was stopped.")
-    case .outputHeldOpen: throw outputHeldOpen(target)
-    case .leftRunning: throw leftRunning(target)
-    case .outOfTime: throw outOfTime(target)
-    case .unstoppable: throw unstoppable(target, pid: child.pid)
-    case .exited:
-      guard child.status == 0 else { throw scriptFailure(errors, target: target) }
-      return try result()
-    }
+    try child.requireExit(for: target)
+    guard child.status == 0 else { throw scriptFailure(errors, target: target) }
+    return try result()
   } catch let error as HelperError {
     guard let mark = marks.last, error.code != "outcome_unknown" else { throw error }
     var details = mark.dropFirst(changeMarker.count).trimmingCharacters(in: .whitespaces)
@@ -105,7 +97,7 @@ private func reportingChange<Value>(_ child: ChildRun, target: String, details g
 }
 
 // How a child of the helper ended, with what it wrote.
-struct ChildRun {
+private struct ChildRun {
   // outputHeldOpen: it exited, but a process it started kept its output open, so what it wrote is not known.
   // leftRunning: it exited, but a process it started in its group still ran and was stopped, maybe mid-work.
   // outOfTime: it was stopped at the request's deadline, before its own limit.
@@ -117,20 +109,26 @@ struct ChildRun {
   let errors: String
   let timeout: TimeInterval
   let pid: pid_t
+
+  // Both callers need a complete result. They interpret a nonzero exit status differently.
+  func requireExit(for target: String) throws {
+    switch end {
+    case .timedOut: throw HelperError(code: "timeout", message: "\(target) did not answer within \(Int(timeout)) seconds.")
+    case .interrupted: throw HelperError(code: "interrupted", message: "The request was cancelled while \(target) was working, so it was stopped.")
+    case .outputHeldOpen: throw outputHeldOpen(target)
+    case .leftRunning: throw leftRunning(target)
+    case .outOfTime: throw outOfTime(target)
+    case .unstoppable: throw unstoppable(target, pid: pid)
+    case .exited: return
+    }
+  }
 }
 
 // Runs a child of the helper, which macOS treats as acting for the helper, and kills it when it overruns.
 func runProcess(_ path: String, _ arguments: [String], input: Data? = nil, target: String, timeout: TimeInterval) throws -> (status: Int32, output: String, errors: String) {
   let child = try runChild(path, arguments, input: input, target: target, timeout: timeout)
-  switch child.end {
-  case .timedOut: throw HelperError(code: "timeout", message: "\(target) did not answer within \(Int(timeout)) seconds.")
-  case .interrupted: throw HelperError(code: "interrupted", message: "The request was cancelled while \(target) was working, so it was stopped.")
-  case .outputHeldOpen: throw outputHeldOpen(target)
-  case .leftRunning: throw leftRunning(target)
-  case .outOfTime: throw outOfTime(target)
-  case .unstoppable: throw unstoppable(target, pid: child.pid)
-  case .exited: return (child.status, child.output, child.errors)
-  }
+  try child.requireExit(for: target)
+  return (child.status, child.output, child.errors)
 }
 
 // How long a child that was told to stop has to end before it is killed, and to be gone after that.
@@ -140,7 +138,7 @@ private let killGraceSeconds = 2.0
 // Throws only when the child did not start; once it has, how it ended comes back with what it wrote so far. A child
 // that overruns or is cancelled is stopped before this returns, and so is what it started in its process group when
 // it ends, so neither outlives the request and the app's lock that it ran under: see `stopChild` and `endGroup`.
-func runChild(_ path: String, _ arguments: [String], input: Data? = nil, target: String, timeout: TimeInterval) throws -> ChildRun {
+private func runChild(_ path: String, _ arguments: [String], input: Data? = nil, target: String, timeout: TimeInterval) throws -> ChildRun {
   let output = Pipe()
   let errors = Pipe()
   let inputPipe = input.map { _ in Pipe() }

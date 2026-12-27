@@ -238,11 +238,12 @@ enum TreeDifference: Equatable {
 
 // How a read differs from the last read of the same place, line by line with their numbers.
 func treeDifference(before: [String], after: [String]) -> TreeDifference {
+  if before == after { return .none }
   let beforeSet = Set(before)
   let afterSet = Set(after)
   let added = after.filter { !beforeSet.contains($0) }
   let removed = before.filter { !afterSet.contains($0) }
-  if added.isEmpty, removed.isEmpty { return before == after ? .none : .whole }
+  if added.isEmpty, removed.isEmpty { return .whole }
   guard added.count + removed.count < after.count, !linesReordered(before: before, after: after) else { return .whole }
   return .lines(added.map { "+ \($0)" } + removed.map { "- \($0)" })
 }
@@ -443,12 +444,13 @@ func observationRefusal(app: AppIdentity, session: AgentSession, request: JSON) 
 // The lines of two reads of which at least one ends at its element limit. What an insertion pushed past the limit, or a
 // removal pulled in, shows as a run of unmatched lines at the end of one of them; that run says nothing about a change.
 func trimmingCutEnds(before: [String], after: [String]) -> (before: [String], after: [String]) {
-  let known = Set(content(of: before)), now = Set(content(of: after))
-  func trimmed(_ lines: [String], against other: Set<String>) -> [String] {
-    let kept = content(of: lines).lastIndex(where: other.contains).map { $0 + 1 } ?? lines.count
-    return Array(lines.prefix(kept))
+  let old = content(of: before), new = content(of: after)
+  let shared = Set(old).intersection(new)
+  func trimmed(_ lines: [String], _ text: [String]) -> [String] {
+    guard let last = text.lastIndex(where: shared.contains), last + 1 < lines.count else { return lines }
+    return Array(lines[...last])
   }
-  return (trimmed(before, against: now), trimmed(after, against: known))
+  return (trimmed(before, old), trimmed(after, new))
 }
 
 // `watch` was made before the action, so it holds what the app reported while the action ran.
@@ -474,10 +476,11 @@ func observeChange(
   let mintedFrom = session.table.nextFreeNumber
   var shownNumbers = Set<Int>()
   defer { session.table.forget(numbersFrom: mintedFrom, pid: app.pid, keeping: shownNumbers) }
-  let before = Set(content(of: last.lines))
-  let start = latest.flatMap { !$0.isPartial && $0.covers(last.request, root: last.root) ? $0.lines : nil } ?? last.lines
-  var after = start
-  var afterContent = content(of: start)
+  let initialContent = content(of: last.lines)
+  let before = Set(initialContent)
+  let start = latest.flatMap { !$0.isPartial && $0.covers(last.request, root: last.root) ? $0.lines : nil }
+  var after = start ?? last.lines
+  var afterContent = start.map(content(of:)) ?? initialContent
   var afterRoot = last.root, isOld = false
   var afterCut = last.cutAtLimit
   var completeReads = 0
@@ -535,9 +538,9 @@ func observeChange(
     lastRead = now
     // Some apps, such as System Settings, hand out new elements for unchanged ones on every read, which renumbers
     // them; only a change in what the lines say counts as the app still changing.
-    let readContent = content(of: read.tree.lines)
     if read.tree.lines != after {
-      if readContent != afterContent || linesReordered(before: after, after: read.tree.lines) { lastChange = now }
+      let readContent = content(of: read.tree.lines)
+      if readContent != afterContent || numberedLinesMoved(before: after, after: read.tree.lines) { lastChange = now }
       after = read.tree.lines
       afterContent = readContent
     }
@@ -623,8 +626,7 @@ func stateReport(_ baseline: Baseline, after: [String], sameRoot: Bool, cut: Boo
   var state: JSON
   var shown: [String]
   var inPart: Bool
-  let common = Set(content(of: last.lines)).intersection(content(of: after)).count
-  if !sameRoot, last.request["root"] == nil, common * 2 < after.count {
+  if !sameRoot, last.request["root"] == nil, Set(content(of: last.lines)).intersection(content(of: after)).count * 2 < after.count {
     // Another window is in front now: what it holds, rather than two windows compared.
     shown = Array(after.prefix(maxNewWindowLines))
     inPart = after.count > shown.count || cut
@@ -632,7 +634,7 @@ func stateReport(_ baseline: Baseline, after: [String], sameRoot: Bool, cut: Boo
     if inPart { state["more"] = true }
   } else {
     let bounded = cut || last.cutAtLimit
-    let sides = bounded ? trimmingCutEnds(before: last.lines, after: after) : (before: last.lines, after: after)
+    let sides = bounded && last.lines != after ? trimmingCutEnds(before: last.lines, after: after) : (before: last.lines, after: after)
     state = changeReport(before: sides.before, after: sides.after)
     if bounded { state["note"] = "Only the first \(defaultMaxElements) elements were compared." }
     shown = (state["added"] as? [String] ?? []) + (state["renumbered"] as? [String] ?? [])

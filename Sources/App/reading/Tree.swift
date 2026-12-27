@@ -345,37 +345,46 @@ func content(of lines: [String]) -> [String] {
 // The element number a line starts with.
 func number(ofLine line: String) -> Int? { parse(line)?.number }
 
-// Whether two reads hold lines in another order, such as rows sorted anew, whatever else was added or removed. Two
-// orders count. The rows that kept their exact line (number and all) must keep their order. And what the rows say,
-// read in order, must keep every row the two reads have in common by what it says: when the longest run both reads
-// share in order is shorter than that, rows moved, also rows that got new numbers or say the same as others. Rows that
-// only got new numbers, in the same order, are no reorder.
-func linesReordered(before: [String], after: [String]) -> Bool {
-  var exact: [String: [Int]] = [:]
-  for (index, line) in before.enumerated() { exact[line, default: []].append(index) }
-  var order: [Int] = []
+// Even when two rows say the same thing, their numbers can show that they switched places.
+// Store positions in reverse so each match takes the earliest remaining one without shifting the rest.
+func numberedLinesMoved(before: [String], after: [String]) -> Bool {
+  var positions: [String: [Int]] = [:]
+  for index in before.indices.reversed() { positions[before[index], default: []].append(index) }
+  var last = -1
   for line in after {
-    guard var indices = exact[line], !indices.isEmpty else { continue }
-    order.append(indices.removeFirst())
-    exact[line] = indices
+    guard let index = positions[line]?.popLast() else { continue }
+    if index < last { return true }
+    last = index
   }
-  if zip(order, order.dropFirst()).contains(where: { $0 > $1 }) { return true }
-  var beforeContent = content(of: before)
-  var afterContent = content(of: after)
-  // Lines only one read has are in no order, and take most of the time after a window changed much.
-  let shared = Set(beforeContent).intersection(afterContent)
-  beforeContent.removeAll { !shared.contains($0) }
-  afterContent.removeAll { !shared.contains($0) }
+  return false
+}
+
+func linesReordered(before: [String], after: [String]) -> Bool {
+  numberedLinesMoved(before: before, after: after) || contentMoved(before: content(of: before), after: content(of: after))
+}
+
+// A row can match only one occurrence of the same text on the other side.
+private func takeOccurrence(_ text: String, from counts: inout [String: Int]) -> Bool {
+  guard let left = counts[text], left > 0 else { return false }
+  counts[text] = left - 1
+  return true
+}
+
+// Rows can get new numbers, so check the order of the shared content independently of the numbers.
+private func contentMoved(before: [String], after: [String]) -> Bool {
+  if before == after { return false }
+  let shared = Set(before).intersection(after)
+  let old = before.filter(shared.contains)
+  let new = after.filter(shared.contains)
+  if old == new { return false }
   var counts: [String: Int] = [:]
-  for text in beforeContent { counts[text, default: 0] += 1 }
+  for text in old { counts[text, default: 0] += 1 }
   var common = 0
-  for text in afterContent {
-    guard let left = counts[text], left > 0 else { continue }
-    counts[text] = left - 1
-    common += 1
-  }
-  // The difference keeps the longest run in order; everything else of `before` it removes.
-  let kept = beforeContent.count - afterContent.difference(from: beforeContent).removals.count
+  for text in new where takeOccurrence(text, from: &counts) { common += 1 }
+  // When every occurrence has a match, unequal lists must have moved. Only different counts of
+  // repeated rows need a longest common subsequence to tell a move from an insertion or removal.
+  if common == old.count, common == new.count { return true }
+  let kept = old.count - new.difference(from: old).removals.count
   return kept < common
 }
 
@@ -383,6 +392,7 @@ func linesReordered(before: [String], after: [String]) -> Bool {
 // unchanged ones, which gives them new numbers; such a line is no change, and comes back under `renumbered` with the
 // number to use now. Lines in another order are a change, marked `reordered`, also next to added and removed ones.
 func changeReport(before: [String], after: [String]) -> JSON {
+  if before == after { return ["changed": false, "added": [String](), "removed": [String]()] }
   let beforeSet = Set(before)
   let afterSet = Set(after)
   let beforeContent = content(of: before)
@@ -395,25 +405,17 @@ func changeReport(before: [String], after: [String]) -> JSON {
   var added: [String] = []
   var renumbered: [String] = []
   for (line, text) in zip(after, afterContent) where !beforeSet.contains(line) {
-    if let left = beforeLeft[text], left > 0 {
-      beforeLeft[text] = left - 1
-      renumbered.append(line)
-    } else {
-      added.append(line)
-    }
+    if takeOccurrence(text, from: &beforeLeft) { renumbered.append(line) }
+    else { added.append(line) }
   }
   var removed: [String] = []
   for (line, text) in zip(before, beforeContent) where !afterSet.contains(line) {
-    if let left = afterLeft[text], left > 0 {
-      afterLeft[text] = left - 1
-    } else {
-      removed.append(line)
-    }
+    if !takeOccurrence(text, from: &afterLeft) { removed.append(line) }
   }
   let limit = 40
   let trimmed = { (lines: [String]) in lines.prefix(limit).map { $0.trimmingCharacters(in: .whitespaces) } }
   // Lines in another order are a change no added or removed line shows.
-  let reordered = linesReordered(before: before, after: after)
+  let reordered = numberedLinesMoved(before: before, after: after) || contentMoved(before: beforeContent, after: afterContent)
   var report: JSON = ["changed": !(added.isEmpty && removed.isEmpty) || reordered, "added": trimmed(added), "removed": trimmed(removed)]
   if reordered { report["reordered"] = true }
   if added.count > limit || removed.count > limit { report["more_changes"] = true }
