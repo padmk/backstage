@@ -20,6 +20,16 @@ private let register = "/System/Library/Frameworks/CoreServices.framework/Framew
 // The fixture app, built into a bundle of its own and opened in the background, logging to a file. With `isOpened: false`
 // it is only installed for macOS, under a bundle id of its own, so that Backstage starts this copy.
 final class Fixture {
+  // Compile once per test run. Each test still signs and launches a fresh bundle and owns its log.
+  private static let executable = Result {
+    let folder = TemporaryHome()
+    return try withExtendedLifetime(folder) {
+      let file = URL(fileURLWithPath: folder.path).appendingPathComponent("fixture")
+      try run("/usr/bin/swiftc", [fixtureSource, "-o", file.path])
+      return try Data(contentsOf: file)
+    }
+  }
+
   let directory: TemporaryHome
   var bundle: String { directory.path + "/\(fixtureName).app" }
   var logPath: String { directory.path + "/fixture.jsonl" }
@@ -32,7 +42,9 @@ final class Fixture {
     directory = isOpened ? TemporaryHome() : TemporaryHome(in: buildFolder)
     let macOS = bundle + "/Contents/MacOS"
     try FileManager.default.createDirectory(atPath: macOS, withIntermediateDirectories: true)
-    try run("/usr/bin/swiftc", [fixtureSource, "-o", macOS + "/fixture"])
+    let file = URL(fileURLWithPath: macOS + "/fixture")
+    try Self.executable.get().write(to: file)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
     try """
     <?xml version="1.0" encoding="UTF-8"?>
     <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

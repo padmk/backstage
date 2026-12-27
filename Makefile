@@ -22,7 +22,13 @@ HANDOFF_KEY := $(shell sed -n 's/.*static let sessionHandoffKey = "\(.*\)"/\1/p'
 HANDOFF_REVISION := $(shell sed -n 's/.*static let sessionHandoffRevision = \([0-9]*\).*/\1/p' $(PRODUCT))
 COMMAND := $(shell echo $(APP_NAME) | tr A-Z a-z)
 SWIFT_BUILD_FLAGS ?=
-SWIFT_BUILD := swift build -c release --arch arm64 $(SWIFT_BUILD_FLAGS)
+BUILD_MODE := release
+SWIFT_BUILD = swift build -c $(BUILD_MODE) $(if $(filter release,$(BUILD_MODE)),--arch arm64) $(SWIFT_BUILD_FLAGS)
+# SwiftPM refreshes this link on every build. Ask it for the path only when the link is missing
+# or the caller can redirect the build, including a custom scratch directory.
+ifeq ($(origin SWIFT_BUILD),file)
+BIN_LINK = $(if $(strip $(SWIFT_BUILD_FLAGS) $(SWIFTPM_BUILD_DIR)),,.build/$(BUILD_MODE))
+endif
 APP := build/$(APP_NAME).app
 
 .PHONY: app install dev test tsan lint hooks live bench check clean
@@ -32,7 +38,8 @@ app:
 	$(SWIFT_BUILD)
 	rm -rf $(APP).partial
 	mkdir -p $(APP).partial/Contents/MacOS $(APP).partial/Contents/Helpers $(APP).partial/Contents/Resources
-	build="$$( $(SWIFT_BUILD) --show-bin-path )" && \
+	build="$(BIN_LINK)"; \
+	    if [ ! -L "$$build" ]; then build="$$( $(SWIFT_BUILD) --show-bin-path )" || exit 1; fi; \
 	    cp "$$build/$(APP_NAME)" $(APP).partial/Contents/MacOS/$(APP_NAME) && \
 	    cp "$$build/$(COMMAND)-tool" $(APP).partial/Contents/Helpers/$(COMMAND)
 	cp assets/AppIcon.icns assets/Assets.car $(APP).partial/Contents/Resources/
@@ -49,7 +56,7 @@ install: app
 	$(APP)/Contents/Helpers/$(COMMAND) setup
 
 # These two reach `app` and `install`. The build is the one `swift test` makes, so the tests after it start sooner.
-dev: SWIFT_BUILD = swift build $(SWIFT_BUILD_FLAGS)
+dev: BUILD_MODE = debug
 dev: APP = build/dev/$(APP_NAME).app
 dev: install
 	@echo "This is a debug build, slower than a release. Run make install before a benchmark, a final trial or when done."

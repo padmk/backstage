@@ -19,7 +19,7 @@ python3 bench/apps/trial.py native webkit electron chrome qt --runtimes <folder>
 make clean     # remove build/ and .build/
 ```
 
-`swift test` runs two test targets: `Tests/ToolTests`, the protocol tests against a fake helper and the app tests against a bare build of the app in a temporary home, and `Tests/AppTests`, which tests the app's pure functions through `@testable import App`. It needs Xcode, but no macOS permission. The live test and the benchmark need the app installed with Accessibility (`make install`). The fixture is `Tests/Fixtures/target`, a small app named "Test Fixture" (bundle id `app.foreverbeta.backstage.fixture`) that logs what happened to it as JSON lines, so the live test checks the effect instead of the reply. Benchmark results are in [bench/README.md](../bench/README.md).
+`swift test` runs two test targets: `Tests/ToolTests`, the protocol tests against a fake helper and the app tests against a bare build of the app in a temporary home, and `Tests/AppTests`, which tests the app's pure functions through `@testable import App`. It needs Xcode, but no macOS permission. The live test and the benchmark need the app installed with Accessibility (`make install`). The fixture is `Tests/Fixtures/target`, a small app named "Test Fixture" (bundle id `app.foreverbeta.backstage.fixture`) that logs what happened to it as JSON lines, so the live test checks the effect instead of the reply. The fixture compiles once per test process. Each test still gets its own signed bundle and log. Benchmark results are in [bench/README.md](../bench/README.md).
 
 Clients run the command inside the installed app, so changes in the checkout reach them only after `make dev` or `make install`. `make install` compiles the whole module again, about 35 s after any change. `make dev` takes 6 to 11 s after a small one: it uses the debug build in `.build` that `swift test` uses too, assembles `build/dev/Backstage.app` and installs it with the same `setup`, so the permissions, the signature and running sessions carry on as after `make install`. Use it while working; before a benchmark, a final trial and at the end of the work run `make install`, whose release build is what users get. Running sessions then move to the new command on their next request ([Builds and updates](architecture.md#builds-and-updates)).
 
@@ -27,7 +27,7 @@ The window renderer writes both tabs at 2x offscreen. To reproduce the documenta
 
 `backstage version` prints `Product.version` from `Sources/HelperLink/Product.swift`, which `make app` also writes into the bundle's `Info.plist`; the Homebrew formula's test checks it.
 
-`SWIFT_BUILD_FLAGS` passes extra flags to every `swift build` the Makefile runs; the formula passes `--disable-sandbox`, because SwiftPM's own sandbox cannot start inside Homebrew's build sandbox.
+For a standard build the Makefile copies both executables through SwiftPM's `.build/release` or `.build/debug` link. When the link is missing or build settings can redirect the output, it asks SwiftPM for `--show-bin-path`. Set `SWIFT_BUILD_FLAGS` to pass extra flags to both calls. The formula passes `--disable-sandbox` because SwiftPM's own sandbox cannot start inside Homebrew's build sandbox.
 
 ## Checks
 
