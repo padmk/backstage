@@ -116,7 +116,9 @@ func withLocalActivation(window: CGWindowID, app: AppIdentity, makingKey: Bool =
 // window, so the user's front app keeps its focus. Returns whether every record was posted.
 // The serial number is taken while the pid still runs the app's process, and each record checks that again. Records
 // that went out reached only that process, so input that then stops with app_changed changed nothing that stays.
-func makeKeyInApp(window: CGWindowID, app: AppIdentity, _ start: EffectStart) throws -> Bool {
+// An app that takes itself for active keeps the key window it has, so for another one (`insteadOfAnother`) it hears first
+// that it is not (AppKit, macOS 27.3.1).
+func makeKeyInApp(window: CGWindowID, app: AppIdentity, insteadOfAnother: Bool = false, _ start: EffectStart) throws -> Bool {
   guard let postEventRecord, let processForPid else { return false }
   try requireSameProcess(app)
   var serial = [UInt8](repeating: 0, count: 8)
@@ -124,7 +126,8 @@ func makeKeyInApp(window: CGWindowID, app: AppIdentity, _ start: EffectStart) th
   let input = ProcessInput(app)
   var focus = windowRecord(kind: 0x0D, window: window)
   // Only then: the page hears of it as of its window losing the focus.
-  if HiddenSinceKey.forget(app.pid), boolAttribute(AXUIElementCreateApplication(app.pid), kAXFrontmostAttribute) {
+  let isHiddenSince = HiddenSinceKey.forget(app.pid)
+  if isHiddenSince || insteadOfAnother, boolAttribute(AXUIElementCreateApplication(app.pid), kAXFrontmostAttribute) {
     focus[0x8A] = 0x02
     _ = try input.postRecord(start) { postEventRecord(serial, focus) == 0 }
     sleep(seconds: keyRecordSettleSeconds)

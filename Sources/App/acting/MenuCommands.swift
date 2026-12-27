@@ -192,9 +192,12 @@ private func requireMainWindow(_ params: JSON, app: AppIdentity) throws {
   let isMain = { elementAttribute(application, kAXMainWindowAttribute).map { CFEqual($0, window) } == true }
   if isMain() || windows(of: application).count == 1 { return }
   if !appIsActive(app), let number = windowNumber(of: window), ShownForRequest.showForKeyWindow(app) {
-    _ = try makeKeyInApp(window: number, app: app, try beginEffect())
-    let deadline = Date().addingTimeInterval(menuUpdateSeconds)
-    while !isMain(), Date() < deadline { sleep(seconds: 0.02) }
+    // An app that is busy with something else drops the records.
+    for _ in 0..<3 where !isMain() {
+      _ = try makeKeyInApp(window: number, app: app, insteadOfAnother: true, try beginEffect())
+      let deadline = Date().addingTimeInterval(menuUpdateSeconds)
+      while !isMain(), Date() < deadline { sleep(seconds: 0.02) }
+    }
     if !isMain(), try makeMain(window, app: app) { sleep(seconds: 0.05) }
   }
   guard isMain() else {
