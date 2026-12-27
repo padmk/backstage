@@ -178,6 +178,31 @@ private func isEnabled(_ command: MenuCommand, in app: AppIdentity) throws -> Bo
   return isOn()
 }
 
+// A menu command goes to the app's main window, so the one asked for has to be that first; otherwise the command would work on
+// another document than the one named.
+private func requireMainWindow(_ params: JSON, app: AppIdentity) throws {
+  guard params["window"] != nil else { return }
+  if isScreenLocked() {
+    // Accessibility tells no windows then, nor which is the main one.
+    guard lockedWindows(pid: app.pid).count > 1 else { return }
+    throw HelperError(code: "screen_locked", message: "\(app.name) has several windows, and which of them a menu command goes to cannot be told while the screen is locked, so it did not run.")
+  }
+  let application = AXUIElementCreateApplication(app.pid)
+  let window = try selectWindow(application, params: params)
+  let isMain = { elementAttribute(application, kAXMainWindowAttribute).map { CFEqual($0, window) } == true }
+  if isMain() || windows(of: application).count == 1 { return }
+  if !appIsActive(app), let number = windowNumber(of: window), ShownForRequest.showForKeyWindow(app) {
+    _ = try makeKeyInApp(window: number, app: app, try beginEffect())
+    let deadline = Date().addingTimeInterval(menuUpdateSeconds)
+    while !isMain(), Date() < deadline { sleep(seconds: 0.02) }
+    if !isMain(), try makeMain(window, app: app) { sleep(seconds: 0.05) }
+  }
+  guard isMain() else {
+    let main = elementAttribute(application, kAXMainWindowAttribute).flatMap { stringAttribute($0, kAXTitleAttribute) }
+    throw HelperError(code: "action_failed", message: "A menu command goes to the app's main window" + (main.map { ", which is \"\(clamped($0))\"" } ?? "") + ", and the one asked for could not become it, so the command did not run. Without window it goes to the main one.")
+  }
+}
+
 private func normalized(_ text: String) -> String {
   text.lowercased().replacingOccurrences(of: "...", with: "…").trimmingCharacters(in: .whitespaces)
 }
@@ -245,6 +270,7 @@ func runMenuCommand(app: AppIdentity, params: JSON, beforeRunning check: () thro
     command = try find(everything: true)
   }
   try check()
+  try requireMainWindow(params, app: app)
   guard try isEnabled(command, in: app) else { throw HelperError(code: "disabled", message: "\(command.joinedPath) is disabled now." + (appIsHidden(app) ? " The app is hidden, where commands on the current document stay off. Show it behind the user's windows with set_window, state: shown." : "")) }
   return try run(command)
 }

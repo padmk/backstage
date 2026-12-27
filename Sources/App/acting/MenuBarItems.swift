@@ -196,6 +196,8 @@ enum MenuBarItems {
     let startedAt = uptime
     let outcome = try performAXAction(button, kAXPressAction)
     guard [.success, .failure, .cannotComplete].contains(outcome) else { throw axFailure(outcome, "pressing the button") }
+    // From here, since a busy app can take the whole time of the press and open its menu after it.
+    let lookedFrom = uptime
     func shownMenu() -> AXUIElement? { attachedParts(of: button)?.first { stringAttribute($0, kAXRoleAttribute) == kAXMenuRole } }
     var menu: AXUIElement?
     repeat {
@@ -204,7 +206,7 @@ enum MenuBarItems {
       // Clock's button has an empty one for a moment as it opens the sheet.
       sleep(seconds: menuStaysSeconds)
       menu = shownMenu().flatMap { CFEqual($0, seen) ? $0 : nil }
-    } while menu == nil && uptime < startedAt + buttonMenuSeconds
+    } while menu == nil && uptime < lookedFrom + buttonMenuSeconds
     guard let menu else {
       // An app that is slow to open a sheet answers late, and the report of what changed settles that too.
       return try pressReply(outcome == .cannotComplete ? .failure : outcome, "pressing the button", ["delivery": "accessibility", "action": kAXPressAction])

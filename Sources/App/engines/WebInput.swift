@@ -361,18 +361,23 @@ func setPageControl(_ element: AXUIElement, to text: String, in engine: PageEngi
 private let mostSteps = 1000
 
 // A slider moves by its steps alone. The first one tells how long a step is.
+// Engines keep the value of a slider as a Float, so 0.3 reads back as 0.30000001192092896.
+func isSameOnPage(_ first: Double, _ second: Double) -> Bool { Float(first) == Float(second) }
+
+private func shownNumber(_ number: Double) -> String { number.formatted(.number.grouping(.never).locale(Locale(identifier: "en_US_POSIX"))) }
+
 private func stepPageSlider(_ element: AXUIElement, to text: String, app: AppIdentity) throws -> JSON? {
   guard let start = attribute(element, kAXValueAttribute) as? Double else { return nil }
   guard let wanted = Double(text), wanted.isFinite else {
     throw HelperError(code: "invalid_request", message: "This element takes a number, not \(text).")
   }
-  if start == wanted { return ["delivery": "unchanged", "verified": true] }
+  if isSameOnPage(start, wanted) { return ["delivery": "unchanged", "verified": true] }
   let action = wanted > start ? kAXIncrementAction : kAXDecrementAction
   func read() -> Double? { attribute(element, kAXValueAttribute) as? Double }
   func value() -> Double { read() ?? start }
   // The page answers a moment after it took the steps.
   func settle(from before: Double, to expected: Double?) {
-    _ = waitAsking(around: element, app: app, seconds: 0.5) { expected.map { value() == $0 } ?? (value() != before) }
+    _ = waitAsking(around: element, app: app, seconds: 0.5) { expected.map { isSameOnPage(value(), $0) } ?? (value() != before) }
   }
   let first = try performAXAction(element, action)
   // A step that may have been taken must not be followed by another way of setting it.
@@ -387,7 +392,7 @@ private func stepPageSlider(_ element: AXUIElement, to text: String, app: AppIde
   guard left <= mostSteps else {
     // Back to where it stood.
     if try performAXAction(element, action == kAXIncrementAction ? kAXDecrementAction : kAXIncrementAction) == .success { settle(from: value(), to: start) }
-    throw HelperError(code: "not_settable", message: "The slider moves by \(step.formatted()), which is too fine to reach \(text) in steps. " + (read().map { "It stands at \($0.formatted())." } ?? "Where it stands cannot be read now."))
+    throw HelperError(code: "not_settable", message: "The slider moves by \(shownNumber(step)), which is too fine to reach \(text) in steps. " + (read().map { "It stands at \(shownNumber($0))." } ?? "Where it stands cannot be read now."))
   }
   // The first step may have gone past it.
   let isPast = wanted > start ? value() > wanted : value() < wanted
@@ -399,8 +404,8 @@ private func stepPageSlider(_ element: AXUIElement, to text: String, app: AppIde
   guard let reached = read() else {
     throw HelperError(code: "outcome_unknown", message: "The slider was moved, and its value cannot be read now. Read the state before trying again.")
   }
-  return reached == wanted ? ["delivery": "accessibility", "verified": true]
-    : ["delivery": "accessibility", "verified": false, "value": reached.formatted(.number.grouping(.never))]
+  return isSameOnPage(reached, wanted) ? ["delivery": "accessibility", "verified": true]
+    : ["delivery": "accessibility", "verified": false, "value": shownNumber(reached)]
 }
 
 // How many more steps come closest to the wanted value.

@@ -54,8 +54,8 @@ func setValue(app: AppIdentity, params: JSON, session: AgentSession, elements: A
   }
   let outcome = try setAXAttribute(element, kAXValueAttribute, value)
   guard outcome == .success else { throw axFailure(outcome, "setting the value") }
-  // A number given as text reads back as a number.
-  let expected: CFTypeRef = if before is NSNumber, let parsed { NSNumber(value: parsed) } else { value }
+  // A number given as text reads back as a number, and WebKit's as a Float.
+  let expected: CFTypeRef = if before is NSNumber, let parsed { NSNumber(value: engine == .webKit ? Double(Float(parsed)) : parsed) } else { value }
   if sameValue(before, expected), sameValue(attribute(element, kAXValueAttribute), expected) { return ["delivery": "unchanged", "verified": true] }
   switch watchValue(of: element, from: before, until: expected, app: app) {
   case .reached:

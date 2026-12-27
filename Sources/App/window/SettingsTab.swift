@@ -1,4 +1,4 @@
-// The Settings tab, from what most people set to what few do: how Backstage runs, what macOS has granted, commands, what
+// The Settings tab, from what most people set to what few do: how Backstage runs, what macOS has granted, what
 // agents may do when nobody is at the Mac, the apps kept out, the apps whose data agents reach directly, and their notes.
 
 import AppKit

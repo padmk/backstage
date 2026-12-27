@@ -721,12 +721,16 @@ TRIALS = [
     ("checkbox", ("press", {"name": "Agree"}), said("agree", "true"), ALL),
     ("radio button", ("press", {"name": "Option B"}), said("option", "B"), ALL),
     ("pop-up", ("set_value", {"name": "Colour", "value": "Green"}), said("colour", "Green"), WEB),
+    ("press of a pop-up is refused", ("press", {"name": "Colour"}), refused("menu_requires_user"), WEB),
     # SwiftUI attaches no menu to its pop-ups and Qt lets nobody reach its own, so one opens only over the user's work, with consent.
     ("pop-up without a menu is refused", ("set_value", {"name": "Colour", "value": "Green"}), refused("menu_requires_user"), {"native", "qt"}),
     ("pop-up, two titles that begin alike", ("set_value", {"name": "Colour", "value": "Dark Blue"}), said("colour", "Dark Blue"), {"electron", "chrome"}),
     # There a space opens the list.
     ("pop-up, a title with a space is refused", ("set_value", {"name": "Colour", "value": "Dark Blue"}), refused("menu_requires_user"), {"webkit"}),
     ("slider", ("set_value", {"name": "Volume", "value": "75"}), said("volume", "75"), ALL),
+    # Pages keep it as a number that is not quite the one given.
+    ("slider with fractions", ("set_value", {"name": "Opacity", "value": "0.3"}), lambda app, reply: said("opacity", "0.3")(app, reply) and '"verified":true' in reply["out"], WEB),
+    ("slider with fractions, already there", ("set_value", {"name": "Opacity", "value": "0.3"}), lambda app, reply: '"unchanged"' in reply["out"] and not app.events("opacity"), WEB),
     ("control that comes later", plan(("press", {"name": "Load Later"}), ("press", {"name": "Take Result", "timeout": 5})), said("result"), ALL),
     ("same name in rows", ("press", {"name": "Remove", "near": "Beta"}), lambda app, reply: app.events("removed") == ["Beta"], ALL),
     ("same name alone is refused", ("press", {"name": "Remove"}), refused("ambiguous"), ALL),

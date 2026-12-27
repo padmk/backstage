@@ -38,6 +38,8 @@ func press(_ asked: AXUIElement, app: AppIdentity, name: String?, foreground: Bo
   // Every element of a page offers a context menu, also plain text, whose press is a click.
   let isInPage = name == nil && pageEngine(of: asked) != nil
   let inside = isInPage ? pressableRow(around: asked) ?? innermostPress(filling: asked) : nil
+  // A closed list holds its chosen option, whose press opens the list in some versions of Chromium and does nothing in others.
+  if inside != nil { try requireNoMenuOpener(asked, reader: MenuReader(appName: app.name)) }
   var element = inside ?? asked
   var available = actions(of: element).map { offered in isInPage ? offered.filter { !isShowMenuAction($0) } : offered }
   // Qt takes a press of what is in a list and does nothing, while a click selects it.

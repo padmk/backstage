@@ -55,7 +55,7 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 
 - When you brought up a window while an agent worked, and the agent's app lay in front of that one, the app could then stay over your other windows for as long as the agent used it.
 - Backstage checks which process really draws a part of a window, so a sign-in or permission view of macOS inside an app is recognized also where Accessibility tells it as the app's own.
-- The arrow keys could open the list of a pop-up button over your work, as space no longer could.
+- The arrow keys could open the list of a pop-up button over your work, as space no longer could. So could a press of one in a web page.
 - An app you brought forward with a link or notice in another app while an agent worked in it was sent back behind.
 - Return after writing into a field could confirm that field although another one had the focus since. It is refused once then.
 - `near` took a+b@example.com for a.b@example.com, and C++ for C.
@@ -65,6 +65,8 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 - `open_pane` of System Settings took the pane shown at its start for the one asked for.
 - A label could name a control further along its line, past another one, so a value meant for a pop-up button reached a slider.
 - A slider that gives its value as text took a word for 0.
+- A slider of a web page set to a fraction, such as 0.3, was reported as showing another value, which stopped a plan.
+- `press` with `menu` and `window` ran the command in the app's main window, whichever was asked for. It goes to the one named now, or is refused.
 - In a chat or editor in Chrome and Electron with several lines, `select_text` could select other text than it said, a letter or more away, and what was typed then replaced that. In formatted text of a page it is refused now; `set_value` replaces all of it.
 - Text meant for one field of a WebKit page could land in another one, the one with the focus.
 - A key sent after `select_text`, such as delete, could act in another field or window of the app, the one with the focus.

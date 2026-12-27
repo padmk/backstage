@@ -29,6 +29,11 @@ struct WebContentTests {
     #expect(innermost([1: [1]], pressable: []) == nil)
   }
 
+  @Test func knowsAFractionThePageKeepsAsAFloat() {
+    #expect(isSameOnPage(Double(Float(0.3)), 0.3))
+    #expect(!isSameOnPage(0.3, 0.31))
+  }
+
   @Test func countsTheStepsLeft() {
     #expect(pageSteps(from: 11, to: 75, step: 1) == 64)
     #expect(pageSteps(from: 0.1, to: 0.75, step: 0.05) == 13)

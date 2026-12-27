@@ -80,7 +80,7 @@ final class ShownForRequest: Sendable {
   // How many requests work in each app shown this way. Used on the main thread only, together with what it decides, so an
   // app shown for good is never hidden by a request that ends at that moment.
   // Of the process that has the number now.
-  private static let uses = Mutex<[pid_t: (start: ProcessStart?, count: Int)]>([:])
+  private static let uses = Mutex<[pid_t: (start: ProcessStart?, count: Int, startedHidden: Bool)]>([:])
   private let identity: AppIdentity
   private var pid: pid_t { identity.pid }
   private let isUsing = Mutex(false)
@@ -125,9 +125,9 @@ final class ShownForRequest: Sendable {
       guard !isUsing else { return }
       isUsing = onMain {
         Self.uses.withLock { uses in
-          let count = uses[self.pid].flatMap { $0.start == self.identity.processStart ? $0.count : nil }
-          guard count != nil || app.isHidden else { return false }
-          uses[self.pid] = (self.identity.processStart, (count ?? 0) + 1)
+          let use = uses[self.pid].flatMap { $0.start == self.identity.processStart ? $0 : nil }
+          guard use != nil || app.isHidden else { return false }
+          uses[self.pid] = (self.identity.processStart, (use?.count ?? 0) + 1, use?.startedHidden ?? StartedHidden.has(self.pid))
           return true
         }
       }
@@ -162,14 +162,16 @@ final class ShownForRequest: Sendable {
     // try?: an app that ended needs no hiding, and its pid may be another one's by now.
     let running = try? runningApplication(identity)
     onMain {
-      let isLast = Self.uses.withLock { uses in
+      let startedHidden = Self.uses.withLock { uses -> Bool? in
         // Shown for good meanwhile.
-        guard let use = uses[self.pid], use.start == self.identity.processStart else { return false }
-        uses[self.pid] = use.count > 1 ? (use.start, use.count - 1) : nil
-        return use.count <= 1
+        guard let use = uses[self.pid], use.start == self.identity.processStart else { return nil }
+        uses[self.pid] = use.count > 1 ? (use.start, use.count - 1, use.startedHidden) : nil
+        return use.count <= 1 ? use.startedHidden : nil
       }
-      guard isLast, let running, !running.isActive else { return }
+      guard let startedHidden, let running, !running.isActive else { return }
       running.hide()
+      // Showing it for the request made it count as one the user has shown.
+      if startedHidden { StartedHidden.add(self.pid) }
     }
   }
 }

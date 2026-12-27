@@ -215,7 +215,7 @@ private func setup(register shouldRegister: Bool) throws -> Int32 {
     // An update: the user is working in another app, so nothing comes forward.
     printLine("\(Product.appName) is up to date. Its window, opened from \(Product.installedAppPath), shows what agents do and its settings.")
   } else if granted {
-    // A running helper would only bring back its last tab, so a fresh one is opened on Settings.
+    // A running helper would show its window as it was left, so a fresh one is opened on Settings.
     HelperClient(directories: directories, managesHelper: false, expectedBuild: nil).quitHelper()
     // Opening the window only helps; setup has finished either way.
     _ = try? runProcess("/usr/bin/open", [Product.installedAppPath, "--args", Product.tabArgument, "settings"], timeout: 15, allowFailure: true)

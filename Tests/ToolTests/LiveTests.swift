@@ -352,6 +352,22 @@ struct LiveTests {
     #expect(fixture.events("press").allSatisfy { $0["active"] as? Bool == false })
   }
 
+  @Test(.timeLimit(.minutes(1)))
+  func aMenuCommandGoesToTheWindowAskedFor() throws {
+    let fixture = try Fixture()
+    let server = try LiveServer(), before = picture()
+    for window in ["Fixture Other", "Fixture Main", "Fixture Other"] {
+      let count = fixture.events("kept").count
+      let reply = textOf(try server.call("press", ["menu": "Fixture Document > Keep Document", "window": window]))
+      _ = try until { fixture.events("kept").count == count + 1 ? true : nil }
+      #expect(fixture.events("kept").last?["detail"] as? String == window, "\(reply)")
+    }
+    #expect(textOf(try server.call("press", ["menu": "Keep Document", "window": "No Such Window"])).hasPrefix("window_not_found"))
+    #expect(fixture.events("kept").count == 3)
+    #expect(covered(since: before) == 0)
+    #expect(try frontApp() != fixtureBundleId)
+  }
+
   @Test(.timeLimit(.minutes(5)))
   func operatesTheFixtureInTheBackground() throws {
     let fixture = try Fixture()

@@ -13,7 +13,7 @@ second line</textarea></label> <div id="rich" role="textbox" aria-label="Rich" c
 <div class="row">
 <div id="smile" role="textbox" aria-label="Smile" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:300px"><img alt="grin" width="12" height="12" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div> <div id="wave" role="textbox" aria-label="Wave" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:140px">hello<img alt="hand" width="12" height="12" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div> <div id="hollow" role="textbox" aria-label="Hollow" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:80px"><p><br></p><p><br></p><p><br></p></div> <div id="frame" role="textbox" aria-label="Frame" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:70px">old<img alt="wood" width="12" height="12" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div> <div id="shot" role="textbox" aria-label="Shot" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:70px"><img alt="dog" width="12" height="12" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div> <div id="void" role="textbox" aria-label="Void" contenteditable="true" style="display:inline-block;vertical-align:top;border:1px solid #888;width:60px"><p><br></p><p><br></p></div></div>
 <div class="row"><label><input type="checkbox" id="agree"> Agree</label> <label><input type="radio" name="o" id="a" checked> Option A</label> <label><input type="radio" name="o" id="b"> Option B</label></div>
-<div class="row"><label>Colour <select id="colour"><option>Red<option>Green<option>Blue<option>Dark Red<option>Dark Blue</select></label> <label>Volume <input type="range" id="volume" min="0" max="100" value="10"></label></div>
+<div class="row"><label>Colour <select id="colour"><option>Red<option>Green<option>Blue<option>Dark Red<option>Dark Blue</select></label> <label>Volume <input type="range" id="volume" min="0" max="100" value="10"></label> <label>Opacity <input type="range" id="opacity" min="0" max="1" step="0.1" value="0.5"></label></div>
 <div class="row" id="rows"></div>
 <div class="row"><button id="open">Open Dialog</button> <dialog id="dialog"><p>Trial Dialog</p><button id="close">Close Dialog</button></dialog>
 <button id="tab1">First</button><button id="tab2">Second</button> <span id="pane">Inside First</span></div>
@@ -64,6 +64,7 @@ $("agree").onchange = e => log("agree", e.target.checked)
 $("b").onchange = () => log("option", "B")
 $("colour").onchange = e => log("colour", e.target.value)
 $("volume").oninput = e => log("volume", e.target.value)
+$("opacity").oninput = e => log("opacity", e.target.value)
 for (const name of ["Alpha", "Beta", "Gamma"]) {
   const row = document.createElement("span"), button = document.createElement("button")
   row.setAttribute("role", "group"); row.append(name + " ", button); button.textContent = "Remove"; button.onclick = () => log("removed", name); $("rows").append(row, " ")
