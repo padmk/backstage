@@ -33,6 +33,7 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 
 **Better**
 
+- Updates keep matching Claude Code and Codex registrations and no longer check each app's Automation permission during setup. The full check stays in `doctor`.
 - Comparing large windows takes less time, especially when an app sorts a list and gives the rows new element numbers.
 - A picture of a large window comes in 0.4 s instead of 2 s, and its small text is recognized: 131 lines instead of 2 in a 3440x1410 window of Blender.
 - A panel for opening or saving files is read in 0.4 s instead of 12 s when a folder it shows holds many files.

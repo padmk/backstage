@@ -18,15 +18,21 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
     }
     return ["version": Configuration.version, "build": Configuration.build] as JSON
 
-  case "status":
-    return [
-      "accessibility": AXIsProcessTrusted(), "accessibility_for_chosen_apps": accessibilityIsForChosenApps, "screen_recording": CGPreflightScreenCaptureAccess(), "version": Configuration.version, "build": Configuration.build,
-      "audio_recording": permissionState(.audioRecording).rawValue,
-      "screen_locked": isScreenLocked(), "private_calls": privateCallAvailability(),
-      // The same grants as in the window: those of the installed apps.
-      "app_access": installedAppGrants()
-        .map { ["name": $0.name, "state": grantState($0).rawValue] as JSON },
-    ] as JSON
+  case "setup_permissions", "status":
+    // An update must not wait on another app's Automation grant. Only doctor needs the full list.
+    var reply: JSON = [
+      "accessibility": AXIsProcessTrusted(),
+      "screen_recording": CGPreflightScreenCaptureAccess(), "audio_recording": permissionState(.audioRecording).rawValue,
+    ]
+    if method == "status" {
+      reply["accessibility_for_chosen_apps"] = accessibilityIsForChosenApps
+      reply["version"] = Configuration.version
+      reply["build"] = Configuration.build
+      reply["screen_locked"] = isScreenLocked()
+      reply["private_calls"] = privateCallAvailability()
+      reply["app_access"] = installedAppGrants().map { ["name": $0.name, "state": grantState($0).rawValue] as JSON }
+    }
+    return reply
 
   case "request_permissions":
     let accessibility = isTrustedAskingForAccessibility()

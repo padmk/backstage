@@ -56,7 +56,7 @@ func systemDialogs() -> [SystemDialog] {
 }
 
 // Requests of the command itself, which no agent reads.
-private let untoldMethods: Set<String> = ["hello", "status", "request_permissions", "quit", "prepare_uninstall"]
+private let untoldMethods: Set<String> = ["hello", "setup_permissions", "status", "request_permissions", "quit", "prepare_uninstall"]
 
 // Records a full-list dialog observation on the session, including an empty result so a returning dialog is told again.
 func recordSystemDialogs(_ dialogs: [SystemDialog], in session: AgentSession?) -> [JSON] {

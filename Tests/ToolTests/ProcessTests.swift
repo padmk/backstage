@@ -67,3 +67,46 @@ import Testing
     #expect(commandHint(own: own, searchPath: folder + "/echo") == own)
   }
 }
+
+@Suite struct MCPRegistrationTests {
+  @Test func claudeKeepsUsingItsOlderFile() throws {
+    let home = TemporaryHome(), folder = home.path + "/.claude"
+    func file(_ custom: String? = nil) -> String { MCPRegistration.claudeConfig(home: home.path, folder: custom).path }
+    #expect(file() == home.path + "/.claude.json")
+    #expect(file("") == home.path + "/.claude.json")
+    #expect(file(folder) == folder + "/.claude.json")
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    try Data().write(to: URL(fileURLWithPath: folder + "/.config.json"))
+    #expect(file() == home.path + "/.claude.json")
+    try Data("{}".utf8).write(to: URL(fileURLWithPath: folder + "/.config.json"))
+    #expect(file() == folder + "/.config.json")
+    #expect(file(folder) == folder + "/.config.json")
+  }
+
+  @Test func claudeChecksTheUserEntryAndLeavesItsOptionsAlone() throws {
+    let home = TemporaryHome()
+    let file = URL(fileURLWithPath: home.path + "/.claude.json")
+    func registration() -> MCPRegistration { .claude(in: file, name: "backstage", executable: "/app") }
+    #expect(registration() == .missing)
+    try Data(#"{"projects":{"local":{"mcpServers":{"backstage":{}}}}}"#.utf8).write(to: file)
+    #expect(registration() == .missing)
+    try Data(#"{"mcpServers":{"backstage":{"type":"stdio","command":"/app","args":["mcp"],"env":{"X":"1"}}}}"#.utf8).write(to: file)
+    #expect(registration() == .current)
+    try Data(#"{"mcpServers":{"backstage":{"command":"/old","args":["mcp"]}}}"#.utf8).write(to: file)
+    #expect(registration() == .replace)
+    try Data("{".utf8).write(to: file)
+    #expect(registration() == .missing)
+  }
+
+  @Test func codexDistinguishesAbsenceFromAnUnreadableRegistration() throws {
+    func registration(_ output: String, error: String = "") throws -> MCPRegistration {
+      try .codex(ProcessOutput(status: error.isEmpty ? 0 : 1, output: output, errors: error), executable: "/app")
+    }
+    #expect(try registration(#"{"name":"backstage","enabled":true,"transport":{"type":"stdio","command":"/app","args":["mcp"]}}"#) == .current)
+    #expect(try registration(#"{"name":"backstage","enabled":false}"#) == .disabled)
+    #expect(try registration(#"{"name":"backstage","transport":{"command":"/app","args":["other"]}}"#) == .missing)
+    #expect(try registration("", error: "Error: No MCP server named 'backstage' found.") == .missing)
+    #expect(throws: (any Error).self) { try registration("", error: "Could not open configuration") }
+    #expect(throws: (any Error).self) { try registration("invalid") }
+  }
+}

@@ -285,11 +285,20 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
     #expect(replies.allSatisfy { $0["result"] != nil || ($0["error"] as? Object)?["code"] as? String == "busy" })
   }
 
+  @Test func setupAsksOnlyForTheGrantsItUses() throws {
+    let setup = try Setup()
+    let socket = try RawSocket(setup.home.socketPath)
+    socket.send(line(["id": 1, "method": "setup_permissions"]))
+    let answer = try until { socket.replies.first }
+    let report = try #require(answer["result"] as? Object)
+    #expect(Set(report.keys) == ["accessibility", "screen_recording", "audio_recording"])
+  }
+
   @Test func refusesConnectionsBeyondTheLimitAndServesOnceOneCloses() throws {
     let setup = try Setup()
     // The listen queue is short, so a connection may have to try again; one that answers holds its place.
     var open = try (0..<64).map { _ in try until { try? RawSocket(setup.home.socketPath) } }
-    for socket in open { socket.send(line(["id": 1, "method": "status"])) }
+    for socket in open { socket.send(line(["id": 1, "method": "hello"])) }
     _ = try until { open.allSatisfy { !$0.replies.isEmpty } ? true : nil }
     let refused = try RawSocket(setup.home.socketPath)
     _ = try until { refused.ended ? true : nil }

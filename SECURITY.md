@@ -80,6 +80,8 @@ The first use of each app in each session, every exclusion and every switch that
 
 Nothing else signs or replaces the app on its own: only an explicit `setup` does, and the installed app ignores `--home`, which only a bare test build outside a bundle honors.
 
+Setup checks the user entry for Claude Code directly because a project can shadow it and a health check could start the configured command. It asks Codex for the registration as JSON. It never runs a command read from those entries. Only the clients' own CLIs change their configuration.
+
 ### Until builds are signed with a Developer ID and notarized
 
 Backstage is built and signed on each Mac, so these trade-offs hold until it ships as builds signed with a Developer ID and notarized by Apple:

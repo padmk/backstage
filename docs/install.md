@@ -34,6 +34,10 @@ Homebrew builds the app from the release's source with `make app`, keeps it in i
 3. Registers `/Applications/Backstage.app/Contents/Helpers/backstage mcp` as the `backstage` MCP server with Claude Code (at user scope) and Codex, when they are installed, and prints the configuration for other clients. Sessions started after setup see the tools.
 4. On the first install, opens the Backstage window on its Settings tab. An update opens nothing.
 
+Updating checks the permissions of Backstage itself. The Automation grants of other apps are checked by `backstage doctor`, so an unresponsive app cannot hold up installation through that check.
+
+Setup keeps an entry that already runs the installed command with the single argument `mcp`, including custom options. It leaves a disabled Codex entry disabled. A stale command is replaced through the client's CLI. Use `--no-register` to manage both entries yourself.
+
 | Command | Effect |
 |---|---|
 | `make app` | Build `build/Backstage.app` only, signed ad hoc |

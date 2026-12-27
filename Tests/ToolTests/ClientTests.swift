@@ -192,7 +192,7 @@ import Testing
     let home = TemporaryHome()
     let helper = try RealHelper(home: home)
     func client() -> HelperClient { HelperClient(directories: Directories(testHome: home.path), managesHelper: false, expectedBuild: nil) }
-    _ = try client().request("status")
+    _ = try client().request("hello")
     client().quitHelper()
     #expect(!FileManager.default.fileExists(atPath: home.socketPath))
     _ = try until { helper.process.isRunning ? nil : true }

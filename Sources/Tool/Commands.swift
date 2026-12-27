@@ -20,18 +20,64 @@ private func printLine(_ text: String) {
 
 // MARK: setup
 
-// The MCP clients setup registers with, each through its own command, at user scope.
-private struct MCPClient: Sendable {
-  let name: String
-  let command: String
-  let remove: @Sendable (String) -> [String]
-  let add: @Sendable (String, [String]) -> [String]
+// Read only the Backstage command at user scope. "claude mcp get" also connects to the server
+// and can report a project entry instead. All writes still go through the client's own command.
+enum MCPRegistration {
+  case current, disabled, missing, replace
+
+  // Claude Code still prefers an older file in its folder when that holds anything.
+  static func claudeConfig(home: String, folder: String?) -> URL {
+    let folder = folder.flatMap { $0.isEmpty ? nil : $0 }
+    let older = URL(fileURLWithPath: folder ?? home + "/.claude").appendingPathComponent(".config.json")
+    // try?: a file that is not there has no size.
+    if let size = try? older.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 { return older }
+    return URL(fileURLWithPath: folder ?? home).appendingPathComponent(".claude.json")
+  }
+
+  static func claude(in config: URL, name: String, executable: String) -> Self {
+    // An absent or unreadable file never justifies removing an entry. Claude refuses duplicate adds.
+    guard let root = try? JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? JSON,
+          let servers = root["mcpServers"] as? JSON, let server = servers[name] as? JSON else { return .missing }
+    return matches(server, executable: executable) ? .current : .replace
+  }
+
+  static func codex(_ result: ProcessOutput, executable: String) throws -> Self {
+    // Codex can add over an old entry in one call. Leave a deliberate disablement alone.
+    if result.status != 0, result.errors.contains("No MCP server named '\(Product.commandName)' found") { return .missing }
+    guard result.status == 0, let server = try JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? JSON,
+          server["name"] as? String == Product.commandName else {
+      throw HelperFailure(code: nil, message: "Could not read the Codex registration.")
+    }
+    if server["enabled"] as? Bool == false { return .disabled }
+    guard let transport = server["transport"] as? JSON, matches(transport, executable: executable) else { return .missing }
+    return .current
+  }
+
+  private static func matches(_ server: JSON, executable: String) -> Bool {
+    (server["type"] == nil || server["type"] as? String == "stdio")
+      && server["command"] as? String == executable && server["args"] as? [String] == ["mcp"]
+  }
 }
 
-private let mcpClients = [
-  MCPClient(name: "Claude Code", command: "claude", remove: { ["mcp", "remove", $0, "-s", "user"] }, add: { ["mcp", "add", "-s", "user", $0, "--"] + $1 }),
-  MCPClient(name: "Codex", command: "codex", remove: { ["mcp", "remove", $0] }, add: { ["mcp", "add", $0, "--"] + $1 }),
-]
+private enum MCPClient: String, CaseIterable {
+  case claude, codex
+
+  var name: String { self == .claude ? "Claude Code" : "Codex" }
+  var scope: [String] { self == .claude ? ["-s", "user"] : [] }
+  var remove: [String] { ["mcp", "remove", Product.commandName] + scope }
+  var add: [String] { ["mcp", "add", Product.commandName] + scope + ["--", installedCommandPath, "mcp"] }
+
+  func registration(using command: String) throws -> MCPRegistration {
+    switch self {
+    case .claude:
+      let file = MCPRegistration.claudeConfig(home: NSHomeDirectory(), folder: ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"])
+      return MCPRegistration.claude(in: file, name: Product.commandName, executable: installedCommandPath)
+    case .codex:
+      let result = try runProcess(command, ["mcp", "get", Product.commandName, "--json"], timeout: 60, allowFailure: true)
+      return try MCPRegistration.codex(result, executable: installedCommandPath)
+    }
+  }
+}
 
 private func findCommand(_ name: String) -> String? {
   // Clients install into places a login shell adds to PATH, which an app or a script may not have.
@@ -42,19 +88,26 @@ private func findCommand(_ name: String) -> String? {
 
 private func register() -> Bool {
   var ok = true
-  let server = [installedCommandPath, "mcp"]
-  for client in mcpClients {
-    guard let command = findCommand(client.command) else { continue }
-    // Removing first only clears an old entry; one that is not there fails harmlessly.
-    _ = try? runProcess(command, client.remove(Product.commandName), timeout: 60, allowFailure: true)
-    let arguments = client.add(Product.commandName, server)
+  for client in MCPClient.allCases {
+    guard let command = findCommand(client.rawValue) else { continue }
+    let label = "\"\(Product.commandName)\" MCP server"
     do {
-      try runProcess(command, arguments, timeout: 60)
-      printLine("Registered the \"\(Product.commandName)\" MCP server with \(client.name). Restart its sessions to use it.")
+      switch try client.registration(using: command) {
+      case .current:
+        printLine("The \(label) is already registered with \(client.name).")
+        continue
+      case .disabled:
+        printLine("The \(label) stays disabled in \(client.name).")
+        continue
+      case .replace:
+        try runProcess(command, client.remove, timeout: 60)
+      case .missing: break
+      }
+      try runProcess(command, client.add, timeout: 60)
+      printLine("Registered the \(label) with \(client.name). Restart its sessions to use it.")
     } catch {
-      // The earlier registration is already gone, so the user gets the command to add it back by hand.
-      let shown = arguments.map { $0.contains(" ") ? "\"\($0)\"" : $0 }.joined(separator: " ")
-      printLine("Could not register the \"\(Product.commandName)\" MCP server with \(client.name). Run: \(client.command) \(shown)")
+      let shown = client.add.map { $0.contains(" ") ? "\"\($0)\"" : $0 }.joined(separator: " ")
+      printLine("Could not register the \(label) with \(client.name). Run: \(client.rawValue) \(shown)")
       ok = false
     }
   }
@@ -66,10 +119,10 @@ private func openPane(_ pane: String) {
   _ = try? runProcess("/usr/bin/open", [Product.privacyPaneURL(pane)], timeout: 15, allowFailure: true)
 }
 
-private func status(_ helper: HelperClient) throws -> JSON {
+private func setupPermissions(_ helper: HelperClient) throws -> JSON {
   for attempt in 1... {
     do {
-      return try helper.request("status") as? JSON ?? [:]
+      return try helper.request("setup_permissions") as? JSON ?? [:]
     } catch {
       if attempt >= statusAttempts { throw error }
       Thread.sleep(forTimeInterval: grantPoll)
@@ -93,7 +146,7 @@ private func waitForAccessibility(_ helper: HelperClient) -> Bool {
   var shownPane = false
   while Date().timeIntervalSince(started) < grantWait {
     // A helper that does not answer yet is asked again until the deadline.
-    if let current = try? helper.request("status") as? JSON, current["accessibility"] as? Bool == true { return true }
+    if let current = try? helper.request("setup_permissions") as? JSON, current["accessibility"] as? Bool == true { return true }
     if !shownPane {
       openPane("Privacy_Accessibility")
       shownPane = true
@@ -123,7 +176,7 @@ private func resetGrant(_ service: String) {
 private func grantPermissions(signingChanged: Bool) throws -> (granted: Bool, already: Bool) {
   let helper = client()
   defer { helper.close() }
-  let current = try status(helper)
+  let current = try setupPermissions(helper)
   // Entries for an earlier signature can still look enabled while they no longer apply.
   if signingChanged, current["screen_recording"] as? Bool != true { resetGrant("ScreenCapture") }
   if signingChanged, current["audio_recording"] as? String == "denied" { resetGrant("AudioCapture") }
@@ -252,10 +305,10 @@ private func uninstall(reset: Bool) throws -> Int32 {
   _ = try? helper.request("prepare_uninstall")
   helper.close()
   Thread.sleep(forTimeInterval: 0.5)
-  for client in mcpClients {
-    guard let command = findCommand(client.command) else { continue }
+  for client in MCPClient.allCases {
+    guard let command = findCommand(client.rawValue) else { continue }
     // Only the clients whose entry was removed are reported; the others are left as they are.
-    if (try? runProcess(command, client.remove(Product.commandName), timeout: 60)) != nil {
+    if (try? runProcess(command, client.remove, timeout: 60)) != nil {
       printLine("Removed the \"\(Product.commandName)\" MCP server from \(client.name).")
     }
   }
