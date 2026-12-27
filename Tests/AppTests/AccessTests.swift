@@ -84,6 +84,15 @@ private let neverAvailable = [
     #expect(!accessibilityCovers("com.example.other", isTrusted: false, targetOption: "target") { _ in true })
   }
 
+  @Test func theListOfAppsMarksWhatTheGrantLeavesOut() {
+    #expect(AccessibilityReach.chosenApps.mark(.allowed, covers: false) == "not_granted")
+    #expect(AccessibilityReach.chosenApps.mark(.allowed, covers: true) == nil)
+    #expect(AccessibilityReach.chosenApps.mark(.excluded, covers: false) == "excluded")
+    // Said once for all apps.
+    #expect(AccessibilityReach.missing.mark(.allowed, covers: false) == nil)
+    #expect(AccessibilityReach.everyApp.mark(.allowed, covers: false) == nil)
+  }
+
   @Test func theScreenIsFreeOnlyWithTheSettingAnUnlockedScreenAndNobodyThere() {
     #expect(screenIsFree(isAllowed: true, isLocked: false, idleSeconds: awaySeconds))
     #expect(!screenIsFree(isAllowed: true, isLocked: false, idleSeconds: awaySeconds - 1))

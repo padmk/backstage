@@ -21,11 +21,10 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
   case "setup_permissions", "status":
     // An update must not wait on another app's Automation grant. Only doctor needs the full list.
     var reply: JSON = [
-      "accessibility": AXIsProcessTrusted(),
+      "accessibility": AXIsProcessTrusted(), "accessibility_for_chosen_apps": accessibilityIsForChosenApps,
       "screen_recording": CGPreflightScreenCaptureAccess(), "audio_recording": permissionState(.audioRecording).rawValue,
     ]
     if method == "status" {
-      reply["accessibility_for_chosen_apps"] = accessibilityIsForChosenApps
       reply["version"] = Configuration.version
       reply["build"] = Configuration.build
       reply["screen_locked"] = isScreenLocked()
@@ -59,9 +58,11 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
     let isFree = screenIsFree(isLocked: locked)
     if isFree { reply["screen_free"] = true }
     session.lock.withLock { session.wasToldScreenIsFree = isFree }
+    let reach = AccessibilityReach.now()
+    if reach != .everyApp { reply["accessibility"] = reach.rawValue }
     if let query = params["app"] as? String {
       let app = try requestedApp(query)
-      reply["app"] = ["name": app.name, "bundle_id": app.bundleId, "running": app.pid != 0, "access": AccessGate.access(app).rawValue]
+      reply["app"] = ["name": app.name, "bundle_id": app.bundleId, "running": app.pid != 0, "access": reach.mark(AccessGate.access(app), covers: accessibilityCovers(app.bundleId)) ?? AppAccess.allowed.rawValue]
       return reply
     }
     let accessSettings = Preferences.readAccessSettings()
@@ -69,7 +70,7 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
       var entry = describe(running)
       // Most apps are allowed, so only the others say so.
       let access = AccessGate.access(bundleId: running.bundleIdentifier ?? "", pid: running.processIdentifier, settings: accessSettings)
-      if access != .allowed { entry["access"] = access.rawValue }
+      if let mark = reach.mark(access, covers: accessibilityCovers(running.bundleIdentifier ?? "")) { entry["access"] = mark }
       return entry
     }
     let dialogs = recordSystemDialogs(systemDialogs(), in: session)

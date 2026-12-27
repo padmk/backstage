@@ -199,6 +199,22 @@ func accessibilityCovers(_ bundleId: String) -> Bool {
 // Whether the user limited Backstage to chosen apps.
 var accessibilityIsForChosenApps: Bool { AXIsProcessTrusted() && !accessibilityCovers(allApps) }
 
+// What Accessibility lets agents reach at all, asked once for a list of apps.
+enum AccessibilityReach: String {
+  case missing
+  case chosenApps = "chosen_apps"
+  case everyApp
+
+  static func now() -> AccessibilityReach { !AXIsProcessTrusted() ? .missing : accessibilityCovers(allApps) ? .everyApp : .chosenApps }
+
+  // How list_apps marks an app, nil for one agents can use. What the user or Backstage decided comes first. A missing grant
+  // is said once for all apps, and one that was not chosen is asked about at its first use.
+  func mark(_ access: AppAccess, covers: @autoclosure () -> Bool) -> String? {
+    if access != .allowed { return access.rawValue }
+    return self == .chosenApps && !covers() ? "not_granted" : nil
+  }
+}
+
 // An app without a bundle id cannot be chosen, so only a grant for every app covers it.
 func accessibilityCovers(_ bundleId: String, isTrusted: Bool, targetOption: String?, check: ([String: String]) -> Bool) -> Bool {
   guard isTrusted else { return false }

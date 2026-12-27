@@ -291,7 +291,7 @@ private func apps(_ server: ServerProcess) throws -> [Object] {
     socket.send(line(["id": 1, "method": "setup_permissions"]))
     let answer = try until { socket.replies.first }
     let report = try #require(answer["result"] as? Object)
-    #expect(Set(report.keys) == ["accessibility", "screen_recording", "audio_recording"])
+    #expect(Set(report.keys) == ["accessibility", "accessibility_for_chosen_apps", "screen_recording", "audio_recording"])
   }
 
   @Test func refusesConnectionsBeyondTheLimitAndServesOnceOneCloses() throws {

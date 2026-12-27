@@ -180,7 +180,10 @@ private func grantPermissions(signingChanged: Bool) throws -> (granted: Bool, al
   // Entries for an earlier signature can still look enabled while they no longer apply.
   if signingChanged, current["screen_recording"] as? Bool != true { resetGrant("ScreenCapture") }
   if signingChanged, current["audio_recording"] as? String == "denied" { resetGrant("AudioCapture") }
-  if current["accessibility"] as? Bool == true { return (true, true) }
+  if current["accessibility"] as? Bool == true {
+    if current["accessibility_for_chosen_apps"] as? Bool == true { printLine("Accessibility is granted for the apps you chose only. \(Product.appName) asks about any other once. Its window can allow every app, under Settings.") }
+    return (true, true)
+  }
   if signingChanged { resetGrant("Accessibility") }
   printLine("Grant Accessibility to \(Product.appName) in System Settings, which open now, so it can read windows, click and type.")
   do {
