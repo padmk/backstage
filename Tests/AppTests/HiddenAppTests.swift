@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 
 @testable import App
@@ -33,6 +33,28 @@ struct HiddenAppTests {
     // A sheet wider than its window lies behind it too.
     #expect(place.map { $0.x - 90 > cover.minX } == true)
     #expect(placeBehind(cover, for: CGSize(width: 980, height: 200)) == nil)
+  }
+
+  // The app is shown once its windows are behind the front one, and until then they are hidden.
+  @Test @MainActor func seesThatAHiddenWindowIsStillElsewhere() async throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    // Only one that was ordered in once is known to the window server. Nobody sees it, being transparent and behind all others.
+    window.alphaValue = 0
+    window.orderBack(nil)
+    window.orderOut(nil)
+    let number = CGWindowID(window.windowNumber)
+    var place: CGPoint?
+    // The window server hears of it a moment later.
+    for _ in 0..<200 where place == nil {
+      place = serverWindows().first { $0.id == number && !$0.onScreen }?.frame.origin
+      if place == nil { try await Task.sleep(for: .milliseconds(10)) }
+    }
+    let there = try #require(place)
+    #expect(UsersView.stand(at: [number: there]))
+    #expect(!UsersView.stand(at: [number: CGPoint(x: there.x + 50, y: there.y)]))
   }
 
   @Test func comesToAnotherDisplayAtAFreeCorner() {
