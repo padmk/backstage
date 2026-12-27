@@ -33,6 +33,7 @@ Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome 
 
 **Better**
 
+- The Backstage window opens on Settings, with opening at login, the menu bar and the permissions at the top. Activity is the second tab.
 - Updates keep matching Claude Code and Codex registrations and no longer check each app's Automation permission during setup. The full check stays in `doctor`.
 - A press on a web link warns when the browser may still be showing the old page while it loads the new one.
 - Comparing large windows takes less time, especially when an app sorts a list and gives the rows new element numbers.

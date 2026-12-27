@@ -20,7 +20,7 @@ During registration, `setup` reads the user configuration in `~/.claude.json` (o
 | `~/.local/state/backstage/decisions.jsonl` | Time, client (the name the MCP client reports, as one line of at most 40 characters) and app of each first use in a session, and each exclusion and change to a switch; past 200 KB it keeps the newest records that fit in 100 KB |
 | `~/.local/state/backstage/element-range` | A number that tells the helper where to start counting elements for `backstage call` |
 | `~/.local/share/backstage/signing.keychain-db` | The local signing certificate and its key |
-| `~/.config/backstage/settings.json` | The window's switches and last tab, the apps you excluded, and which apps' data macOS has been asked about |
+| `~/.config/backstage/settings.json` | The window's switches, the apps you excluded, and which apps' data macOS has been asked about |
 | `~/.config/backstage/settings.json.unreadable` | Only after the settings could not be read and new ones were written: the old file as it was, so no exclusion is lost |
 | `whatsapp-media`, `messages-attachments`, `photos-export` and `audio-recordings` in the system's temporary folder | Copies an agent asked for with WhatsApp's `save_media`, Messages' `save_attachment` or Photos' `export`, and recordings made with `record_audio`, each in a private folder of its own; macOS clears them over time |
 | `backstage-<id>.png` in your temporary folder, or the file given with `--out` | A picture taken with `backstage call screenshot` or `get_window_state` with `screenshot`, readable only by you; macOS clears the temporary folder over time |

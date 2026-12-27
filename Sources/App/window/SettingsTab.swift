@@ -1,5 +1,5 @@
-// The Settings tab: what macOS has granted, the apps whose data agents may reach directly, the apps the user keeps
-// agents out of, and how Backstage behaves when nobody is at the Mac.
+// The Settings tab, from what most people set to what few do: how Backstage runs, what macOS has granted, commands, what
+// agents may do when nobody is at the Mac, the apps kept out, the apps whose data agents reach directly, and their notes.
 
 import AppKit
 import HelperLink
@@ -88,12 +88,12 @@ struct SettingsTab: View {
   }
 
   var body: some View {
+    general
     permissions
-    appData
-    keptOut
     away
+    keptOut
+    appData
     if !model.notes.isEmpty { notes }
-    background
     Text(ControlTexts.version(Configuration.appName, Configuration.version))
       .font(.system(size: 12)).foregroundStyle(Palette.secondary).help(Configuration.build)
       .frame(maxWidth: .infinity)
@@ -187,8 +187,8 @@ struct SettingsTab: View {
     }
   }
 
-  private var background: some View {
-    ListSection(heading: ControlTexts.background) {
+  private var general: some View {
+    ListSection(heading: ControlTexts.general) {
       ControlRow(icon: .symbol("sunrise"), title: ControlTexts.openAtLogin, detail: loginDetail.0, detailColor: loginDetail.1) {
         HStack(spacing: 8) {
           if model.login == .needsApproval {

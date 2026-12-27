@@ -1,7 +1,7 @@
 // Every string of the Backstage window and its menu bar item, in one place.
 
 enum ControlTexts {
-  static let activityTab = "Activity", settingsTab = "Settings"
+  static let settingsTab = "Settings", activityTab = "Activity"
 
   // MARK: The headline
 
@@ -88,7 +88,7 @@ enum ControlTexts {
   static let notesNote = "Agents keep short tips about apps for the next session."
   static let remove = "Remove"
 
-  static let background = "Backstage itself"
+  static let general = "General"
   static let openAtLogin = "Open at login", openAtLoginDetail = "Starts unseen, so the first request is faster."
   static let loginNeedsApproval = "Waiting for your approval in Login Items.", openLoginItems = "Open Login Items…"
   static let loginUnavailable = "Available when Backstage is in Applications."

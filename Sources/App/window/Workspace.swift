@@ -1,4 +1,4 @@
-// The window: the app icon's landscape with one line on what is going on, and under it Activity or Settings.
+// The window: the app icon's landscape with one line on what is going on, and under it Settings or Activity.
 
 import SwiftUI
 

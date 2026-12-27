@@ -118,7 +118,7 @@ Backstage keeps its files at the XDG defaults, in `0700` directories. The `XDG_*
 | `/Applications/Backstage.app` (or `~/Applications`) | The app, and the command in `Contents/Helpers/backstage` |
 | `~/.config/backstage/app-notes.json` | Notes agents left about apps (`0600`) |
 | `~/.config/backstage/approvals.json` | The app list of 0.6 and earlier, read only until you agree that agents may use every app (`0600`) |
-| `~/.config/backstage/settings.json` | The window's switches, the apps you excluded, the last tab, and which apps' data macOS has been asked about (`0600`). One that cannot be read is kept as `settings.json.unreadable` when new settings are written |
+| `~/.config/backstage/settings.json` | The window's switches, the apps you excluded, and which apps' data macOS has been asked about (`0600`). One that cannot be read is kept as `settings.json.unreadable` when new settings are written |
 | `~/.local/share/backstage/` | The signing keychain `signing.keychain-db`, the certificate's hash in `signing.identity`, and the setup lock `setup-lock` |
 | `~/.local/state/backstage/` | The socket `helper.sock`, the start lock, the activity log `decisions.jsonl`, the count `element-range` and `recognition-build`, the build text recognition was prepared for (`0600`) |
 

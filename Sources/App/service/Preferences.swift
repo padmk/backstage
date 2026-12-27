@@ -6,7 +6,6 @@ import HelperLink
 enum Preferences {
   private static let menuBarKey = "showsMenuBarItem"
   private static let excludedKey = "excludedApps"
-  private static let tabKey = "controlTab"
   private static let lockedWindowsKey = "worksInWindowsWhileLocked"
   private static let awayKey = "usesScreenWhenAway"
   private static let askedAppDataKey = "askedAppData"
@@ -137,10 +136,6 @@ enum Preferences {
     set { set(askedAppDataKey, newValue.sorted()) }
   }
 
-  static var lastTab: String? {
-    get { value(tabKey) }
-    set { set(tabKey, newValue ?? NSNull()) }
-  }
   // With either on, the helper stays running instead of stopping when no agent has used it for a while.
   static var keepsRunning: Bool {
     guard isInstalledCopy else { return false }

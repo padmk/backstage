@@ -1,11 +1,11 @@
-// The window people open themselves: what agents are doing and did, and the settings with the macOS permissions.
+// The window people open themselves: the settings with the macOS permissions, and what agents did.
 
 import AppKit
 import SwiftUI
 import HelperLink
 
 enum ControlTab: String, CaseIterable, Identifiable {
-  case activity, settings
+  case settings, activity
   var id: String { rawValue }
 
   var title: String {
@@ -20,9 +20,7 @@ let controlWindowWidth: CGFloat = 580
 let controlWindowHeight: CGFloat = 660
 
 @MainActor final class ControlSelection: ObservableObject {
-  @Published var tab: ControlTab {
-    didSet { Preferences.lastTab = tab.rawValue }
-  }
+  @Published var tab: ControlTab
 
   init(_ tab: ControlTab) { self.tab = tab }
 }
@@ -117,7 +115,7 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
   return window
 }
 
-// The tab is the one asked for, or the last one chosen; Settings while Accessibility is missing.
+// A new window opens on the tab asked for, or on Settings. One that is open stays on its tab unless another is asked for.
 @MainActor func showControlWindow(tab: ControlTab? = nil) {
   prepareControlWindow(tab: tab).makeKeyAndOrderFront(nil)
   // The one place this app comes forward, because the user opened it.
@@ -135,13 +133,11 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
 @MainActor private func prepareControlWindow(tab: ControlTab?) -> NSWindow {
   NSApp.setActivationPolicy(.regular)
   NSApp.mainMenu = controlMenu()
-  let missing = !AXIsProcessTrusted()
-  let chosen = tab ?? (missing ? .settings : Preferences.lastTab.flatMap(ControlTab.init(rawValue:)) ?? .activity)
   if let window = controlWindow, let selection = controlSelection {
-    selection.tab = chosen
+    if let tab { selection.tab = tab } else if !AXIsProcessTrusted() { selection.tab = .settings }
     return window
   } else {
-    let selection = ControlSelection(chosen)
+    let selection = ControlSelection(tab ?? .settings)
     let model = ControlModel()
     let window = makeControlWindow(content: FirstClickHostingView(rootView: ControlView(model: model, selection: selection)))
     window.isReleasedWhenClosed = false
