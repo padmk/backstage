@@ -38,19 +38,21 @@ Run one kind at a time. The kinds in one command run in order. Even background a
 
 ### Results
 
-Measured on 24 December 2026, Mac mini M4 Pro, macOS 27.3.1:
+Measured on 27 December 2026, Mac mini M4 Pro, macOS 27.3.1:
 
 | App | Passed | Seen with a large window in front |
 |---|---|---|
-| Native | 61 of 61 | The first password field, about 40 ms, the AutoFill panel of macOS (104x59) up to three times later, and the panel for opening files (880x448), 30 to 40 ms |
-| WebKit | 68 of 68 | Nothing |
+| Native | 65 of 65 | The first password field, about 40 ms, the AutoFill panel of macOS (104x59) up to three times later, and the panel for opening files (880x448), 30 to 50 ms |
+| WebKit | 72 of 72 | Nothing |
 | Qt (PySide6) | 40 of 40 | It took the front and covered windows for about 40 ms as it started |
-| Electron 44 | 74 of 74 | Nothing; in other runs it took the front for about 20 ms as it started |
-| Chrome for Testing | 73 of 73 | Nothing |
+| Electron 44 | 78 of 78 | It took the front for about 20 ms as it started; in other runs nothing |
+| Chrome for Testing | 78 of 78 | Nothing |
+
+A window moved beside the one in front (`move the window`) went over nobody's, but where several windows of the user overlap there, the lower ones showed over the upper ones for 40 to 80 ms while Backstage raised them again one by one.
 
 Left out of the last column is what a call asks for: full screen.
 
-With a small window in front, other windows were covered in part for 20 to 40 ms, until Backstage raised them again: as the Qt and Electron apps started, as a native app shown behind the others opened a popover, a save panel and an open panel, as the Qt app opened a dialog, and as Chrome was shown again. macOS puts a new window right below those of the front app, and nothing keeps it from that.
+With a small window in front, other windows were covered in part for 20 to 40 ms, until Backstage raised them again: as the Qt and Electron apps started, as a native app shown behind the others opened a popover, a save panel and an open panel, and as the Qt app opened a dialog. Where that window is too small to hide the app behind it, the app shows over the others for as long when it is shown or moved. macOS puts a new window right below those of the front app, and nothing keeps it from that.
 
 The first password field that gets the focus in a shown native app raises that app's window for about 40 ms, once in the app's life, because macOS opens its AutoFill panel there.
 

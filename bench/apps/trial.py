@@ -185,7 +185,7 @@ class App:
                     with open(log, "a") as file:
                         file.write(json.dumps({"event": "request", "detail": self.path}) + "\n")
                     time.sleep(3)
-                    page = b"<title>Trial destination</title><p>Slow destination arrived</p>"
+                    page = b"<title>Trial destination</title><p>Slow destination arrived</p><a href='/'>Back to the trial</a>"
                 else:
                     page = (HERE / "page.html").read_bytes()
                 self.send_response(200)
@@ -308,11 +308,14 @@ def slow_link(app, call, _):
     reply = call("press", {"name": "Slow destination", "role": "Link"})
     if not reply["status"]:
         reply["arrived"] = call("wait_for", {"text": "Slow destination arrived", "timeout": 8})
+        # The trials after this one work in the page again.
+        call("press", {"name": "Back to the trial", "role": "Link"})
+        reply["returned"] = call("wait_for", {"text": "Press Me", "timeout": 8})
     return reply
 
 
 def loading_reported(app, reply):
-    if reply["status"] or reply["arrived"]["status"]:
+    if reply["status"] or reply["arrived"]["status"] or not found(app, reply["returned"]):
         return False
     state = json.loads(reply["out"]).get("state", {})
     return (app.events("request") == ["/slow"] and state.get("settled") is False
@@ -790,6 +793,8 @@ TRIALS = [
     ("list row that listens itself", ("press", {"name": "Whole Place"}), said("place", "whole"), WEB),
     ("list row, what fills it listens", ("press", {"role": "Row", "name": "Inner Place"}), said("place", "inner"), WEB),
     ("list row, a part of it listens", ("press", {"role": "Row", "name": "Part Place Mute"}), said("place", "part"), WEB),
+    # While the window can be seen: in the Dock a browser does not tell of a new page.
+    ("a link to a slow destination", slow_link, loading_reported, {"chrome"}),
     ("move the window", move_unseen, None, ALL),
     ("put away in the Dock", in_the_dock, None, ALL),
     ("put away in the Dock, a text", dock_text, None, ALL),
@@ -797,7 +802,6 @@ TRIALS = [
     ("put away in the Dock, formatted text is refused", ("set_value", {"name": "Rich", "value": "from the Dock"}), refused("action_failed", "in the Dock"), {"electron", "chrome"}),
     ("put away in the Dock, a slider", dock_slider, None, ALL),
     ("full screen", full_screen, None, ALL),
-    ("a link to a slow destination", slow_link, loading_reported, {"chrome"}),
     ("close", ("close", {"quit": True}), None, ALL),
 ]
 
