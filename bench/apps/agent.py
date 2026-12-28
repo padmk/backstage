@@ -5,7 +5,7 @@ usage: python3 bench/apps/agent.py <label> [--runs N] [--model MODEL] [--task NA
 Compare two builds by installing one after the other. It uses the Claude Code login and its quota. A task whose app is open already
 is skipped, since that app is the user's.
 """
-import argparse, json, os, pathlib, signal, statistics, subprocess, tempfile, time
+import argparse, json, pathlib, statistics, subprocess, tempfile, time
 
 import trial
 
@@ -51,6 +51,20 @@ def running(process):
     return [int(x) for x in subprocess.run(["pgrep", "-x", process], capture_output=True, text=True).stdout.split()]
 
 
+def quit_app(pid):
+    """Asks this one process to quit, as its menu does, so nothing unsaved is lost; not while the user has it in front."""
+    script = f'''ObjC.import("AppKit")
+    const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier({pid})
+    if (!app.isNil() && !app.active) app.terminate'''
+    subprocess.run(["osascript", "-l", "JavaScript", "-e", script], capture_output=True, timeout=20)
+    until = time.time() + 5
+    while subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode == 0:
+        if time.time() > until:
+            print(f"    process {pid} stays open, in front or with something unsaved: look at it and quit it", flush=True)
+            return
+        time.sleep(0.1)
+
+
 def ask(prompt, args, folder):
     config = json.dumps({"mcpServers": {"backstage": {"command": trial.COMMAND, "args": ["mcp"]}}})
     # From an empty folder and with no settings, so no project or user instructions steer the agent.
@@ -81,7 +95,10 @@ def made(task, folder, args):
     app = trial.App(kind, folder, args.runtimes)
     client = trial.trial_mcp.Client(trial.COMMAND)
     try:
-        app.start(lambda tool, fields=None: client.call(tool, {"app": app.name, **(fields or {})}, folder / "picture.png"))
+        started = app.start(lambda tool, fields=None: client.call(tool, {"app": app.name, **(fields or {})}, folder / "picture.png"))
+        # Without its own app the agent would work in whatever else has that bundle id.
+        if started["status"] or not app.events("ready", ever=True):
+            raise SystemExit(f"{task}: the app for the trial did not start: {started}")
         row = ask(f"In the running Mac app with the bundle id or pid {app.name}: {prompt} Say done when it is.", args, folder)
         time.sleep(1)
         return row | {"passed": passed(app)}, app.title
@@ -96,13 +113,23 @@ def apple(task, folder, args):
         return None, process
     place = folder / "place"
     place.mkdir()
+    # Started here, so the process to end is known to be the trial's and never one the user opened meanwhile.
+    client = trial.trial_mcp.Client(trial.COMMAND)
+    try:
+        started = client.call("launch_app", {"app": process}, folder / "picture.png")
+    finally:
+        client.close()
+    if started["status"]:
+        raise SystemExit(f"{task}: {process} did not start: {started['error']}")
+    reply = json.loads(started["out"].splitlines()[0])
+    if "already_running" in reply:
+        return None, process
     try:
         row = ask(prompt.format(place=place), args, folder)
         time.sleep(1)
         return row | {"passed": passed(place, row["answer"])}, process
     finally:
-        for pid in running(process):
-            os.kill(pid, signal.SIGTERM)
+        quit_app(reply["pid"])
 
 
 def main():

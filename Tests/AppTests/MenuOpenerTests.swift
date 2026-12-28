@@ -610,6 +610,16 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     #expect(check(parent, menus, app) == "menu_requires_user")
   }
 
+  // A closed list of a page holds its chosen option without a menu around it, and a press of it can open the list.
+  @Test func refusesTheChosenOptionOfAClosedList() {
+    let menus = FakeMenus()
+    let app = menus.app()
+    let list = menus.element([kAXRoleAttribute: kAXPopUpButtonRole as NSString, kAXParentAttribute: app.application])
+    let chosen = menus.element([kAXRoleAttribute: kAXMenuItemRole as NSString, kAXParentAttribute: list])
+    #expect(check(chosen, menus, app) == "menu_requires_user")
+    #expect(check(nested(under: list, first: "Green", levels: 1, menus), menus, app) == nil)
+  }
+
   @Test func refusesBackgroundContextClicks() {
     #expect(code { try ClickStyle.parse(button: "right", modifiers: []) } == "menu_requires_user")
     #expect(code { try ClickStyle.parse(button: nil, modifiers: ["control", "shift"]) } == "menu_requires_user")

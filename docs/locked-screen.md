@@ -12,7 +12,7 @@ Unless they say otherwise, the measurements here are from 5 November 2026, on ma
 |---|---|---|
 | Ready operations (`run_operation`) | Work | Work |
 | `list_apps`, `describe_app`, `launch_app`, `note` | Work; `list_apps` reports `screen_locked: true` | Same |
-| `press` with `menu` or `shortcut` | Works, and reports what changed in the windows | Works |
+| `press` with `menu` or `shortcut` | Works in the app's main window, and reports what changed in the windows; with `window` it is refused, since which one is the main one cannot be told | Works, except with `window` |
 | `get_window_state` with `menu_bar` or `menu_extras`, or with `root` inside a menu; `press` on a menu item's number | Works | Works |
 | `set_window` with `state` (hide, show the app) | Works | Works |
 | `get_window_state` of a window | The text in its picture, each line with its point | `screen_locked` |

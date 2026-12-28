@@ -91,6 +91,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     if CommandLine.arguments.contains("--menu-bar") { menuBarItems = MenuBarItems() }
     let bar = NSMenu(), document = NSMenu(title: "Fixture Document")
     document.addItem(withTitle: "Keep Document", action: #selector(keepDocument), keyEquivalent: "").target = self
+    // One item that says and does something else for each window, as Mute and Unmute do.
+    document.addItem(withTitle: "Mute Main", action: #selector(muteDocument), keyEquivalent: "").target = self
     for menu in [NSMenu(title: "Test Fixture"), document] { bar.addItem(withTitle: menu.title, action: nil, keyEquivalent: "").submenu = menu }
     NSApp.mainMenu = bar
     let main = NSWindow(contentRect: NSRect(x: 200, y: 300, width: 420, height: 520), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -191,6 +193,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
   }
   // What a document's command works on.
   @objc func keepDocument() { log("kept", NSApp.mainWindow?.title ?? "") }
+  @objc func muteDocument(_ item: NSMenuItem) { log("muted", item.title) }
+  @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    if item.action == #selector(muteDocument) { item.title = NSApp.mainWindow?.title == "Fixture Other" ? "Mute Other" : "Mute Main" }
+    return true
+  }
   @objc func ranAction() { log("button_command") }
   @objc func addFixture() {
     log("add_fixture", windows[1].isKeyWindow ? "key" : "not key")

@@ -365,6 +365,16 @@ struct LiveTests {
     }
     #expect(textOf(try server.call("press", ["menu": "Keep Document", "window": "No Such Window"])).hasPrefix("window_not_found"))
     #expect(fixture.events("kept").count == 5)
+    // The title is looked for as it is with that window, so the other window's command never runs in its place.
+    for (window, title, other) in [("Fixture Main", "Mute Main", "Mute Other"), ("Fixture Other", "Mute Other", "Mute Main")] {
+      let count = fixture.events("muted").count
+      let refused = textOf(try server.call("press", ["menu": other, "window": window]))
+      #expect(refused.hasPrefix("not_found"), "\(refused)")
+      let reply = textOf(try server.call("press", ["menu": title, "window": window]))
+      #expect(reply.contains("\"path\""), "\(reply)")
+      _ = try until(timeout: 3) { fixture.events("muted").count == count + 1 ? true : nil }
+      #expect(fixture.events("muted").last?["detail"] as? String == title)
+    }
     #expect(covered(since: before) == 0)
     #expect(try frontApp() != fixtureBundleId)
   }
@@ -650,5 +660,10 @@ struct LiveTests {
     #expect(textOf(try server.call("press", ["name": "Remove"])).hasPrefix("ambiguous"))
     #expect(textOf(try server.call("set_value", ["name": "Plain", "value": "x"])).hasPrefix("screen_locked"))
     #expect(textOf(try server.call("press", ["element": 1])).hasPrefix("screen_locked"))
+    // Which window is the main one cannot be told, whether the one named exists or not.
+    for window in ["Fixture Main", "No Such Window"] {
+      #expect(textOf(try server.call("press", ["menu": "Keep Document", "window": window])).hasPrefix("screen_locked"))
+    }
+    #expect(fixture.events("kept").isEmpty)
   }
 }

@@ -151,9 +151,13 @@ func requireNoMenuOpener(_ element: AXUIElement, reader: MenuReader) throws {
     let role = try reader.known { try reader.string(current, kAXRoleAttribute) } ?? ""
     if endsOfControls.contains(role) { return }
     if let block = try reader.activationBlock(current, role: role) { throw block }
-    // A command inside a menu runs only itself.
-    if role == kAXMenuItemRole { return }
     guard let parent = try reader.known({ try reader.element(current, kAXParentAttribute) }) else { return }
+    if role == kAXMenuItemRole {
+      // The chosen option that a closed list of a page holds: its press opens the list in some versions of Chromium.
+      if try reader.known({ try reader.string(parent, kAXRoleAttribute) }) == kAXPopUpButtonRole { throw menuRequiresUser }
+      // A command inside a menu runs only itself.
+      return
+    }
     current = parent
   }
 }

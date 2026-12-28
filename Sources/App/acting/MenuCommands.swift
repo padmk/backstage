@@ -179,18 +179,21 @@ private func isEnabled(_ command: MenuCommand, in app: AppIdentity) throws -> Bo
 }
 
 // A menu command goes to the app's main window, so the one asked for has to be that first; otherwise the command would work on
-// another document than the one named.
-private func requireMainWindow(_ params: JSON, app: AppIdentity) throws {
-  guard params["window"] != nil else { return }
+// another document than the one named. Returns whether it still is the main one, to be asked right before the command runs.
+private func requireMainWindow(_ params: JSON, app: AppIdentity) throws -> () -> Bool {
+  guard params["window"] != nil else { return { true } }
+  // Accessibility tells no windows then, nor which is the main one; it may be one on another Space, which no list shows.
   if isScreenLocked() {
-    // Accessibility tells no windows then, nor which is the main one.
-    guard lockedWindows(pid: app.pid).count > 1 else { return }
-    throw HelperError(code: "screen_locked", message: "\(app.name) has several windows, and which of them a menu command goes to cannot be told while the screen is locked, so it did not run.")
+    throw HelperError(code: "screen_locked", message: "Which of \(app.name)'s windows a menu command goes to cannot be told while the screen is locked, so it did not run. Without window it goes to the main one.")
   }
   let application = AXUIElementCreateApplication(app.pid)
   let window = try selectWindow(application, params: params)
-  let isMain = { elementAttribute(application, kAXMainWindowAttribute).map { CFEqual($0, window) } == true }
-  if isMain() || windows(of: application).count == 1 { return }
+  let isMain = {
+    // An app that names no main window has only the one it shows.
+    guard let main = elementAttribute(application, kAXMainWindowAttribute) else { return windows(of: application).count == 1 }
+    return CFEqual(main, window)
+  }
+  if isMain() { return isMain }
   if !appIsActive(app), let number = windowNumber(of: window), ShownForRequest.showForKeyWindow(app) {
     // An app that is busy with something else drops the records.
     for _ in 0..<3 where !isMain() {
@@ -204,6 +207,9 @@ private func requireMainWindow(_ params: JSON, app: AppIdentity) throws {
     let main = elementAttribute(application, kAXMainWindowAttribute).flatMap { stringAttribute($0, kAXTitleAttribute) }
     throw HelperError(code: "action_failed", message: "A menu command goes to the app's main window" + (main.map { ", which is \"\(clamped($0))\"" } ?? "") + ", and the one asked for could not become it, so the command did not run. Without window it goes to the main one.")
   }
+  // AppKit renames the commands for the new document a moment later: within 0.1 s, measured after two quick changes.
+  sleep(seconds: menuUpdateSeconds)
+  return isMain
 }
 
 private func normalized(_ text: String) -> String {
@@ -265,6 +271,9 @@ func runMenuCommand(app: AppIdentity, params: JSON, beforeRunning check: () thro
     }
     return try resolveCommand(read.commands, params: params)
   }
+  // First of all, since a command's title and what it does may depend on the document.
+  if params["window"] != nil { try check() }
+  let isStillMain = try requireMainWindow(params, app: app)
   let command: MenuCommand
   do {
     command = try find(everything: false)
@@ -273,8 +282,15 @@ func runMenuCommand(app: AppIdentity, params: JSON, beforeRunning check: () thro
     command = try find(everything: true)
   }
   try check()
-  try requireMainWindow(params, app: app)
   guard try isEnabled(command, in: app) else { throw HelperError(code: "disabled", message: "\(command.joinedPath) is disabled now." + (appIsHidden(app) ? " The app is hidden, where commands on the current document stay off. Show it behind the user's windows with set_window, state: shown." : "")) }
+  // The app may have gone on to another document since, by itself or through the user, or renamed the command as it came on.
+  try check()
+  if let title = stringAttribute(command.element, kAXTitleAttribute), title != command.path.last {
+    throw HelperError(code: "not_found", message: "\(command.joinedPath) says \"\(clamped(title))\" now, so it did not run.")
+  }
+  guard isStillMain() else {
+    throw HelperError(code: "action_failed", message: "Another window of \(app.name) became the main one meanwhile, so \(command.joinedPath) did not run.")
+  }
   return try run(command)
 }
 

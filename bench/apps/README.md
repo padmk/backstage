@@ -62,7 +62,7 @@ The first password field that gets the focus in a shown native app raises that a
 python3 bench/apps/agent.py 0.8.0 --runtimes <folder> --out result.json
 ```
 
-`agent.py` gives everyday tasks to a real agent, Claude Code with only Backstage's tools and no other instructions: a form, a long list and a text of three lines in a page of Chrome, the same form in an Electron and a native app, a TextEdit document saved into a given folder, and a detail in System Settings. The app's log, the saved file or macOS decide what counts as done, never the agent's words. To compare two versions, install one after the other. It uses your Claude Code login and its quota, and skips a task whose app is open already. `shown` counts what `witness.swift` saw of the app on the screen.
+`agent.py` gives everyday tasks to a real agent, Claude Code with only Backstage's tools and no other instructions: a form, a long list and a text of three lines in a page of Chrome, the same form in an Electron and a native app, a TextEdit document saved into a given folder, and a detail in System Settings. The app's log, the saved file or macOS decide what counts as done, never the agent's words. To compare two versions, install one after the other. It uses your Claude Code login and its quota, and skips a task whose app is open already. It starts TextEdit and System Settings itself and quits only the process it started; for the result below the agent still started them. `shown` counts what `witness.swift` saw of the app on the screen.
 
 Result on 28 December 2026, Mac mini M4 Pro, macOS 27.3.1, Claude Sonnet, two runs of each task, with somebody at the Mac:
 
