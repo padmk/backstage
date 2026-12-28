@@ -4,7 +4,7 @@
 
 **Better**
 
-- A hidden app that an agent works in no longer flashes up over your windows while it is shown behind them, also when your front window is too small to hide it. This needs Screen Recording.
+- With Screen Recording allowed, Backstage hides the flash of a hidden app's windows as it is shown behind yours, also when your front window is too small to cover them. Where your pointer is, nothing is hidden, so a click never lands in a window you cannot see.
 
 **Removed**
 

@@ -69,7 +69,12 @@ private func isOver(_ pointer: CGPoint, _ part: CGRect, front: [CGRect]) -> Bool
     guard let windows = CFArrayCreate(nil, &numbers, numbers.count, nil) else { return nil }
     let pictures = parts.compactMap { part in pictureOfWindows(part, windows, 0).map { (part, $0.takeRetainedValue()) } }
     guard pictures.count == parts.count else { return nil }
-    let cover = onMain { Cover(pictures, holes: boxes, front: front) }
+    // The pointer may have come there while the pictures were taken.
+    let made = onMain { () -> Cover? in
+      guard let pointer = CGEvent(source: nil)?.location, !parts.contains(where: { isOver(pointer, $0, front: boxes) }) else { return nil }
+      return Cover(pictures, holes: boxes, front: front)
+    }
+    guard let cover = made else { return nil }
     let shown = onMain { cover.panels.map { CGWindowID($0.windowNumber) } }, end = Date().addingTimeInterval(coverShowSeconds)
     while Date() < end, !Set(serverWindows(layers: 1..<2).filter(\.onScreen).map(\.id)).isSuperset(of: shown) { sleep(seconds: 0.002) }
     sleep(seconds: framesSeconds)
