@@ -34,6 +34,42 @@ import Testing
     #expect(order((1, 1, left)).showsTheSame(raising: 9, front: 1))
   }
 
+  // Another window of the app in front may lie behind other apps' and hides nothing there.
+  @Test func onlyTheWindowOnTopIsLeftOutOfTheCover() {
+    let screen = CGRect(x: 0, y: 0, width: 300, height: 100), user = order((1, 1, left), (2, 2, CGRect(x: 100, y: 0, width: 200, height: 100)), (3, 1, screen))
+    #expect(user.staysOnTop(of: 1) == [left])
+    #expect(partsToCover([right], on: [screen], front: user.staysOnTop(of: 1), pointer: .zero)?.count == 1)
+    #expect(user.staysOnTop(of: nil) == [])
+  }
+
+  @Test func theCoverLiesOnlyWhereSomethingMoves() {
+    let wide = CGRect(x: 0, y: 0, width: 300, height: 100)
+    let shown = [WindowOrder.Window(number: 9, pid: agentsApp, bounds: right)]
+    #expect(order((1, 1, left), (2, 2, wide)).placesDisturbed(by: shown, front: 1) == [right])
+    // Window 3 is raised after window 2, which shows over it until then, and not over the rest.
+    let small = CGRect(x: 210, y: 0, width: 20, height: 100)
+    #expect(order((1, 1, left), (3, 3, small), (2, 2, wide)).placesDisturbed(by: shown, front: 1) == [right, small])
+    // Two side by side, of which the app covers only the edges, do not stand still as a whole.
+    let west = CGRect(x: 100, y: 0, width: 150, height: 100), east = CGRect(x: 250, y: 0, width: 900, height: 100)
+    #expect(order((1, 1, left), (2, 2, west), (3, 3, east)).placesDisturbed(by: shown, front: 1) == [right])
+    #expect(order((1, 1, left)).placesDisturbed(by: [], front: 1) == [])
+  }
+
+  // A click there would go to a window the user cannot see.
+  @Test func nothingIsCoveredUnderThePointer() {
+    let display = CGRect(x: 0, y: 0, width: 1000, height: 800), second = CGRect(x: 1000, y: 0, width: 1000, height: 800)
+    let place = CGRect(x: 200, y: 200, width: 100, height: 100), away = CGPoint(x: 900, y: 700)
+    func parts(_ place: CGRect, front: [CGRect] = [], pointer: CGPoint) -> [CGRect]? { partsToCover([place], on: [display, second], front: front, pointer: pointer) }
+    #expect(parts(place, pointer: away) == [CGRect(x: 140, y: 140, width: 220, height: 220)])
+    #expect(parts(place, pointer: CGPoint(x: 250, y: 250)) == nil)
+    // Over the window in front a click goes to that one.
+    #expect(parts(place, front: [CGRect(x: 240, y: 0, width: 760, height: 800)], pointer: CGPoint(x: 250, y: 250))?.count == 1)
+    #expect(parts(place, front: [display], pointer: away) == [])
+    // On two displays, a part on each.
+    #expect(parts(CGRect(x: 900, y: 200, width: 200, height: 100), pointer: .zero)
+      == [CGRect(x: 840, y: 140, width: 160, height: 220), CGRect(x: 1000, y: 140, width: 160, height: 220)])
+  }
+
   // An app that slides its window to a new place was taken for the user moving it, so the window stayed where it was put.
   @Test func aWindowOnItsWayIsNotMovedByTheUser() {
     let origin = CGPoint(x: 1320, y: 406), place = CGPoint(x: 3040, y: 1124)

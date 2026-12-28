@@ -146,6 +146,21 @@ struct WindowOrder: Equatable {
     }
   }
 
+  // Where the user would see something move as an app shows these windows and theirs are raised over them again. macOS puts them
+  // right below those of the app in front.
+  func placesDisturbed(by shown: [Window], front: pid_t?) -> [CGRect] {
+    guard let pid = shown.first?.pid else { return [] }
+    let now = WindowOrder(windows: windows + shown).raising(shown.reversed(), front: front)
+    let raised = toRaise(over: pid, in: now, front: front)
+    // Of several raised, each is over the others until the next one.
+    return shown.map(\.bounds) + raised.enumerated().flatMap { index, window in
+      raised.dropFirst(index + 1).map { $0.bounds.intersection(window.bounds) }.filter { !$0.isEmpty }
+    }
+  }
+
+  // What an app shown now cannot come over: macOS puts it right below this window of the app in front, over its others.
+  func staysOnTop(of front: pid_t?) -> [CGRect] { windows.first { $0.pid == front }.map { [$0.bounds] } ?? [] }
+
   private func leading(_ list: [Window], over pid: pid_t, in now: WindowOrder, front: pid_t?) -> [Window] {
     guard let lead = windows.first(where: { window in window.pid == front && window.pid != pid && now.windows.contains { $0.number == window.number } }),
           let highest = now.windows.firstIndex(where: { $0.pid == pid }), let position = now.windows.firstIndex(where: { $0.number == lead.number }),
@@ -448,8 +463,8 @@ final class UsersView: Sendable {
   // Shows a hidden app behind the user's windows. macOS puts its windows right below the front app's, over all others, where
   // they would show until those are raised again. So they come up behind the front window, the others are raised while
   // nothing is over them, and only then do the app's windows go back to their places. Where they do not fit behind it, the
-  // app is just shown, and what it covers comes up again. One Backstage started `stays` behind the front window, since beside
-  // it the user would see a window come up that they did not ask for.
+  // app is just shown under a picture of what was there, and what it covers comes up again. One Backstage started `stays`
+  // behind the front window, since beside it the user would see a window come up that they did not ask for.
   static func showBehind(_ app: NSRunningApplication, stays: Bool = false) {
     // Its order is kept here, and two that raise windows at once would mix them up.
     whileForward(app.processIdentifier) { bringUpBehind(app, stays: stays) }
@@ -461,7 +476,18 @@ final class UsersView: Sendable {
     let before = WindowOrder.now(), front = onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     let application = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(application, raiseTimeoutSeconds)
-    let moves = isScreenLocked() ? [] : movesBehind(before.windows.first { $0.pid == front }?.bounds, listedWindows(of: application), stay: stays)
+    let isLocked = isScreenLocked(), listed = isLocked ? [] : listedWindows(of: application)
+    let moves = movesBehind(before.windows.first { $0.pid == front }?.bounds, listed, stay: stays)
+    guard moves.isEmpty, !isLocked else { return bringUp(app, over: before, moving: moves, stays: stays, front: front) }
+    let shown = listed.compactMap { element -> WindowOrder.Window? in
+      guard !boolAttribute(element, kAXMinimizedAttribute), let number = windowNumber(of: element), !OtherSpaces.isElsewhere(number), let box = frame(of: element) else { return nil }
+      return WindowOrder.Window(number: number, pid: pid, bounds: box)
+    }
+    Cover.whileOver(before.placesDisturbed(by: shown, front: front), front: front) { bringUp(app, over: before, moving: [], stays: stays, front: front) }
+  }
+
+  private static func bringUp(_ app: NSRunningApplication, over before: WindowOrder, moving moves: [Move], stays: Bool, front: pid_t?) {
+    let pid = app.processIdentifier
     // Not through the effect gate: whoever shows the app has passed it, and the places are given back after a stop too.
     func place(_ move: Move, at point: CGPoint) { AXUIElementSetAttributeValue(move.element, kAXPositionAttribute as CFString, axValue(point)) }
     for move in moves { place(move, at: move.behind) }

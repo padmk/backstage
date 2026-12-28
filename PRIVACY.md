@@ -8,6 +8,8 @@ Window contents, screenshots, recordings of what an app plays (`record_audio`) a
 
 Backstage reads the target app's Accessibility attributes to recognize menus and check the selected value. For a click it can also compare the target window's position and owner with the window server's list. These checks run locally and require no keystroke recording or additional permissions.
 
+With Screen Recording allowed, Backstage takes a picture of a part of the screen when it shows a hidden app, and lays it over that place for up to 0.6 s so the app's windows do not flash up. The picture stays in memory, goes to nobody and is dropped right after.
+
 During registration, `setup` reads the user configuration in `~/.claude.json` (or in `CLAUDE_CONFIG_DIR`) locally. If the older `~/.claude/.config.json` or `$CLAUDE_CONFIG_DIR/.config.json` has content, Claude Code uses that file instead. Setup also asks Codex for its Backstage entry. It checks the command and arguments without printing or storing either client's settings. Use `setup --no-register` to skip this step.
 
 ## What stays on disk

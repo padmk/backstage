@@ -56,7 +56,7 @@ For any other MCP client, use the stdio server setup prints:
 
 ### Optional permissions
 
-**Screen Recording** and **System Audio Recording** are optional. Only `screenshot` (and `get_window_state` with `screenshot: true`) uses Screen Recording, for web pages and apps that show no elements; only `record_audio` uses System Audio Recording, to record what an app plays, such as a voice message that cannot be downloaded. You do not need to set them up in advance: the first time an agent needs one, the Backstage window opens with an Allow button for it under Waiting for you. Allow either at any time under Settings.
+**Screen Recording** and **System Audio Recording** are optional. `screenshot` (and `get_window_state` with `screenshot: true`) uses Screen Recording, for web pages and apps that show no elements, and Backstage itself does to [keep a window of a hidden app from flashing up](architecture.md#acting-in-the-background); only `record_audio` uses System Audio Recording, to record what an app plays, such as a voice message that cannot be downloaded. You do not need to set them up in advance: the first time an agent needs one, the Backstage window opens with an Allow button for it under Waiting for you. Allow either at any time under Settings.
 
 Ready operations need the macOS grants of their apps (Automation, Reminders, Calendars, Contacts, Photos). Allow them under Settings > Faster in these apps, while you are at the Mac; during a task a missing one answers `permission_missing` instead of showing a prompt. WhatsApp's operations and the Messages history need Full Disk Access, which macOS never asks for: the window opens its pane with an icon to drag into the list. See [The Backstage window](window.md).
 

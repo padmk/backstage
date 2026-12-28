@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Better**
+
+- A hidden app that an agent works in no longer flashes up over your windows while it is shown behind them, also when your front window is too small to hide it. This needs Screen Recording.
+
 **Removed**
 
 - *Use the screen while I'm away* and `screen_free` in `list_apps`. Agents work beside you in the background, and what cannot be done there waits for your consent whether you are at the Mac or not.

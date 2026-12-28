@@ -81,7 +81,7 @@ From a checkout: `git clone https://github.com/padmk/backstage`, then `make inst
 `setup` installs the app into `/Applications`, waits for you to enable it under **Accessibility**, the one permission it needs, registers the `backstage` MCP server with Claude Code and Codex, and opens the Backstage window. For other MCP clients it prints the configuration to paste.
 
 - Updates keep matching MCP registrations. Use `backstage doctor` to check permissions for individual apps.
-- Screen Recording and System Audio Recording are optional, for screenshots and `record_audio`; the window asks when an agent first needs one ([Optional permissions](docs/install.md#optional-permissions)).
+- Screen Recording and System Audio Recording are optional, for screenshots (and for hiding the flash of a window) and `record_audio`; the window asks when an agent first needs one ([Optional permissions](docs/install.md#optional-permissions)).
 - The app is signed with a certificate of this Mac, so permissions survive updates without a paid developer account; to update, run `brew upgrade backstage` and `backstage setup` ([Signing and updates](docs/install.md#signing-and-updates)).
 - `backstage uninstall` removes the app and its registrations ([Uninstall](docs/install.md#uninstall)).
 
