@@ -95,6 +95,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
     made.title = title
     made.contentView = view
     made.isReleasedWhenClosed = false
+    // With “Prefer tabs” set to always, macOS would make a tab of it, which is no window of its own.
+    made.tabbingMode = .disallowed
     made.setContentSize(view.fittingSize)
     windows.append(made)
     return made

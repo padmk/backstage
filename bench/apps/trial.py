@@ -721,7 +721,7 @@ TRIALS = [
     ("checkbox", ("press", {"name": "Agree"}), said("agree", "true"), ALL),
     ("radio button", ("press", {"name": "Option B"}), said("option", "B"), ALL),
     ("pop-up", ("set_value", {"name": "Colour", "value": "Green"}), said("colour", "Green"), WEB),
-    ("press of a pop-up is refused", ("press", {"name": "Colour"}), refused("menu_requires_user"), WEB),
+    ("pop-up, a press is refused", ("press", {"name": "Colour"}), refused("menu_requires_user"), WEB),
     # SwiftUI attaches no menu to its pop-ups and Qt lets nobody reach its own, so one opens only over the user's work, with consent.
     ("pop-up without a menu is refused", ("set_value", {"name": "Colour", "value": "Green"}), refused("menu_requires_user"), {"native", "qt"}),
     ("pop-up, two titles that begin alike", ("set_value", {"name": "Colour", "value": "Dark Blue"}), said("colour", "Dark Blue"), {"electron", "chrome"}),

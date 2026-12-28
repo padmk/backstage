@@ -56,6 +56,29 @@ With a small window in front, other windows were covered in part for 20 to 40 ms
 
 The first password field that gets the focus in a shown native app raises that app's window for about 40 ms, once in the app's life, because macOS opens its AutoFill panel there.
 
+## A real agent
+
+```sh
+python3 bench/apps/agent.py 0.8.0 --runtimes <folder> --out result.json
+```
+
+`agent.py` gives everyday tasks to a real agent, Claude Code with only Backstage's tools and no other instructions: a form, a long list and a text of three lines in a page of Chrome, the same form in an Electron and a native app, a TextEdit document saved into a given folder, and a detail in System Settings. The app's log, the saved file or macOS decide what counts as done, never the agent's words. To compare two versions, install one after the other. It uses your Claude Code login and its quota, and skips a task whose app is open already. `shown` counts what `witness.swift` saw of the app on the screen.
+
+Result on 28 December 2026, Mac mini M4 Pro, macOS 27.3.1, Claude Sonnet, two runs of each task, with somebody at the Mac:
+
+| Task | 0.7.0 | 0.8.0 |
+|---|---|---|
+| Form in a page of Chrome | 0 of 2, 33 s, 11 to 12 calls | 2 of 2, 9 s, 2 calls |
+| Row 47 of a list in a page | 0 of 2, 32 s, 12 to 14 calls | 2 of 2, 14 s, 3 calls |
+| Three lines into a page's field | 0 of 2, 34 s, 11 to 13 calls | 2 of 2, 10 s, 2 calls |
+| Form in an Electron app | 2 of 2, 47 s, 15 to 16 calls | 2 of 2, 8 s, 1 to 2 calls |
+| Form in a native app | 0 of 2 | 0 of 2 |
+| TextEdit document saved into a folder | 0 of 2, one ran out of its 180 s | 2 of 2, 26 and 38 s, 7 and 9 calls |
+| Detail in System Settings | 2 of 2, 10 s | 2 of 2, 10 s |
+| **All** | **4 of 14**, median 33 s | **12 of 14**, median 11 s |
+
+The native form holds a pop-up button, whose menu would open over the user's work: the agent did the rest and said that it needs their consent for it. Two runs show the direction, not small differences.
+
 ## The survey
 
 ```sh
