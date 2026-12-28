@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome and Qt, and on the apps that come with macOS ([bench/apps](bench/apps/README.md)).
 
