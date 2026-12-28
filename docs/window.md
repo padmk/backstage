@@ -3,7 +3,7 @@
 Open **Backstage** from `/Applications`. The window follows the appearance of your Mac. Everything that widens or narrows what agents may do changes only here, never over the socket. The pictures use sample data.
 
 <p align="center">
-  <img src="images/window-settings.png" width="420" alt="Settings: opening at login and the menu bar, permissions, switches for when you are away, the apps agents are kept out of, app data, and notes agents left">
+  <img src="images/window-settings.png" width="420" alt="Settings: opening at login and the menu bar, permissions, a switch for work while locked, the apps agents are kept out of, app data, and notes agents left">
   <img src="images/window-activity.png" width="420" alt="Activity: Claude Code is working in Reminders, above a list of which agent used which app and when">
 </p>
 
@@ -15,7 +15,7 @@ Open **Backstage** from `/Applications`. The window follows the appearance of yo
 
 - **General.** Open at login and Show in menu bar, both off by default. The menu bar item shows what agents are doing.
 - **Permissions.** Accessibility, which Backstage needs; Screen Recording, for screenshots; and System Audio Recording, for `record_audio`. Allow shows macOS's prompt; once macOS has been told no, Open Settings… opens the right pane and the row says what to turn on. Backstage notices the change by itself. For a grant that macOS gives only to a new process, it restarts once the running requests have finished and opens the window again.
-- **When you are not at the Mac.** *Use the screen while I'm away* lets agents bring apps forward and use the pointer after 2 minutes without input, until you are back. It is off by default. *Work in windows while locked*, on by default, is explained in [Working while the screen is locked](locked-screen.md#windows-while-locked).
+- **When you are not at the Mac.** *Work in windows while locked*, on by default, is explained in [Working while the screen is locked](locked-screen.md#windows-while-locked).
 - **Keep agents out of.** Exclude any app, or allow it again. Password managers, wallets, sign-in and permission windows are always out.
 - **Faster in these apps.** The macOS grants that ready operations use (Calendars, Reminders, Contacts, Photos, and Automation of Notes, Mail, Messages, Finder, Pages, Numbers, Music and System Events) for the apps on this Mac. WhatsApp and the Messages history need Full Disk Access, which macOS does not ask for: Add in Settings… opens its pane with a large Backstage icon to drag into the list.
 - **What agents noted.** The short tips agents left about apps for later sessions, each with Remove.

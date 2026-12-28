@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Removed**
+
+- *Use the screen while I'm away* and `screen_free` in `list_apps`. Agents work beside you in the background, and what cannot be done there waits for your consent whether you are at the Mac or not.
+
 ## 0.8.0
 
 Tried on every kind of app: AppKit, SwiftUI, Catalyst, WebKit, Electron, Chrome and Qt, and on the apps that come with macOS ([bench/apps](bench/apps/README.md)).

@@ -92,13 +92,6 @@ private let neverAvailable = [
     #expect(AccessibilityReach.missing.mark(.allowed, covers: false) == nil)
     #expect(AccessibilityReach.everyApp.mark(.allowed, covers: false) == nil)
   }
-
-  @Test func theScreenIsFreeOnlyWithTheSettingAnUnlockedScreenAndNobodyThere() {
-    #expect(screenIsFree(isAllowed: true, isLocked: false, idleSeconds: awaySeconds))
-    #expect(!screenIsFree(isAllowed: true, isLocked: false, idleSeconds: awaySeconds - 1))
-    #expect(!screenIsFree(isAllowed: false, isLocked: false, idleSeconds: 3600))
-    #expect(!screenIsFree(isAllowed: true, isLocked: true, idleSeconds: 3600))
-  }
 }
 
 @Suite(.serialized) struct AccessFileTests {

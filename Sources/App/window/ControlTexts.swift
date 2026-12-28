@@ -36,8 +36,9 @@ enum ControlTexts {
     case "every_app_confirmed": "You let agents use every app"
     case "locked_windows_on": "You turned on “\(windowsWhileLocked)”"
     case "locked_windows_off": "You turned off “\(windowsWhileLocked)”"
-    case "away_on": "You turned on “\(screenWhenAway)”"
-    case "away_off": "You turned off “\(screenWhenAway)”"
+    // A setting of 0.7 and 0.8, which old records still name.
+    case "away_on": "You turned on “Use the screen while I’m away”"
+    case "away_off": "You turned off “Use the screen while I’m away”"
     // Written by versions through 0.6, which kept a list of allowed apps.
     case "added", "computer_added": "\(client) added \(target)"
     case "removed", "computer_removed": "\(client) removed \(target)"
@@ -79,8 +80,6 @@ enum ControlTexts {
   static let cannotExclude = "This app has no identifier, so it cannot be excluded.", saveFailed = "The change could not be saved."
 
   static let whenAway = "When you are not at the Mac"
-  static let screenWhenAway = "Use the screen while I’m away"
-  static let screenWhenAwayDetail = "After 2 minutes without input, agents may bring apps forward and use the pointer. They stop when you are back."
   static let windowsWhileLocked = "Work in windows while locked"
   static let windowsWhileLockedDetail = "Agents read windows from their pictures and act in them. The Mac stays locked and the displays stay asleep."
 

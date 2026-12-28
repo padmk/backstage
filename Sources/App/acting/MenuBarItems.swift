@@ -10,7 +10,7 @@ import AppKit
 import ApplicationServices
 import Synchronization
 
-let menuBarItemRequiresUser = HelperError(code: "menu_requires_user", message: "This item in the menu bar opens a menu or panel over the user's work and takes their typing, so it was not sent. If get_window_state with menu_extras lists the command as a MenuItem, press that in the background. Otherwise use press on the item with foreground: true, when the user agreed (also in standing instructions) or list_apps says screen_free.")
+let menuBarItemRequiresUser = HelperError(code: "menu_requires_user", message: "This item in the menu bar opens a menu or panel over the user's work and takes their typing, so it was not sent. If get_window_state with menu_extras lists the command as a MenuItem, press that in the background. Otherwise use press on the item with foreground: true, when the user agreed (also in standing instructions).")
 
 private let howToGoOn = "It stays open in front of the user until you press the same item without foreground. get_window_state reads a panel, with menu_extras: true a menu or popover; screenshot shows it. It closes by itself when the user types or after 30 s without a request."
 

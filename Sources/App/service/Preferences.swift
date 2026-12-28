@@ -7,7 +7,6 @@ enum Preferences {
   private static let menuBarKey = "showsMenuBarItem"
   private static let excludedKey = "excludedApps"
   private static let lockedWindowsKey = "worksInWindowsWhileLocked"
-  private static let awayKey = "usesScreenWhenAway"
   private static let askedAppDataKey = "askedAppData"
 
   private static let lock = NSLock()
@@ -122,12 +121,6 @@ enum Preferences {
   static var worksInWindowsWhileLocked: Bool {
     get { value(lockedWindowsKey) ?? OpenAccess.isConfirmed(in: Configuration.directories) }
     set { set(lockedWindowsKey, newValue) }
-  }
-
-  // Agents may bring an app forward while the user is away from the Mac; see screenIsFree. Off by default.
-  static var usesScreenWhenAway: Bool {
-    get { value(awayKey) ?? false }
-    set { set(awayKey, newValue) }
   }
 
   // The apps whose data macOS has been asked about, by bundle id; see appDataState.

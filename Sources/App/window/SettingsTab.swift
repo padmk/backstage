@@ -90,7 +90,7 @@ struct SettingsTab: View {
   var body: some View {
     general
     permissions
-    away
+    whileLocked
     keptOut
     appData
     if !model.notes.isEmpty { notes }
@@ -163,12 +163,8 @@ struct SettingsTab: View {
     }
   }
 
-  private var away: some View {
+  private var whileLocked: some View {
     ListSection(heading: ControlTexts.whenAway) {
-      ControlRow(icon: .symbol("cup.and.saucer"), title: ControlTexts.screenWhenAway, detail: ControlTexts.screenWhenAwayDetail) {
-        ChoiceSwitch(title: ControlTexts.screenWhenAway, isOn: model.usesScreenWhenAway, set: model.setScreenWhenAway)
-      }
-      RowDivider()
       ControlRow(icon: .symbol("lock.display"), title: ControlTexts.windowsWhileLocked, detail: ControlTexts.windowsWhileLockedDetail) {
         ChoiceSwitch(title: ControlTexts.windowsWhileLocked, isOn: model.worksInWindowsWhileLocked, set: model.setWindowsWhileLocked)
       }

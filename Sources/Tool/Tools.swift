@@ -64,7 +64,7 @@ struct ToolDefinition: @unchecked Sendable {
 let tools: [ToolDefinition] = [
   ToolDefinition(
     name: "list_apps",
-    description: "List running apps, whether the screen is locked, and `screen_free` when the user is away and lets you use the screen. `access` marks apps you cannot use. With app: that one, also when it is not running.",
+    description: "List running apps and whether the screen is locked. `access` marks apps you cannot use. With app: that one, also when it is not running.",
     properties: [("app", ["type": "string", "description": "App name or bundle id"])],
     required: [], annotations: reads),
   ToolDefinition(

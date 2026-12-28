@@ -145,6 +145,8 @@ Unlocked, Backstage prefers accessibility: it reads elements, acts on them by nu
 
 - **An alert that opens while the screen is locked, other than as a sheet, waits for the user.** macOS does not draw it while the displays sleep: measured, its window stayed at 4×4 points and transparent, so there is nothing to read or press. The reply shows a `new_window` without text. A sheet is drawn and works.
 - **Only windows that are on screen.** A window that was minimized or on another Space when the screen locked is not in the list.
+- **A Chromium browser window opened while locked stays blank.** Chrome for Testing 159, started on a locked screen, never painted its page, so nothing in it could be read or pressed (macOS 27.3.1, 28 December 2026). A window that was open before the lock is read as usual, and an Electron app started while locked works.
+- **A checkbox or radio button is read with its mark**, as "• Agree • Option A", so its name alone may not be found. Click at the point the reply gives.
 - **The window number can change.** It is the window server's front-to-back order, so prefer the title.
 - **No view of what a click opens.** The menu check that needs elements is out of reach, so right-click and Control-click are refused.
 - **Same access.** It applies to the apps agents may use and nothing else. Excluded apps, Passwords, Keychain Access, other password managers, authenticators and wallets, the system's login and authentication prompts and Backstage itself stay unavailable.

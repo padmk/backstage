@@ -55,9 +55,6 @@ func handle(method: String, params: JSON, connection: Connection) throws -> Any 
     let locked = isScreenLocked()
     var reply: JSON = ["screen_locked": locked]
     if locked { reply["windows_while_locked"] = Preferences.worksInWindowsWhileLocked }
-    let isFree = screenIsFree(isLocked: locked)
-    if isFree { reply["screen_free"] = true }
-    session.lock.withLock { session.wasToldScreenIsFree = isFree }
     let reach = AccessibilityReach.now()
     if reach != .everyApp { reply["accessibility"] = reach.rawValue }
     if let query = params["app"] as? String {
@@ -221,7 +218,6 @@ private func performAppRequest(_ appMethod: AppMethod, app: AppIdentity, params:
     return try readText(app: app, params: prepareAction("read_text", app: app, params: params, session: session).params, session: session)
 
   case .setWindow:
-    try requireScreenStillFree(params, session: session)
     guard params["foreground"] as? Bool != true else { return try setWindow(app: app, params: params) }
     return try UsersView.keeping(from: app) { try setWindow(app: app, params: params) }
 

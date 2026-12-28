@@ -394,17 +394,6 @@ private func keyCheck(_ text: String, _ menus: FakeMenus, _ app: FakeMenus.App, 
     #expect(isChecked(.unreadable(.cannotComplete)) == nil)
   }
 
-  @Test func aUserWhoCameBackIsNotInterruptedByWhatListAppsSaid() throws {
-    let session = AgentSession()
-    try requireScreenStillFree(["foreground": true], session: session) { false }
-    session.wasToldScreenIsFree = true
-    try requireScreenStillFree([:], session: session) { false }
-    try requireScreenStillFree(["foreground": true], session: session) { true }
-    helperError("user_active") { try requireScreenStillFree(["foreground": true], session: session) { false } }
-    // Asked again with the user's consent.
-    try requireScreenStillFree(["foreground": true], session: session) { false }
-  }
-
   @Test func anUnconfirmedPointerEventNeedsAVisualCheck() throws {
     let posted: JSON = ["verified": false, "delivery": "pointer_event"]
     for state: JSON in [["changed": false], ["unknown": true]] {

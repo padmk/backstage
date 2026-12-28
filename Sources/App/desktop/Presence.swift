@@ -90,30 +90,6 @@ func waitForUser(in app: AppIdentity, connection: Connection, seconds: TimeInter
 
 private let userWaitSeconds: TimeInterval = 10
 
-// How long the Mac must have had no input before the user counts as away.
-let awaySeconds = 120.0
-
-// Whether agents may use the screen itself now, bringing an app forward and moving the pointer: the user allows it while
-// away, and nobody has touched the Mac for a while. Backstage's own clicks do not count as the user's.
-func screenIsFree(isLocked: Bool? = nil) -> Bool {
-  guard Preferences.usesScreenWhenAway else { return false }
-  let locked = isLocked ?? isScreenLocked()
-  guard !locked else { return false }
-  return screenIsFree(isAllowed: true, isLocked: false, idleSeconds: secondsSinceUserInput(directedInput + pointerInput))
-}
-
-func screenIsFree(isAllowed: Bool, isLocked: Bool, idleSeconds: Double) -> Bool {
-  isAllowed && !isLocked && idleSeconds >= awaySeconds
-}
-
-// The user may come back between list_apps and the action it led to. Refused once: an agent that then has their consent
-// asks again.
-func requireScreenStillFree(_ params: JSON, session: AgentSession, isFree: () -> Bool = { screenIsFree() }) throws {
-  guard params["foreground"] as? Bool == true, session.lock.withLock({ session.wasToldScreenIsFree }), !isFree() else { return }
-  session.lock.withLock { session.wasToldScreenIsFree = false }
-  throw HelperError(code: "user_active", message: "The user is back at the Mac, so nothing was brought in front of them. Go on without foreground, or ask them first.")
-}
-
 // While the screen is locked, macOS keeps the windows out of the accessibility tree (the app stands in for each of
 // them) and out of ScreenCaptureKit, so window requests stop here with a clear reason. The app's menu bar stays
 // readable and its items still work, so reading the menu bar and pressing its items go on. Ready operations go

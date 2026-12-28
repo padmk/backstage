@@ -48,7 +48,6 @@ private struct Reading {
   let notes: [NoteRow]
   let login: LoginState
   let showsMenuBarItem: Bool
-  let usesScreenWhenAway: Bool
   let worksInWindowsWhileLocked: Bool
   let needsConfirmation: Bool
   let use: AgentUse?
@@ -75,7 +74,6 @@ private struct Reading {
     }.sorted { $0.note.time > $1.note.time }
     login = LaunchAtLogin.state
     showsMenuBarItem = Preferences.showsMenuBarItem
-    usesScreenWhenAway = Preferences.usesScreenWhenAway
     worksInWindowsWhileLocked = Preferences.worksInWindowsWhileLocked
     needsConfirmation = !OpenAccess.isConfirmed(in: Configuration.directories)
     use = LiveActivity.current
@@ -111,7 +109,6 @@ let accessibilityId = "accessibility"
   @Published var login = LoginState.unavailable
   @Published var loginProblem: String?
   @Published var showsMenuBarItem = false
-  @Published var usesScreenWhenAway = false
   @Published var worksInWindowsWhileLocked = false
   @Published var needsConfirmation = false
   @Published var notes: [NoteRow] = []
@@ -186,7 +183,6 @@ let accessibilityId = "accessibility"
     if reading.notes != notes { notes = reading.notes }
     if reading.login != login { login = reading.login }
     if reading.showsMenuBarItem != showsMenuBarItem { showsMenuBarItem = reading.showsMenuBarItem }
-    if reading.usesScreenWhenAway != usesScreenWhenAway { usesScreenWhenAway = reading.usesScreenWhenAway }
     if reading.worksInWindowsWhileLocked != worksInWindowsWhileLocked { worksInWindowsWhileLocked = reading.worksInWindowsWhileLocked }
     if reading.needsConfirmation != needsConfirmation { needsConfirmation = reading.needsConfirmation }
     let now = Headline(accessibility: trusted, needsConfirmation: reading.needsConfirmation, use: reading.use, clients: reading.clients)
@@ -298,12 +294,6 @@ let accessibilityId = "accessibility"
     } catch {
       problem = ControlTexts.saveFailed
     }
-    refresh()
-  }
-
-  func setScreenWhenAway(_ on: Bool) {
-    Preferences.usesScreenWhenAway = on
-    writeActivity(client: settingsClient, bundleId: "*", event: on ? "away_on" : "away_off")
     refresh()
   }
 

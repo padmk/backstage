@@ -265,7 +265,6 @@ func performAction(_ prepared: PreparedAction, app: AppIdentity, session: AgentS
   // Reading the state before the action takes time too.
   try requireStillUsable(app, for: prepared, session: session)
   try requireUserNotWorking(in: app)
-  try requireScreenStillFree(prepared.params, session: session)
   try prepared.pictured?.requireUnchanged()
   var pressedLink: AXUIElement?
   var window = prepared.pictured?.element

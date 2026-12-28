@@ -23,8 +23,6 @@ final class AgentSession: @unchecked Sendable {
   // The process each pid last served in this session, which its element numbers and last read came from.
   var servedProcesses: [pid_t: ProcessStart] = [:]
   var clientName: String?
-  // Whether the agent was told that the user is away, which its next foreground request may rest on.
-  var wasToldScreenIsFree = false
   // The dialogs of macOS on the screen that the agent has heard of.
   var toldDialogs = Set<String>()
   // Guarded by the lock of the session registry.
